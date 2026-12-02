@@ -84,7 +84,8 @@ test('pasta e busca na mesma linha; a lista de pastas continua achável pelo app
 test('Ajustes em cartões sem perder nenhum controle que o app.js liga', () => {
   const grupos = (html) => [...html.matchAll(/<div class="aj-gtit">([^<]+)<\/div>/g)].map((m) => m[1]);
   const mac = ler('renderer/index.html'), web = ler('renderer/index-web.html');
-  assert.deepEqual(grupos(mac), ['Contas', 'Geral', 'Entrada', 'Avançado'], 'Contas no topo: vincular conta num botão só (26/09)');
+  // 22/11 (index.html: "um cartão por assunto (era Geral com 11 linhas e Entrada com 10)"); Contas segue no topo (26/09)
+  assert.deepEqual(grupos(mac), ['Contas', 'Aparência', 'Respostas', 'Estudar', 'Pastas', 'Celular e voz', 'Segurança e avisos', 'Avançado'], 'Contas no topo: vincular conta num botão só (26/09)');
   assert.deepEqual(grupos(web), ['Neste aparelho', 'Geral', 'Avançado'], 'login salvo e Sair ficam no topo dos ajustes do celular');
   assert.match(web, /<form action="\/sair" method="post" id="formSairCelular">/);
   const ids = (html) => ['fotoPrev', 'btnFoto', 'btnFotoTirar', 'btnDefCwd', 'defCwd', 'inboxBloco', 'inboxPasta',

@@ -181,6 +181,9 @@
   color:var(--label-2);font:400 12px/24px var(--font-sans);transition:background-color var(--dur-fast) ease-out}
 .sug-chip:hover{background:var(--fill-1);color:var(--label-1);border-color:transparent}
 .sug-chip:focus-visible{outline:none;box-shadow:var(--anel-foco)}
+/* sempre uma linha: no chat muito estreito as duas encolhem, nenhuma desce */
+.p-sugs{flex-wrap:nowrap;min-width:0}
+.p-sugs .sug-chip{flex:0 1 auto;min-width:0}
 
 /* ---------- fichas de anexo acima do texto ----------
    26 de altura, --fill-2, raio 7: ícone (ou miniatura de 16) + nome + ×. Só as da caixa: as

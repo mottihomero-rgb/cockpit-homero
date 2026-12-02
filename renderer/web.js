@@ -401,6 +401,16 @@
     apagarSessao: () => Promise.resolve({ error: 'Apagar conversa só funciona no Mac.' }),
     // ramificar de verdade é só criar conversa nova: vai pelo mesmo cano
     sessaoFork: (o) => chamar('sessao:fork', o),
+    /* g2-estudar: o Estudar no celular. O registro dos estudos e o baralho moram no Mac e vêm pelo mesmo
+       cano (lista PERMITIDOS do servidor-web.js). Apagar e "Salvar no caderno" só no Mac: respondem na hora. */
+    estudoListar: (o) => chamar('estudo:listar', o),
+    estudoGravar: (o) => chamar('estudo:gravar', o),
+    estudoApagar: () => Promise.resolve({ ok: false, erro: 'Apagar um estudo só funciona no Mac.' }),
+    estudoSalvarNota: () => Promise.resolve({ ok: false, erro: 'Salvar no caderno só funciona no Mac.' }),
+    cartoesListar: () => chamar('cartoes:listar'),
+    cartoesGuardar: (o) => chamar('cartoes:guardar', o),
+    cartoesResponder: (o) => chamar('cartoes:responder', o),
+    cartoesApagar: () => Promise.resolve({ ok: false, erro: 'Apagar um cartão só funciona no Mac.' }),
     skills: (e) => chamar('skills:list', e),
     /* prompts salvos e busca de arquivo do "@": os dois moram no Mac e vem pelo mesmo cano.
        Sem estas duas linhas o menu "/" do telefone morria inteiro num TypeError — o app.js e
@@ -478,7 +488,33 @@
        na hora, com o tipo certo, senão o app.js (que é o MESMO arquivo nos dois) morreria num
        TypeError e derrubaria o boot do celular. */
     rotinasListar: () => chamar('rotinas:listar'),
+    robosOutros: () => chamar('robos:outros'),
+    robosRodar: () => Promise.resolve({ error: 'Rodar robô só funciona no Mac.' }),
     rotinasDisparar: () => Promise.resolve({ error: 'Disparar uma rotina só funciona no Mac.' }),
+    /* g6-automacao: no celular ele VÊ os funcionários e diz "Já resolvi"; criar, ligar, apagar,
+       log, Terminal, conectores e diagnóstico são do Mac (o main nem expõe ao Wi-Fi). */
+    funcionariosListar: () => chamar('funcionarios:listar'),
+    funcionariosResolvi: (o) => chamar('funcionarios:resolvi', o),
+    funcionariosAbrir: () => Promise.resolve({ error: 'Abrir arquivo só no computador.' }),
+    funcionariosLink: () => Promise.resolve({ error: 'Este link abre pelo navegador do celular.' }),
+    rotinasDoCockpit: () => Promise.resolve({ itens: [] }),
+    rotinasCriar: () => Promise.resolve({ error: 'Criar uma rotina só funciona no Mac.' }),
+    rotinasApagar: () => Promise.resolve({ error: 'Apagar uma rotina só funciona no Mac.' }),
+    rotinasLigar: () => Promise.resolve({ error: 'Ligar ou desligar uma rotina só funciona no Mac.' }),
+    rotinasLog: () => Promise.resolve({ error: 'O log das rotinas só abre no Mac.' }),
+    rotinasModelos: () => Promise.resolve(null),
+    rotinasFinder: () => Promise.resolve({ error: 'O Finder é do Mac.' }),
+    rotinasItensDeInicio: () => Promise.resolve({ error: 'Os Ajustes do Sistema são do Mac.' }),
+    rotinasAbrirPasta: () => Promise.resolve({ error: 'A pasta da rotina abre só no Mac.' }),
+    mcpDiagnostico: () => Promise.resolve({ error: 'O diagnóstico dos conectores só roda no Mac.' }),
+    mcpRecarregar: () => Promise.resolve({ error: 'Recarregar os conectores só funciona no Mac.' }),
+    conectoresLista: () => Promise.resolve({ error: 'A escolha dos conectores da aba é feita no Mac.' }),
+    conectoresReligarCodex: () => Promise.resolve({ error: 'Religar os chats só funciona no Mac.' }),
+    terminalContinuar: () => Promise.resolve({ ok: false, error: 'O Terminal é do Mac.' }),
+    terminalAberto: () => Promise.resolve({ aberto: false }),
+    onDeFora: () => {},
+    deForaPronto: () => Promise.resolve({ ok: false }),
+    contasCifraDisponivel: () => Promise.resolve({ ok: false }),
     mcpList: (e) => chamar('mcp:list', e),
     mcpAcao: (o) => chamar('mcp:acao', o),
     auth: (o) => chamar('auth:acao', o),
@@ -541,6 +577,58 @@
     onEspelho: (cb) => { (ouvintes['espelho'] = ouvintes['espelho'] || []).push(cb); },
     onCodexEvent: (cb) => { (ouvintes['codex:event'] = ouvintes['codex:event'] || []).push(cb); },
     onMenu: () => {},
+    /* g3-debate — debate entre motores e concurso de agentes: rodam IA e mexem no git do Mac, os
+       canais ficam fora do Wi-Fi. Aqui respondem que só funcionam no Mac (e a tela esconde os itens). */
+    ...Object.fromEntries(['debateStart', 'debateGet', 'debateList', 'debateLeitura', 'debateContinue', 'debateStop', 'debateReview',
+      'concursoCriar', 'concursoResumo', 'concursoDescartar', 'concursoFecharLado', 'concursoLimparOrfaos', 'concursoEscolhido']
+      .map((n) => [n, () => Promise.resolve({ error: 'Isto só funciona no Mac.' })])),
+    onDebateEvent: () => {},
+    /* g5-tela — os quatro são só da janela do Mac (tiram print da tela ou leem arquivo do
+       disco): no telefone respondem na hora, sem ir ao Mac. A tela também esconde os botões aqui
+       (window.SEM_ELECTRON), então isto é só a rede para não quebrar. */
+    printPagina: () => Promise.resolve({ ok: false, error: 'O print da página só sai na janela do Mac.' }),
+    recorteTirar: () => Promise.resolve({ error: 'O recorte de tela só existe na janela do Mac.' }),
+    recorteAjustes: () => Promise.resolve({ error: 'Só na janela do Mac.' }),
+    chaveMidia: () => Promise.resolve(null),
+    /* g1-conversa — recursos da conversa que são só do Mac: aqui respondem "não" sem quebrar a tela
+       (o app.js nem mostra os botões no celular: confere window.SEM_ELECTRON antes) */
+    // 30/11: a voz clonada do ElevenLabs toca no próprio celular (o Mac prepara o áudio em /voz)
+    vozEstado: () => chamar('voz:estado'),
+    vozCelular: (o) => chamar('voz:celular', o),
+    ouvirFalar: () => Promise.resolve({ ok: false, error: 'Isto só funciona no Mac.' }),
+    ouvirParar: () => Promise.resolve({ ok: true, parou: false }),
+    ouvirVozes: () => Promise.resolve({ vozes: [], escolhida: '' }),
+    onOuvirFim: () => {},
+    proximoSugerir: () => Promise.resolve({ itens: [] }),
+    proximoCancelar: () => Promise.resolve({ ok: true, cancelou: false }),
+    copiarTabela: () => Promise.resolve({ ok: false, error: 'Isto só funciona no Mac.' }),
+    exportarResposta: () => Promise.resolve({ ok: false, error: 'Isto só funciona no Mac.' }),
+    miniPedido: () => Promise.resolve({ ok: false, erro: 'A mini página só abre no Mac.' }),
+    onMini: () => {},
+    /* g4-seguranca: no celular a caixa de revisão é só para ver, e o "aprovar de longe" acha e
+       responde o pedido de um chat do Mac. O resto (ajustes da trava, rodar ação de robô, abrir
+       arquivo, mandar teste do aviso, guardar o plano) é do Mac: responde na hora, sem TypeError. */
+    revisaoListar: () => chamar('revisao:listar'),
+    longeVer: (o) => chamar('longe:ver', o),
+    longeResponder: (o) => chamar('longe:responder', o),
+    longeRetrato: () => Promise.resolve(false),
+    segurancaLer: () => Promise.resolve({}),
+    segurancaGravar: () => Promise.resolve({ ok: false, error: 'Os ajustes de segurança são do Mac.' }),
+    travaAbrirLista: () => Promise.resolve({ ok: false, error: 'A lista da trava abre no Mac.' }),
+    travaConferir: () => Promise.resolve({ motivo: '' }),
+    onSegurancaRecado: () => {},
+    revisaoAcao: () => Promise.resolve({ erro: 'Aprovar, rodar e arquivar só no Mac.' }),
+    revisaoConcluir: () => Promise.resolve({ erro: 'Aprovar, rodar e arquivar só no Mac.' }),
+    revisaoMiniatura: () => Promise.resolve({ erro: 'Só no Mac.' }),
+    revisaoImagem: () => Promise.resolve({ erro: 'Só no Mac.' }),
+    revisaoAbrir: () => Promise.resolve({ error: 'Só no Mac.' }),
+    revisaoLink: () => Promise.resolve({ error: 'Só no Mac.' }),
+    revisaoAbrirPasta: () => Promise.resolve({ error: 'Só no Mac.' }),
+    onRevisaoMudou: () => {},
+    imessageTeste: () => Promise.resolve({ ok: false, error: 'O teste do aviso sai do Mac.' }),
+    telegramTeste: () => Promise.resolve({ ok: false, error: 'O teste do aviso sai do Mac.' }),
+    telegramEstado: () => Promise.resolve({}),
+    planoGuardar: () => Promise.resolve({ ok: false }),
   };
 
   /* ---- rede de seguranca: nunca mais travar por falta de uma funcao ----

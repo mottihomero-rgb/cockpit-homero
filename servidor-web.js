@@ -23,6 +23,7 @@ Object.assign(TIPOS, { '.mjs': 'text/javascript; charset=utf-8', '.wasm': 'appli
 const PERMITIDOS = new Set([
   // espelho do Mac (16/11): ler o retrato dos chats e pedir que o MAC faca (enviar, parar...)
   'espelho:estado', 'espelho:cmd',
+  'voz:estado', 'voz:celular',   // 30/11: ouvir com a voz clonada no celular
   'config:get', 'sys:home', 'sys:pessoal', 'fs:list', 'fs:read', 'fs:buscarArquivos',
   'pane:start', 'pane:send', 'pane:respond', 'pane:perguntas', 'pane:plano', 'sessions:tempo', 'pane:settings', 'pane:steer',
   'pane:compactar', 'pane:interrupt', 'pane:stop', 'pane:approve',
@@ -43,7 +44,7 @@ const PERMITIDOS = new Set([
   'arquivo:ver', 'arquivo:verVps', 'term:linhaShell',
   'arquivo:revisar', 'arquivo:revisaoConferir',
   'conta:ler', 'uso:ler', 'gemini:modelos', 'agentes:claude', 'agentes:nomes', 'detalhe:perguntar', 'detalhe:cancelar', 'git:status', 'git:diff',
-  'motores:versoes', 'motores:disponiveis', 'rotinas:listar',
+  'motores:versoes', 'motores:disponiveis', 'rotinas:listar', 'robos:outros',
   'mcp:list', 'mcp:acao', 'auth:acao',
   /* Estes tres a tela do celular OFERECE no menu, e sem eles aqui o toque so respondia
      "so funciona no Mac". Nenhum abre terminal: config:claude so LE e devolve contagem
@@ -52,6 +53,14 @@ const PERMITIDOS = new Set([
      entrou com a senha ja manda o agente escrever arquivo pelo pane:send: estes tres nao
      abrem porta nova nenhuma. */
   'config:claude', 'arquivo:desfazer', 'vault:salvar',
+  // g2-estudar: o Estudar (registro dos estudos e baralho de cartões, arquivos do Mac). Apagar e salvar no caderno ficam só no Mac.
+  'estudo:listar', 'estudo:gravar', 'cartoes:listar', 'cartoes:guardar', 'cartoes:responder',
+  /* g4-seguranca: a caixa de revisão só para VER (sem comando, caminho nem log) e o "aprovar de
+     longe": ver o pedido de um chat do Mac (leitura) e responder a ele pelos mesmos pane:approve /
+     pane:plano / pane:perguntas que já estão aqui, com a chave e o chat conferidos no main. */
+  'revisao:listar', 'longe:ver', 'longe:responder',
+  // g6-automacao: o celular VÊ os funcionários (lista sem caminho) e diz "Já resolvi"
+  'funcionarios:listar', 'funcionarios:resolvi',
 ]);
 
 /* A sessao era procurada solta no meio do texto dos cookies: 'ck=' casa dentro de
@@ -285,7 +294,7 @@ function receberUpload(req, res, { temSessao, pasta, endereco }) {
   res.on('close', abortou);
 }
 
-function criar({ pastaRenderer, handlers, ouvintes, porta, senha, aoLog, somenteTailscale = false, endereco = '', pastaColados = '', arquivoSessoes }) {
+function criar({ pastaRenderer, handlers, ouvintes, rotas = {}, porta, senha, aoLog, somenteTailscale = false, endereco = '', pastaColados = '', arquivoSessoes }) {
   const { WebSocketServer } = require('ws');
   // R2-041: o main.js sobe com endereco placeholder e troca depois (web.endereco = end),
   // ja que o tailscale responde so depois do boot. Antes esse valor ficava preso no
@@ -462,6 +471,10 @@ function criar({ pastaRenderer, handlers, ouvintes, porta, senha, aoLog, somente
     res.setHeader('Set-Cookie', cookieLogin(t));
     // espelho (16/11): foto/video que aparece num chat do Mac. Só imagem e video, só arquivo que existe.
     if (url.pathname === '/espelho-arquivo') return mandarMidiaDoMac(req, res, url.searchParams.get('c') || '');
+    // rotas extras do main (30/11: /voz, o áudio da voz clonada), só com sessão válida
+    if (rotas && Object.prototype.hasOwnProperty.call(rotas, url.pathname) && typeof rotas[url.pathname] === 'function') {
+      try { return rotas[url.pathname](req, res, url); } catch (e) { res.writeHead(500); return res.end(); }
+    }
     if (url.pathname.startsWith('/revisao/')) {
       const m = url.pathname.match(/^\/revisao\/([a-f0-9]{48})\/(.+)$/);
       let recurso;

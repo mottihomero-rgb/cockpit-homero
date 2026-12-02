@@ -1,0 +1,105 @@
+/* ============================================================================
+   AJUSTES · hierarquia e respiro (22/11/2026)
+   Carrega por último, no Mac e no celular. Tudo preso na vista de Ajustes: as classes .aj, .chave
+   e .info também servem outras telas. Três níveis de texto e só:
+     grupo 13/700 label-1  ·  linha 12/400 label-1  ·  detalhe 11/400 label-2
+   Espaço: 20 entre grupos, 7 do título ao cartão, 10 acima e abaixo de cada linha.
+   ============================================================================ */
+.side-view[data-view="settings"] {
+  & .side-head > span:first-child{font:700 17px/22px var(--font-sans);letter-spacing:-.2px}
+  & .settings{gap:20px;padding:8px 4px 28px 12px}
+
+  /* grupo */
+  & .aj-grupo{flex:none;gap:7px}
+  & .aj-grupo:has(.aj):not(:has(.aj:not(.hidden))){display:none}
+  & .aj-gtit{padding:0 12px;font:700 13px/16px var(--font-sans);color:var(--label-1);text-wrap:balance}
+  & .aj-cartao{background:var(--fill-3);border-radius:var(--r-panel)}
+
+  /* linha: o fio começa junto do texto, como nos Ajustes do Mac */
+  & .aj{position:relative;min-height:40px;padding:10px 12px;border:0;column-gap:10px;row-gap:9px}
+  & .aj + .aj:not(.aj-filho)::before{content:"";position:absolute;top:0;left:12px;right:0;height:1px;background:var(--separator)}
+  & .aj.aj-filho{min-height:0;padding-top:0}
+  & .aj-tit{justify-content:flex-start;gap:6px;font:400 12px/16px var(--font-sans);text-wrap:balance}
+  & .aj-txt{color:var(--label-2)}
+  & .info{position:relative;margin:0}
+  & .info::after{content:"";position:absolute;inset:-5px}
+
+  /* controles: todos com 24 de altura */
+  & :is(.aj-pop,.foto-btns .btn-wide,.aj-seg-bt,.aj-conta .ajc-bt,.aj-voz-campo){height:24px;border-radius:var(--r-mini);font:500 11px/14px var(--font-sans)}
+  & :is(.aj-seg-linha input[type="text"],.aj-campo){height:28px;box-sizing:border-box;border:0;border-radius:var(--r-mini);
+    background:var(--fill-2);color:var(--label-1);font:400 12px/16px var(--font-sans);outline:none}
+  & .aj-campo:focus{box-shadow:var(--anel-foco)}
+  & ::placeholder{color:var(--label-3)}
+
+  /* controle embaixo do título, na largura toda */
+  & .aj.aj-pilha,& .aj:has(> #btnDefCwd),& .aj:has(> #btnInboxAbrir){
+    & > .aj-tit{flex:1 0 100%}
+    & > .aj-pop:has(.path-box){flex:1 0 100%;max-width:none;height:28px;padding:0 6px 0 9px;justify-content:space-between}
+  }
+  & textarea.aj-campo.aj-area{flex:1 0 100%;width:100%;height:auto;field-sizing:content;min-height:64px;max-height:220px;padding:8px 9px;resize:vertical;line-height:16px}
+
+  /* contas: nome e botão em cima; e-mail e uso com a largura toda embaixo */
+  & .aj.aj-conta:not(.aj-conta-add){display:grid;grid-template-columns:18px minmax(0,1fr) auto;align-items:center;gap:2px 9px}
+  & .aj-conta:not(.aj-conta-add) .ajc-logo{grid-column:1;grid-row:1}
+  & .aj-conta .ajc-txt{display:contents}
+  & .aj-conta .ajc-n{grid-column:2;grid-row:1;font:600 12px/24px var(--font-sans)}
+  & .aj-conta .ajc-bt{grid-column:3;grid-row:1}
+  & .aj-conta :is(.ajc-e,.ajc-u){grid-column:2/4;font:400 11px/15px var(--font-sans);color:var(--label-2)}
+  & .aj-conta .ajc-e{grid-row:2;white-space:normal;overflow-wrap:anywhere}
+  & .aj-conta .ajc-u{grid-row:3;white-space:normal;font-variant-numeric:tabular-nums}
+  & .aj-conta-add .ajc-add{height:22px}
+  & .aj-conta-add .ajc-ias{padding:0}
+  & .aj-cartao .aj-conta:first-child{border-radius:var(--r-panel) var(--r-panel) 0 0}
+  & .aj-cartao .aj-conta:last-child{border-radius:0 0 var(--r-panel) var(--r-panel)}
+
+  /* miniaturas em duas colunas iguais (o Jornal sobrava sozinho na linha de baixo) */
+  & .aj.aj-miniaturas{padding:12px;gap:12px}
+  & .aj-mini{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 8px;padding:0 4px}
+  & .mini-op{gap:7px;font:400 11px/14px var(--font-sans)}
+  & .mini-op.on{font-weight:600}
+
+  /* foto: "Remover" sempre à vista, para a linha não pular com o mouse em cima */
+  & .aj:has(> .foto-linha){
+    & > .aj-tit{flex:1 0 100%}
+    & .foto-linha{flex:1 0 100%;display:flex;align-items:center;gap:10px}
+    & .foto-prev{width:32px;height:32px;flex:none}
+    & .foto-prev .ic{width:16px;height:16px}
+    & .foto-btns{flex-wrap:wrap}
+    & #btnFotoTirar{display:inline-block}
+  }
+
+  /* voz que lê */
+  & .aj-voz{flex:1 0 100%;min-width:0;margin:0;flex-wrap:wrap}
+  & .aj-voz-campo{flex:1 1 128px;width:0;min-width:0}
+  & .aj-voz .aj-pop{padding:0 9px}
+
+  /* endereço e senha do celular, um por linha */
+  & .aj :is(.web-info,.hint){margin:0}
+  & .web-info{padding:9px 10px;border-radius:var(--r-control);background:var(--fill-2);line-height:16px;min-width:0}
+  & .web-info b{display:block;overflow-wrap:anywhere}
+  & .web-info b:first-child{margin-bottom:8px}
+  & .web-info br{display:none}
+
+  /* o que pertence ao interruptor de cima */
+  & .aj-seg-linha{width:100%;flex-wrap:wrap;gap:6px}
+  & .aj.aj-seg-linha{box-sizing:border-box}
+  & .aj-seg-linha input[type="text"]{flex:1 1 120px;width:0;min-width:0}
+  & .aj-seg-caminho{flex:1 0 100%;white-space:normal;overflow-wrap:anywhere;color:var(--label-2)}
+  & .aj-seg-estado{color:var(--label-2)}
+  & .aj-seg-estado:empty{display:none}
+}
+#estudoBloco.aj-grupo .aj > #btnEstudoPastaPadrao{margin:0 0 0 auto}
+
+/* celular: dedo e campo sem zoom do Safari */
+@media (max-width: 820px), (pointer: coarse) and (max-width: 1100px) {
+  body:has(#btnGaveta) .side-view[data-view="settings"] {
+    & .aj{min-height:48px}
+    & .aj.aj-filho{min-height:0}
+    & :is(.aj-pop,.btn-wide,.aj-conta .ajc-bt,.aj-voz-campo){min-height:36px}
+    & #formSairCelular{margin:0}
+    & #formSairCelular .btn-wide{width:auto;margin:0;padding:0 14px;border:0;border-radius:var(--r-mini);
+      background:var(--fill-2);color:var(--label-1);font:500 12px/16px var(--font-sans)}
+    & .aj :is(input[type="text"],textarea,select){font-size:16px}
+    & .info::after{inset:-12px}
+  }
+}

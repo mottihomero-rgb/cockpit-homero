@@ -61,47 +61,54 @@ function pane(c, props = {}) {
     titulo: 'Teste', anexos: [], hist: [], filaMsgs: [], blocks: new Map(), tools: new Map(), el, chat, ...props };
   c.panes.set(P.id, P); return P;
 }
-const queueFns = ['painelAindaAtual', 'invalidarConversa', 'juntarNaFila', 'agendarFila'];
+/* 22/11 (app.js, comentário de porNaFila): "cada mensagem é um pedido. P.queued é a lista deles
+   (ou null); um sai por turno." Antes a fila era UM pacote com os textos grudados por \n\n
+   (juntarNaFila). Os testes abaixo guardam as mesmas promessas (não disparar depois de fechar,
+   não disputar motor ocupado, manter a ordem, não perder texto no erro) na fila de pacotes. */
+const queueFns = ['painelAindaAtual', 'invalidarConversa', 'porNaFila', 'pausarFila', 'tirarDoHist', 'descerBolha', 'agendarFila'];
 const sendFns = [...queueFns, 'send'];
+const textos = (fila) => Array.from(fila || [], p => p.text);
 test('fila permanece no painel até a entrega e não dispara depois de fechar', async () => {
-  const c = context(queueFns), P = pane(c, { queued: { text: 'antiga' } });
+  const c = context(queueFns), P = pane(c, { queued: [{ text: 'antiga' }] });
   c.agendarFila(P);
-  assert.equal(P.queued.text, 'antiga');
+  assert.deepEqual(textos(P.queued), ['antiga']);
   c.panes.delete(P.id);
   await c.timers[0].fn();
   assert.equal(c.sent.length, 0);
 });
 test('trocar conversa cancela o timer da fila antiga', () => {
-  const c = context(queueFns), P = pane(c, { queued: { text: 'antiga' } });
+  const c = context(queueFns), P = pane(c, { queued: [{ text: 'antiga' }] });
   c.agendarFila(P); c.invalidarConversa(P);
   assert.equal(c.timers.length, 0); assert.equal(P.filaTimer, null);
 });
 test('entrega da primeira fila preserva a marca das mensagens que chegaram durante o envio', async () => {
   const c = context(queueFns), ack = deferred(), anterior = element(), nova = element();
   anterior.classList.add('esperando'); nova.classList.add('esperando');
-  c.window.api.paneSend = () => ack.promise;
-  const P = pane(c, { queued: { text: 'primeira' }, filaMsgs: [{ el: anterior }] });
+  c.window.api.paneSend = (p) => { c.sent.push(p); return ack.promise; };
+  const P = pane(c, { queued: [{ text: 'primeira', bolha: anterior }], filaMsgs: [{ el: anterior }] });
   c.agendarFila(P); const running = c.timers[0].fn();
-  c.juntarNaFila(P, { text: 'segunda' }); P.filaMsgs.push({ el: nova });
+  c.porNaFila(P, { text: 'segunda', bolha: nova }); P.filaMsgs.push({ el: nova });
   ack.resolve(true); await running;
   assert.equal(anterior.classList.contains('esperando'), false);
   assert.equal(nova.classList.contains('esperando'), true);
-  assert.equal(P.queued.text, 'segunda'); assert.equal(P.filaMsgs.length, 1);
+  assert.deepEqual(textos(P.queued), ['segunda']); assert.equal(P.filaMsgs.length, 1);
+  assert.deepEqual(c.sent.map(x => x.text), ['primeira'], 'um pedido por turno: a segunda espera o próximo fim de turno');
 });
 test('fila não disputa um motor que ficou ocupado antes do timer', async () => {
-  const c = context(queueFns), P = pane(c, { queued: { text: 'primeira' } });
+  const c = context(queueFns), P = pane(c, { queued: [{ text: 'primeira' }] });
   c.agendarFila(P); P.busy = true; await c.timers[0].fn();
-  assert.equal(c.sent.length, 0); assert.equal(P.queued.text, 'primeira');
+  assert.equal(c.sent.length, 0); assert.deepEqual(textos(P.queued), ['primeira']);
 });
 test('erro na entrega devolve as duas filas em ordem sem perder texto', async () => {
-  const c = context(queueFns), ack = deferred(); let returned;
-  c.devolverFilaAoCampo = (P, q) => { returned = q; };
+  // devolverFilaAoCampo de verdade: o que importa é o texto que volta para a caixa
+  const c = context([...queueFns, 'tirarBolhasDaFila', 'reporAnexos', 'devolverFilaAoCampo']), ack = deferred();
   c.window.api.paneSend = () => ack.promise;
-  const P = pane(c, { queued: { text: 'primeira', displayText: 'primeira' } });
+  const P = pane(c, { queued: [{ text: 'primeira', displayText: 'primeira' }] });
   c.agendarFila(P); const running = c.timers[0].fn();
-  c.juntarNaFila(P, { text: 'segunda', displayText: 'segunda' });
+  c.porNaFila(P, { text: 'segunda', displayText: 'segunda' });
   ack.resolve({ ok: false, error: 'caiu' }); await running;
-  assert.equal(returned.text, 'primeira\n\nsegunda'); assert.equal(P.busy, false); assert.equal(P.started, false);
+  assert.equal(P.el.nodes['.p-input'].value, 'primeira\n\nsegunda'); assert.equal(P.queued, null);
+  assert.equal(P.busy, false); assert.equal(P.started, false);
 });
 test('envio durante troca de motor ou leitura de histórico preserva o rascunho', async () => {
   for (const state of ['trocando', 'carregandoHistorico']) {
@@ -124,10 +131,12 @@ test('falha de envio mantém contexto transferido para a próxima tentativa', as
   assert.equal(P.passarContexto, 'CONTEXTO:'); assert.equal(P.el.nodes['.p-input'].value, 'pedido'); assert.equal(P.busy, false);
 });
 test('mensagem digitada na pausa de 150 ms respeita a ordem da fila', async () => {
-  const c = context([...sendFns, 'marcarNaFila']), P = pane(c, { queued: { text: 'primeira', displayText: 'primeira' } });
+  const c = context([...sendFns, 'marcarNaFila']), P = pane(c, { queued: [{ text: 'primeira', displayText: 'primeira' }] });
   P.el.nodes['.p-input'].value = 'segunda'; await c.send(P);
-  assert.equal(c.sent.length, 0); assert.equal(P.queued.text, 'primeira\n\nsegunda');
-  await c.timers[0].fn(); assert.equal(c.sent[0].text, 'primeira\n\nsegunda');
+  assert.equal(c.sent.length, 0); assert.deepEqual(textos(P.queued), ['primeira', 'segunda'], 'entra atrás, como outro pedido');
+  await c.timers[0].fn();
+  assert.deepEqual(c.sent.map(x => x.text), ['primeira'], 'a mais antiga sai primeiro');
+  assert.deepEqual(textos(P.queued), ['segunda']);
 });
 test('steer recusado depois que o turno acabou agenda a mensagem em vez de prendê-la', async () => {
   const c = context([...sendFns, 'marcarNaFila']), ack = deferred(), P = pane(c, { busy: true, envio: 'entra' });

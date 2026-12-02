@@ -148,7 +148,12 @@ test('no iPhone a dica da Aparência fala do iPhone, não do Mac', () => {
   const web = dica(ler('renderer/index-web.html'));
   assert.match(web, /iPhone/);
   assert.doesNotMatch(web, /\bMac\b/, 'a dica do celular promete seguir o Mac: ' + web);
-  assert.match(dica(ler('renderer/index.html')), /do Mac/, 'no Mac a dica continua falando do Mac');
+  /* 22/11 (index.html: "um cartão por assunto"): no Mac "Aparência" virou o título do cartão
+     (aj-gtit) e a linha das miniaturas se chama "Tema". A dica mora agora nessa linha. */
+  const mac = ler('renderer/index.html');
+  assert.match(mac, /<div class="aj-gtit">Aparência<\/div>/, 'no Mac a Aparência é o cartão');
+  const dicaMac = (mac.match(/Tema<button class="info"[^>]*data-dica="([^"]*)"/) || [])[1] || '';
+  assert.match(dicaMac, /do Mac/, 'no Mac a dica continua falando do Mac');
 });
 
 test('Aparência escolhida chega ao Mac: config:set acerta o nativeTheme (e o nome antigo vale)', () => {

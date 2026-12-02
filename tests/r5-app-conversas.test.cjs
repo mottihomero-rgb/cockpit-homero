@@ -324,7 +324,7 @@ function contextoDesenho() {
     ctx.feito.push(P.engine + ':' + m.text);
     P.hist.push({ quem: m.role === 'user' ? 'Você' : ctx.nomeDoMotor(P.engine), texto: m.text });
   };
-  vm.runInContext([pegar('lerHistoricoDaParte'), pegar('lerPartes'), pegar('avisarPartesIndisponiveis'), pegar('desenharPartes')].join('\n'), ctx);
+  vm.runInContext([pegar('lerHistoricoDaParte'), pegar('lerPartes'), pegar('avisarPartesIndisponiveis'), pegar('horaDasRespostas'), pegar('desenharPartes')].join('\n'), ctx);
   return ctx;
 }
 
@@ -338,7 +338,7 @@ test('ordem de carregar: da parte mais velha para a mais nova, com a faixa de tr
         A2: [{ role: 'user', text: 'pedido 3' }] }[o.id]; },
     sessionHistoryRemoto: async () => [],
   } };
-  const P = { engine: 'claude', hist: [], chat: { appendChild() {} } };
+  const P = { engine: 'claude', hist: [], chat: { appendChild() {}, querySelectorAll: () => [] } };   // horaDasRespostas lê as falas do chat
   const lidas = await ctx.lerPartes([A, C, A2]);
   assert.equal(ctx.desenharPartes(P, lidas), 5);
   assert.deepEqual([...ctx.feito], ['claude:pedido 1', 'claude:resp claude', 'troca:Claude>Codex',
@@ -351,7 +351,7 @@ test('ordem de carregar: da parte mais velha para a mais nova, com a faixa de tr
 test('uma parte que falha (ou sumiu) não derruba as outras', async () => {
   const ctx = contextoDesenho();
   ctx.window = { api: { sessionHistory: async (o) => { if (o.id === 'C') throw new Error('ilegível'); return [{ role: 'bot', text: o.id }]; } } };
-  const P = { engine: 'claude', hist: [], chat: { appendChild() {} } };
+  const P = { engine: 'claude', hist: [], chat: { appendChild() {}, querySelectorAll: () => [] } };   // horaDasRespostas lê as falas do chat
   const lidas = await ctx.lerPartes([A, C, A2]);
   assert.ok(lidas[1].erro);
   ctx.desenharPartes(P, lidas);
@@ -384,7 +384,7 @@ function contextoAbrir() {
     renderizarHistorico: (P, m) => ctx.feito.push(P.engine + ':' + m.text),
     marcaTroca: () => ctx.feito.push('troca'), nomeDoMotor: m => m,
   });
-  vm.runInContext([pegarConst('refDaParte'), pegar('lerHistoricoDaParte'), pegar('lerPartes'), pegar('avisarPartesIndisponiveis'), pegar('desenharPartes'),
+  vm.runInContext([pegarConst('refDaParte'), pegar('lerHistoricoDaParte'), pegar('lerPartes'), pegar('avisarPartesIndisponiveis'), pegar('horaDasRespostas'), pegar('desenharPartes'),
     pegar('openSession')].join('\n') + '\nthis.openSession = openSession;', ctx);
   ctx.partesDaCadeia = (s) => [s];
   ctx.window.api.sessionHistory = async (o) => [{ role: 'bot', text: o.id }];
@@ -427,12 +427,12 @@ function contextoReabrir(chats, ligacoes, historicos) {
     renderizarHistorico: (P, m) => { ctx.feito.push(P.engine + ':' + m.text); P.hist.push({ quem: m.role === 'user' ? 'Você' : P.engine, texto: m.text }); },
     novaAbaProjeto: (cwd) => { const A = { id: 'a' + (abas.size + 1), cwd, ordem: [] }; abas.set(A.id, A); return A; },
     newPane: (o) => { const P = { id: 'p' + (panes.size + 1), engine: o.engine, cwd: o.cwd, titulo: o.titulo || '', hist: [],
-      partesAnteriores: [], parteAnterior: null, passarContexto: null, notas: [], chat: {}, el: {} };
+      partesAnteriores: [], parteAnterior: null, passarContexto: null, notas: [], chat: { querySelectorAll: () => [] }, el: {} };   // horaDasRespostas lê as falas do chat
       panes.set(P.id, P); o.aba.ordem.push(P.id); return P; },
   });
   ctx.window.api.sessionHistory = async (o) => historicos[o.id] || [];
   ctx.somarTempoDoHistorico = () => {};   // 26/09: o tempo total do chat é lido à parte
-  vm.runInContext([pegar('lerHistoricoDaParte'), pegar('lerPartes'), pegar('avisarPartesIndisponiveis'), pegar('desenharPartes'), pegar('restaurarAbasCorpo')].join('\n')
+  vm.runInContext([pegar('lerHistoricoDaParte'), pegar('lerPartes'), pegar('avisarPartesIndisponiveis'), pegar('horaDasRespostas'), pegar('desenharPartes'), pegar('restaurarAbasCorpo')].join('\n')
     + '\nthis.restaurarAbasCorpo = restaurarAbasCorpo;', ctx);
   return ctx;
 }

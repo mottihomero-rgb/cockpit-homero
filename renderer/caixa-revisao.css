@@ -1,0 +1,129 @@
+/* ==========================================================================
+   LEVA 11 (15/10) — caixa de revisão ("Para revisar"). Leva 18 (05/11): mora no topo do painel Rotinas,
+   como uma seção dele (título no padrão .rot-grupo, com a contagem), e só aparece quando há o que revisar.
+   Só tokens do redesenho (cockpit-tokens.css): vale no claro e no escuro. O desenho segue o
+   painel Rotinas (mesma coluna, mesmos botões pequenos de 24, mesmo bloco de log), com cada item
+   num cartão neutro (o fill-4 de raio 10 dos Ajustes) para separar um robô do outro.
+   ========================================================================== */
+
+/* o número do relógio (leva 18): azul quando é só o que revisar (há o que ver); com rotina parada continua o
+   vermelho de erro do selo (janela.css). Quem decide é o pintarSeloRotinas. */
+#activitybar .act[data-view="rotinas"] .act-selo.so-revisar{background:var(--accent)}
+
+/* a seção no topo do painel Rotinas: o mesmo recuo da lista (.rot: 8 à esquerda) e 12 antes do 1º grupo dela */
+.rev-bloco{flex:none;display:flex;flex-direction:column;gap:6px;padding:0 0 14px 8px;min-width:0}
+.rev-bloco.hidden{display:none}
+.rev-bloco .rev-grupo{margin-top:0}
+.rev{display:flex;flex-direction:column;gap:8px;min-width:0;font:var(--f-body)}
+.rev-nota{padding:0 4px;font:var(--f-sub);color:var(--label-3)}
+
+.rev-item{display:flex;flex-direction:column;gap:6px;padding:10px 12px 12px;border-radius:10px;
+  background:var(--fill-4);box-shadow:inset 0 0 0 1px var(--separator);min-width:0}
+.rev-cab{display:flex;align-items:center;gap:6px;min-width:0;font:var(--f-sub);color:var(--label-3)}
+.rev-alerta{flex:none;display:flex;color:var(--status-error)}
+.rev-alerta .ic{width:12px;height:12px}
+.rev-origem{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--label-2)}
+.rev-quando{flex:none;margin-left:auto;font-variant-numeric:tabular-nums}
+.rev-tit{font:600 13px/17px var(--font-sans);color:var(--label-1);overflow-wrap:anywhere}
+.rev-item.falha .rev-tit{color:var(--status-error)}
+.rev-resumo{font:var(--f-sub);color:var(--label-2);white-space:pre-wrap;overflow-wrap:anywhere}
+.rev-resumo.cortado{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.rev-mais{align-self:flex-start;margin:-4px 0 0;padding:0;border:0;background:none;cursor:pointer;
+  font:var(--f-sub);color:var(--accent-text)}
+.rev-mais:hover{text-decoration:underline}
+
+/* o fim do log da rotina: o mesmo bloco de saída do painel Rotinas, mais baixo */
+.rev-log{margin:0;max-height:140px;overflow:auto;padding:8px 10px;border-radius:8px;
+  background:var(--code-bg);box-shadow:inset 0 0 0 1px var(--separator);
+  font:var(--f-mono);color:var(--label-1);white-space:pre-wrap;overflow-wrap:anywhere}
+
+/* arquivos: miniatura de 72 para imagem (com "Marcar" embaixo) e etiqueta para o resto */
+.rev-arqs{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-start}
+.rev-foto{display:flex;flex-direction:column;align-items:center;gap:4px}
+.rev-mini{width:72px;height:72px;padding:0;border:0;border-radius:8px;overflow:hidden;cursor:pointer;
+  background:var(--fill-2);box-shadow:inset 0 0 0 1px var(--separator)}
+.rev-mini img{width:100%;height:100%;object-fit:cover;display:block}
+.rev-mini.lendo{background:var(--fill-3)}
+.rev-mini:hover{box-shadow:inset 0 0 0 1px var(--separator-strong)}
+.rev-marcar{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 6px;border:0;border-radius:6px;
+  background:transparent;color:var(--label-2);font:var(--f-sub);cursor:pointer}
+.rev-marcar:hover{background:var(--fill-3);color:var(--label-1)}
+.rev-marcar .ic{width:11px;height:11px}
+.rev-arq{display:inline-flex;align-items:center;gap:6px;max-width:100%;height:24px;padding:0 8px;border:0;border-radius:6px;
+  background:var(--fill-2);color:var(--label-1);font:var(--f-sub);cursor:pointer}
+.rev-arq:hover{background:var(--fill-1)}
+.rev-arq:disabled{background:var(--fill-3);color:var(--label-2);cursor:default}
+.rev-arq.sumiu{color:var(--label-3);text-decoration:line-through}
+.rev-arq .ic{flex:none;width:12px;height:12px;color:var(--label-2)}
+.rev-arq-nome{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rev-link{align-self:flex-start;height:24px;margin-left:-8px;padding:0 8px;font:var(--f-callout);color:var(--accent-text)}
+
+/* os botões: os do robô (o 1º é o principal), um vão, Concluído e Descartar */
+.rev-acoes{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:2px}
+.rev-acoes .rd-bt{height:24px;padding:0 10px;font:var(--f-callout)}
+.rev-acoes .rd-bt .rd-anel{width:10px;height:10px}
+.rev-fim{display:flex;align-items:center;gap:6px}
+.rev-fim .rd-bt{height:24px;padding:0 10px;font:var(--f-callout)}
+.rev-fim .rd-sem-moldura{margin-left:-2px}
+/* ação que pergunta antes: um ponto de atenção antes do texto (forma, não só cor) */
+.rev-acoes .rd-bt.rev-perigosa::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--status-wait)}
+.rev-acoes .rd-bt.rd-principal.rev-perigosa::before{background:var(--on-accent)}
+
+/* "Rejeitar…": o campo do motivo, na própria linha */
+.rev-texto{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.rev-texto input{flex:1 1 140px;min-width:0;height:26px;padding:0 8px;border:0;border-radius:6px;
+  background:var(--bg-content);box-shadow:inset 0 0 0 1px var(--separator-strong);
+  color:var(--label-1);font:var(--f-sub)}
+.rev-texto input:focus{outline:none;box-shadow:var(--anel-foco)}
+.rev-texto .rd-bt{height:24px;padding:0 10px;font:var(--f-callout)}
+
+/* o resultado da última ação: título (verde/vermelho + texto) e a saída do comando */
+.rev-saida{display:flex;flex-direction:column;gap:4px;min-width:0}
+.rev-saida-tit{font:var(--f-sub);color:var(--label-1)}
+.rev-saida-tit::before{content:"✓ ";color:var(--status-ok)}
+.rev-saida.erro .rev-saida-tit::before{content:"✕ ";color:var(--status-error)}
+.rev-saida-txt{margin:0;max-height:120px;overflow:auto;padding:6px 8px;border-radius:8px;
+  background:var(--code-bg);box-shadow:inset 0 0 0 1px var(--separator);
+  font:var(--f-mono);color:var(--label-1);white-space:pre-wrap;overflow-wrap:anywhere}
+
+/* .json com defeito: nome e motivo, para quem escreveu o robô */
+.rev-defeitos{display:flex;flex-direction:column;gap:2px;margin-top:4px}
+.rev-defeitos .rot-grupo{margin-top:4px;padding:0 4px 4px;color:var(--label-2)}
+.rev-defeito{display:flex;align-items:flex-start;gap:8px;padding:6px 4px;border-radius:6px}
+.rev-defeito:hover{background:var(--fill-3)}
+.rev-defeito-txt{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.rev-defeito-nome{font:500 12px/16px var(--font-mono);color:var(--label-1);overflow-wrap:anywhere}
+.rev-defeito-erro{font:var(--f-sub);color:var(--label-3)}
+.rev-defeito .rd-bt{height:22px;padding:0 8px;font:var(--f-sub)}
+/* o pedaço da caixa no rodapé do painel Rotinas: texto + "Abrir a pasta", depois dos Itens de Início */
+.rot-rodape .rev-rodape{display:flex;flex-direction:column;align-items:flex-start;gap:4px;margin-top:8px}
+.rot-rodape .rev-rodape:first-child{margin-top:0}
+
+/* auditoria leva 11: "Comando novo deste robô" — o comando inteiro e a pasta, antes da 1ª vez */
+.modal.global > .modal-cx.cx-rev-primeira{width:min(560px,calc(100% - 32px))}
+.cx-rev-primeira .rp-form{display:flex;flex-direction:column;gap:10px;margin-top:10px}
+.cx-rev-primeira .rp-frase,.cx-rev-primeira .rp-conf{margin:0;font:400 13px/19px var(--font-sans);color:var(--label-1);white-space:pre-wrap;overflow-wrap:anywhere}
+.cx-rev-primeira .rp-cmd{margin:0;max-height:180px;overflow:auto;padding:8px 10px;border-radius:8px;
+  background:var(--code-bg);box-shadow:inset 0 0 0 1px var(--separator);
+  font:var(--f-mono);color:var(--label-1);white-space:pre-wrap;overflow-wrap:anywhere}
+.cx-rev-primeira .rp-pasta{display:flex;gap:8px;align-items:baseline;min-width:0;font:var(--f-sub);color:var(--label-2)}
+.cx-rev-primeira .rp-rot{flex:none}
+.cx-rev-primeira .rp-onde{min-width:0;overflow-wrap:anywhere;font:var(--f-mono);color:var(--label-1)}
+.cx-rev-primeira .rp-aviso{margin:0;font:400 12px/17px var(--font-sans);color:var(--status-error)}
+.cx-rev-primeira .rp-sempre{display:flex;align-items:center;gap:8px;font:400 13px/18px var(--font-sans);color:var(--label-1);cursor:pointer}
+.cx-rev-primeira .rp-sempre input{flex:none;margin:0;accent-color:var(--accent)}
+
+/* ==========================================================================
+   LEVA 19 (06/11) — funcionários no painel Rotinas (renderer/funcionarios.js). A seção "Precisa de você"
+   usa o mesmo cartão da "Para revisar" (.rev-item); aqui só o que é dela: o processo/cliente, o que fazer (em
+   destaque, é o motivo do cartão) e a linha de números embaixo da linha da rotina.
+   ========================================================================== */
+.fun-ref{font:var(--f-sub);color:var(--label-3);overflow-wrap:anywhere}
+.fun-fazer{font:var(--f-body);color:var(--label-1);overflow-wrap:anywhere}
+.fun-item .rev-acoes .rd-bt{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fun-item .rev-acoes .rd-bt.fun-desligado{cursor:default}
+/* a linha de números: embaixo da linha da rotina (ou do funcionário), com o recuo do texto dela */
+.fun-numeros{margin:-4px 0 4px;padding:0 8px 0 30px;font:var(--f-sub);color:var(--label-3);
+  font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.rot-item.fun-linha + .fun-numeros{padding-left:30px}
+.fun-mais{margin:6px 2px 2px;font-size:12px;opacity:.75}

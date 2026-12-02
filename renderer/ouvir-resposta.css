@@ -1,0 +1,10 @@
+/* Ouvir a resposta (ouvir-resposta.js): o alto-falante da barrinha fica aceso enquanto o Mac lê.
+   Mesmas duas regras da origem (redesign/mensagens.css de lá); cores só dos tokens. */
+.msg-acoes:has(.bt-ouvir.falando){opacity:1}
+.msg-acoes button.bt-ouvir.falando{color:var(--accent);background:var(--fill-3)}
+/* Ajustes › Ler respostas em voz alta: a linha da voz (escolha + Testar), igual à linha de campo da origem */
+.aj-voz{flex:1 0 100%;display:flex;align-items:center;gap:6px;margin:0 0 8px}
+.aj-voz-campo{flex:1 1 auto;min-width:0;height:20px;margin:0;padding:0 8px;border:0;border-radius:6px;box-sizing:border-box;
+  background:var(--fill-2);color:var(--label-1);font:400 11px/14px var(--font-sans);outline:none}
+.aj-voz-campo:focus{box-shadow:var(--anel-foco)}
+.aj-voz .aj-pop{flex:none;max-width:none;padding:0 8px}

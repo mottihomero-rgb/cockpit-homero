@@ -1,0 +1,77 @@
+/* ==========================================================================
+   g4-seguranca (21/11/2026): trava de segurança, "Para revisar", aprovar de longe e
+   "Planejar primeiro". Só tokens do redesenho (cockpit-tokens.css): vale no claro e no escuro.
+   ========================================================================== */
+
+/* ---- a coluna "Para revisar" (caixa-revisao.css tem o desenho de cada item) ---- */
+.rev-rolagem{flex:1 1 auto;min-height:0;overflow:auto;padding:4px 8px 12px 0}
+.rev-rolagem .rev-bloco{padding-top:4px}
+.rev-vazia{padding:12px 4px}
+#revRodape{flex:none;padding:8px 12px 12px;border-top:1px solid var(--separator)}
+#revRodape .rev-rodape{display:flex;flex-direction:column;align-items:flex-start;gap:4px}
+#revRodape .rr-txt{font:var(--f-sub);color:var(--label-3)}
+
+/* ---- o cartão do pedido parado pela trava: o motivo da lista é o que ele lê primeiro ---- */
+.pp-trava{box-shadow:var(--shadow-float),inset 0 0 0 1px var(--status-wait-line)}
+.pp-trava .pp-por{color:var(--status-wait-text);font-weight:600}
+
+/* ---- Ajustes › Segurança ---- */
+.aj-seg-linha{display:flex;align-items:center;gap:6px;min-width:0}
+.aj-seg-linha.hidden{display:none}
+.aj-seg-linha input[type="text"]{flex:1 1 auto;min-width:0;height:22px;padding:0 8px;border:0;border-radius:6px;
+  background:var(--fill-2);color:var(--label-1);font:400 12px/16px var(--font-sans)}
+.aj-seg-linha input[type="text"]:focus-visible{outline:none;box-shadow:var(--anel-foco)}
+.aj-seg-bt{flex:none;height:20px;padding:0 8px;border:0;border-radius:6px;background:var(--fill-2);color:var(--label-1);
+  font:500 11.5px/15px var(--font-sans);cursor:pointer;white-space:nowrap}
+.aj-seg-bt:hover{background:var(--fill-1)}
+.aj-seg-estado{flex:none;font:400 11px/14px var(--font-sans);color:var(--label-3)}
+.aj-seg-caminho{flex:1 1 auto;min-width:0;font:400 11px/14px var(--font-mono);color:var(--label-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* ---- "Planejar primeiro" ---- */
+.cmp-bar .p-sug-plano{height:24px;margin:0 4px;padding:0 9px 0 7px;border:0;border-radius:12px;
+  display:inline-flex;align-items:center;gap:5px;flex:none;white-space:nowrap;cursor:pointer;
+  background:var(--fill-3);color:var(--label-2);font:500 11.5px/15px var(--font-sans)}
+.cmp-bar .p-sug-plano.hidden{display:none}
+.cmp-bar .p-sug-plano:hover{background:var(--fill-2);color:var(--label-1)}
+.cmp-bar .p-sug-plano.ligado{background:var(--accent);color:var(--on-accent)}
+.cmp-bar .p-sug-plano:focus-visible{outline:none;box-shadow:var(--anel-foco)}
+.cmp-bar .p-sug-plano .ic{width:12px;height:12px}
+@container (max-width: 399.98px){ .cmp-bar .p-sug-plano:not(.ligado){display:none} }
+.plx-abrir{height:24px;margin-left:auto;padding:0 10px 0 8px;border:0;border-radius:12px;display:inline-flex;
+  align-items:center;gap:5px;background:var(--fill-2);color:var(--label-1);font:500 12px/15px var(--font-sans);cursor:pointer}
+.plx-abrir:hover{background:var(--fill-1)}
+.plx-abrir .ic{width:12px;height:12px;color:var(--label-2)}
+
+/* ---- aprovar de longe, no celular (renderer/longe-celular.js) ---- */
+.longe{position:fixed;left:0;right:0;bottom:0;z-index:950;padding:8px 8px calc(8px + var(--sab, 0px));
+  pointer-events:none}
+.longe .pane-perm{margin:0;max-height:72vh;overflow:auto;pointer-events:auto;background:var(--bg-window);
+  box-shadow:var(--shadow-float),inset 0 0 0 1px var(--status-wait-line)}
+.longe .pp-cab{gap:8px}
+.longe .pp-tit{font:600 13px/18px var(--font-sans);color:var(--label-2)}
+.longe-x{margin-left:auto;flex:none;width:32px;height:32px;margin-right:-6px;border:0;border-radius:16px;background:transparent;
+  color:var(--label-2);font:400 22px/1 var(--font-sans);cursor:pointer}
+.longe-pede{font:600 16px/22px var(--font-sans);color:var(--label-1);overflow-wrap:anywhere}
+.longe-selo{align-self:flex-start;padding:2px 8px;border-radius:6px;background:color-mix(in srgb,var(--status-wait) 22%,transparent);color:var(--status-wait-text);
+  font:700 11.5px/16px var(--font-sans)}
+.longe-nota{font:var(--f-sub);color:var(--label-2)}
+.longe .pp-txt{max-height:120px;font-size:13px;line-height:18px}
+.longe .pp-por{font-size:13.5px;line-height:19px}
+.longe-plano{max-height:38vh;overflow:auto;padding:8px 10px;border-radius:8px;background:var(--fill-3);font-size:14px;line-height:20px}
+.longe-q{display:flex;flex-direction:column;gap:8px}
+.longe-q-tit{font:500 14.5px/20px var(--font-sans);color:var(--label-1)}
+.longe-ops{display:flex;flex-wrap:wrap;gap:6px}
+.longe-op{min-height:40px;padding:0 14px;border:0;border-radius:10px;background:var(--fill-2);color:var(--label-1);
+  font:500 14px/18px var(--font-sans);cursor:pointer}
+.longe-op[aria-pressed="true"]{background:var(--accent);color:var(--on-accent)}
+.longe .pp-btns{gap:8px}
+.longe .pp-btns button{height:44px;padding:0 20px;border-radius:11px;font-size:15px}
+.longe-recado{margin:0;font:var(--f-sub);color:var(--label-2)}
+.longe-recado.ruim{color:var(--status-wait-text)}
+/* respondido / já resolvido / chat fechado: o "!" âmbar vira um certo verde */
+.longe-fim .pane-perm,.longe .longe-fim{box-shadow:var(--shadow-float),inset 0 0 0 1px var(--separator)}
+.longe-ok{display:inline-grid;place-items:center;flex:none;width:14px;height:14px;border-radius:50%;
+  background:var(--status-ok);color:var(--on-accent);font:800 9.5px/1 var(--font-sans)}
+.longe-ok::before{content:"✓"}
+.aj-seg{display:contents}
+.aj.aj-seg-linha{flex-direction:row;flex-wrap:wrap}

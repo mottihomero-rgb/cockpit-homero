@@ -1,0 +1,104 @@
+/* ============================================================================
+   LEVA 14 · T5 (25/10/2026) · REVISAR OS CARTÕES DO ESTUDAR (renderer/estudo-revisar.js)
+   1) a folha "Revisar cartões" (#revCartoes): véu com --scrim e uma caixa de 520 no meio, como as
+      outras folhas (sheets.css: --bg-elevated, raio 16, padding 20, --shadow-float). z-index 550:
+      acima do pop-up do Estudar (450) e das folhas de 500, abaixo das janelas globais (600/610);
+   2) a seção "Estudos" da barra lateral (#estudosBloco), no cartão cinza do Torre.
+   Só tokens (../cockpit-tokens.css): claro, escuro e contraste aumentado seguem sozinhos.
+   ============================================================================ */
+
+/* ---------- 1. a folha ---------- */
+#revCartoes{position:fixed;inset:var(--veu-topo,50px) 0 0 0;z-index:550;display:block;padding:0 16px;
+  background:var(--scrim);animation:rd-veu-entra var(--dur-base) ease-out}
+#revCartoes::before{content:"";position:fixed;left:0;right:0;top:0;height:var(--veu-topo,50px);
+  background:var(--scrim);pointer-events:none}
+.rc-cx{box-sizing:border-box;width:520px;max-width:100%;max-height:calc(100% - 20px);margin:0 auto;overflow:auto;
+  padding:20px;border-radius:16px;background:var(--bg-elevated);box-shadow:var(--shadow-float);
+  color:var(--label-1);font:var(--f-body);text-align:left;animation:rd-sheet-desce var(--dur-slow) var(--ease-out)}
+html[data-theme$="-hc"] .rc-cx{box-shadow:var(--shadow-float),0 0 0 1px var(--separator-strong)}
+.rc-topo{display:flex;align-items:center;gap:10px;margin:0 0 4px}
+.rc-tit{flex:1;min-width:0;margin:0;font:var(--f-title3);color:var(--label-1)}
+.rc-dia{flex:none;font:400 12px/16px var(--font-sans);color:var(--label-3);font-variant-numeric:tabular-nums}
+.rc-dia:empty{display:none}
+.rc-x{flex:none;width:24px;height:24px;margin:-2px -6px -2px 0;padding:0;border:0;border-radius:6px;background:transparent;
+  color:var(--label-2);cursor:pointer;display:grid;place-items:center;
+  transition:background-color var(--dur-fast) ease-out,color var(--dur-fast) ease-out}
+.rc-x .ic{width:14px;height:14px}
+.rc-x:hover{background:var(--fill-3);color:var(--label-1)}
+.rc-x:focus-visible,.rc-cx button:focus-visible{outline:none;box-shadow:var(--anel-foco)}
+
+/* com a folha aberta o foco está nela: o anel azul da caixa do chat de trás sai (como nas outras folhas, caixa.css) */
+@media (min-width:821px) and (not ((pointer:coarse) and (max-width:1100px))){
+  body:has(#revCartoes) .pane.focus .pane-cmp{box-shadow:var(--shadow-float)}
+}
+
+/* progresso: "3 de 12" e uma barra fina */
+.rc-prog{display:flex;align-items:center;gap:10px;margin:8px 0 12px}
+.rc-prog[hidden]{display:none}
+.rc-prog-txt{flex:none;font:500 12px/16px var(--font-sans);color:var(--label-2);font-variant-numeric:tabular-nums}
+.rc-barra{flex:1;height:4px;border-radius:2px;background:var(--fill-3);overflow:hidden}
+.rc-barra > i{display:block;height:100%;border-radius:2px;background:var(--accent);transition:width var(--dur-base) ease-out}
+
+.rc-corpo{display:flex;flex-direction:column;gap:12px;margin-top:8px}
+.rc-prog:not([hidden]) + .rc-corpo{margin-top:0}
+.rc-aviso{margin:0;font:var(--f-body);color:var(--label-2)}
+.rc-erro{color:var(--status-error)}
+.rc-fim-tit{margin:4px 0 0;font:var(--f-title3);color:var(--label-1)}
+
+/* o cartão: a pergunta em cima; a resposta aparece embaixo, separada por um fio */
+.rc-cartao{padding:16px 18px;border-radius:12px;background:var(--fill-4);box-shadow:inset 0 0 0 1px var(--separator);
+  display:flex;flex-direction:column;gap:6px;min-height:120px}
+.rc-rot{display:block;font:600 11px/14px var(--font-sans);color:var(--label-3)}
+.rc-pergunta,.rc-resp-txt{margin:0;font:400 15px/22px var(--font-sans);color:var(--label-1);white-space:pre-wrap;overflow-wrap:anywhere}
+.rc-resposta{margin-top:6px;padding-top:12px;border-top:1px solid var(--separator);outline:none;display:flex;flex-direction:column;gap:4px}
+.rc-de{margin-top:auto;font:400 11px/14px var(--font-sans);color:var(--label-3);overflow-wrap:anywhere}
+
+/* botões: o principal em azul; "Errei" e "Fechar" discretos; a dica da tecla ao lado do nome */
+.rc-acoes{display:flex;gap:8px}
+.rc-acoes > button{flex:1;min-width:0}
+.rc-cx button.rc-errei,.rc-cx button.rc-dificil,.rc-cx button.rc-facil,.rc-cx button.rc-primario{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:32px;
+  padding:0 16px;border:0;border-radius:16px;font:500 13px/16px var(--font-sans);white-space:nowrap;cursor:pointer;
+  transition:background-color var(--dur-fast) ease-out}
+.rc-cx button.rc-errei,.rc-cx button.rc-dificil,.rc-cx button.rc-facil{background:var(--fill-2);color:var(--label-1)}
+.rc-cx button.rc-errei:hover:not(:disabled),.rc-cx button.rc-dificil:hover:not(:disabled),.rc-cx button.rc-facil:hover:not(:disabled){background:var(--fill-1)}
+.rc-cx button.rc-primario{background:var(--accent);color:var(--on-accent);font-weight:600}
+.rc-cx button.rc-primario:hover:not(:disabled){background:color-mix(in srgb,var(--accent) 88%,white)}
+.rc-cx button:disabled{opacity:.55;cursor:progress}
+.rc-tecla{font:500 11px/14px var(--font-mono);padding:0 5px;border-radius:4px;background:rgba(127,127,127,.22);color:inherit;opacity:.85}
+/* leva 15 (E2): as 4 notas do FSRS numa fileira: o nome (e a tecla) em cima, o prazo da prévia embaixo.
+   "Bom" é o azul (a nota de quem lembrou); as outras três ficam cinza. Em tela estreita a tecla some (é toque). */
+.rc-acoes-notas{gap:6px}
+.rc-cx button.rc-nota{flex-wrap:wrap;align-content:center;row-gap:1px;column-gap:6px;height:auto;min-height:46px;padding:6px 4px;border-radius:12px}
+.rc-cx button.rc-nota .rc-prazo{flex-basis:100%;text-align:center;font:400 11px/14px var(--font-sans);opacity:.8;font-variant-numeric:tabular-nums}
+@media (max-width:420px){.rc-nota .rc-tecla{display:none}}
+
+.rc-rodape{display:flex;align-items:center;gap:8px;min-height:24px}
+.rc-cx button.rc-apagar,.rc-cx button.rc-apagar-nao,.rc-cx button.rc-apagar-sim{height:24px;padding:0 8px;border:0;border-radius:6px;
+  background:transparent;color:var(--label-3);font:400 12px/16px var(--font-sans);cursor:pointer;
+  transition:background-color var(--dur-fast) ease-out,color var(--dur-fast) ease-out}
+.rc-cx button.rc-apagar{margin-left:-8px}
+.rc-cx button.rc-apagar:hover,.rc-cx button.rc-apagar-nao:hover{background:var(--fill-3);color:var(--label-1)}
+.rc-cx button.rc-apagar-sim{color:var(--status-error);font-weight:600}
+.rc-cx button.rc-apagar-sim:hover{background:var(--fill-3)}
+.rc-apagar-txt{font:400 12px/16px var(--font-sans);color:var(--label-2)}
+.rc-dica{margin:0;font:400 11px/14px var(--font-sans);color:var(--label-3)}
+@media (max-width:520px){.rc-dica{display:none}}
+@media (prefers-reduced-motion: reduce){#revCartoes,.rc-cx{animation:none}.rc-barra > i{transition:none}}
+
+/* ---------- 2. a seção "Estudos" da lateral ----------
+   No topo de Conversas, logo abaixo do Torre: o mesmo cartão cinza de canto 10. O cabeçalho é o
+   .side-head de sempre (título + contagem); o botão Revisar fica sempre à vista (não é o ↻ que só
+   aparece ao passar o mouse). Some com o baralho vazio. */
+.estudos-bloco{flex:none;margin:10px 8px 0;padding:0 0 10px;border-radius:10px;background:var(--fill-3)}
+.estudos-bloco.hidden{display:none}
+.estudos-bloco .side-head{padding:10px 12px 4px;font:600 13px/18px var(--font-sans)}
+.estudos-bloco .side-head .est-revisar{flex:none;height:22px;padding:0 10px;border:0;border-radius:11px;
+  background:var(--accent);color:var(--on-accent);font:500 12px/16px var(--font-sans);cursor:pointer;
+  transition:background-color var(--dur-fast) ease-out}
+.estudos-bloco .side-head .est-revisar:hover{background:color-mix(in srgb,var(--accent) 88%,white)}
+.estudos-bloco .side-head .est-revisar:focus-visible{outline:none;box-shadow:var(--anel-foco)}
+.estudos-bloco .side-head:hover .sh-conta{opacity:1}   /* o contador não some ao passar o mouse (não há ↻ aqui) */
+.est-linhas{display:flex;flex-direction:column;gap:1px;padding:0 12px}
+.est-hoje{font:var(--f-body);color:var(--label-1);font-variant-numeric:tabular-nums}
+.est-hoje.est-vazio{color:var(--label-2)}
+.est-total{font:var(--f-sub);color:var(--label-3);font-variant-numeric:tabular-nums}

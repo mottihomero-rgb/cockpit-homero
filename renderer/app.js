@@ -409,11 +409,29 @@ function novaAbaProjeto(cwd, indice) {
 
 function abaDe(P) { return abas.get(P.aid); }
 
+/* 30/11/2026 (pedido dele): no celular, as abas de fora mostram a SIGLA da pasta no lugar do número
+   de chats. Sigla = primeira letra de cada palavra (sem "de", "no", "da"...), no máximo as 2 últimas:
+   Mac inteiro = MI, Minha AgêncIA = MA, Loja no Mercado Livre = ML. Pasta com sigla escrita
+   (Implementação de IA) usa a própria sigla: IA. Uma palavra só = uma letra (Pedro = P). */
+const PALAVRAS_SEM_SIGLA = new Set(['de', 'da', 'do', 'das', 'dos', 'no', 'na', 'nos', 'nas', 'e', 'a', 'o', 'em', 'para', 'com']);
+function siglaDaPasta(nome) {
+  const palavras = String(nome || '').replace(/[^\p{L}\p{N} ]/gu, ' ').split(/\s+/).filter(Boolean);
+  const sigla = palavras.find((w) => w.length >= 2 && w.length <= 4 && w === w.toUpperCase() && /\p{Lu}/u.test(w));
+  if (sigla && palavras.length > 1) return sigla;
+  const boas = palavras.filter((w) => !PALAVRAS_SEM_SIGLA.has(w.toLowerCase()));
+  const letras = (boas.length ? boas : palavras).map((w) => w[0].toUpperCase());
+  return letras.slice(-2).join('') || '?';
+}
+function pintarIniciaisDasAbas() {
+  for (const A of abas.values()) if (A && A.el) A.el.dataset.ini = siglaDaPasta(nomeProjeto(A.cwd));
+}
+
 function pintarAba(A) {
   const n = A.ordem.length;
   const naVps = NA_VPS(A.cwd);
   A.el.classList.toggle('vps', naVps);   // aparece o ícone de servidor antes do nome (janela.css)
   $('.aba-proj', A.el).textContent = nomeProjeto(A.cwd);
+  if (window.SEM_ELECTRON) pintarIniciaisDasAbas();   // 30/11: no celular a aba de fora mostra a inicial da pasta (celular.css)
   /* Cápsula do redesenho: o contador é só o número (tabular, em --label-3). "3 chats" por extenso
      não cabe numa aba de 28 e repetia o que o title já diz. Aba sem chat não mostra número. */
   $('.aba-tit', A.el).textContent = n ? String(n) : '';
@@ -446,6 +464,7 @@ function avisarQuemEspera() {
     if (e.cls !== 'espera') { P.esperaDesde = 0; continue; }
     if (!P.esperaDesde) P.esperaDesde = Date.now();
     if (P === focusPane && abaDe(P) === abaAtiva) continue;
+    if (P.estudo && typeof estudoVisivel === 'function' && estudoVisivel(P)) continue;   // g2-estudar: pop-up à vista não precisa de tarja
     const id = 'espera-' + P.id + '-' + P.esperaDesde;
     vivos.add(id);
     // tipo 'espera': o sinal é o círculo âmbar com "!" (o mesmo da aba) e o estado vai na cor
@@ -477,6 +496,7 @@ function ativarAbaProjeto(A) {
      rouba o foco no meio da troca de aba. */
   if (VIVO.P && abaDe(VIVO.P) !== A) vozSoltar(VIVO.P, { guardarTexto: true });
   if (DITADO.P && abaDe(DITADO.P) !== A) vozSoltar(DITADO.P, { guardarTexto: true });
+  if (typeof esconderEstudosDeOutraAba === 'function') esconderEstudosDeOutraAba(A);   // g2-estudar: o pop-up do estudo é da aba de origem
   // ultimo instante em que a aba que sai ainda tem altura: e agora ou nunca pra anotar
   // onde cada conversa dela estava sendo lida (escondida, a medida vale 0)
   if (abaAtiva && abaAtiva !== A) for (const pid of abaAtiva.ordem) guardarRolagem(panes.get(pid));
@@ -495,7 +515,7 @@ function ativarAbaProjeto(A) {
   if (A.ativo && !A.ordem.includes(A.ativo)) A.ativo = null;
   const P = panes.get(A.ativo) || panes.get(A.ordem[0]);
   if (P) setFocus(P);
-  else { $('#tbTitle').textContent = shortPath(A.cwd); loadTree(A.cwd); }
+  else { $('#tbTitle').textContent = window.SEM_ELECTRON ? nomePasta(A.cwd).replace(/^Pasta: /, '') : shortPath(A.cwd); loadTree(A.cwd); }
   // chat que recebeu resposta com a aba escondida precisa voltar rolado pro fim.
   // e chat que foi remontado ENQUANTO a aba estava escondida (arrastar chat de aba)
   // so agora tem altura pra receber de volta o ponto de leitura que ficou pendente
@@ -533,6 +553,7 @@ async function fecharAba(A) {
     const q = ocupados === 1 ? 'um chat desta aba está trabalhando' : ocupados + ' chats desta aba estão trabalhando';
     if (!confirm('Tem ' + q + '.\n\nFechar a aba joga fora o que eles estão fazendo. Fechar mesmo assim?')) return;
   }
+  if (typeof fecharEstudosDaAba === 'function') fecharEstudosDaAba(A);   // g2-estudar: o estudo é satélite da aba
   // A tela sai NA HORA; mandar parar os motores acontece por baixo, em paralelo.
   // Um por um e esperando cada um (o do Codex pode levar ate 1,5s) deixava a aba pendurada
   // na tela por varios segundos depois do clique no X.
@@ -550,6 +571,9 @@ async function fecharAba(A) {
     // idem pro painel "Time de agentes": a aba inteira sai, o painel de agentes dela nao pode sobrar
     if (agPaneAberto === P) { try { fecharPainelAgentes(); } catch (_) {} }
     P.fecharDetalhes?.();
+    // g3-debate — mesmo que o closePane: debate para, lado de concurso sem mudança sai
+    try { window.CockpitDebate?.aoFecharPainel?.(P); } catch (_) {}
+    try { window.CockpitConcurso?.aoFechar?.(P); } catch (_) {}
     P.el.remove(); panes.delete(pid);
   }
   A.ordem = [];
@@ -569,6 +593,7 @@ async function fecharAba(A) {
 // pasta nova = vida nova: a memoria, o historico e o trabalho passam a ser os da pasta,
 // entao a conversa antiga (que era da pasta velha) nao vai junto
 function conversaDaPastaNova(P, pasta) {
+  if (typeof fecharEstudosDe === 'function') fecharEstudosDe(P);   // g2-estudar: a conversa da origem acaba aqui
   invalidarConversa(P);
   // O processo antigo foi morto aqui. Sem zerar o "ocupado", o evento de fim de turno nunca
   // chega (nao ha mais processo pra manda-lo) e TODA mensagem seguinte fica presa em "na fila",
@@ -615,6 +640,7 @@ async function aplicarPastaNaAba(A, p) {
     const q = ocupados === 1 ? 'um chat desta aba está trabalhando' : ocupados + ' chats desta aba estão trabalhando';
     if (!confirm('Tem ' + q + '.\n\nMudar a pasta joga fora o que eles estão fazendo. Mudar mesmo assim?')) return;
   }
+  if (typeof fecharEstudosDaAba === 'function') fecharEstudosDaAba(A);   // g2-estudar
   A.cwd = p;
   pintarAba(A);
   // os chats dessa aba passam a viver na pasta nova
@@ -690,6 +716,7 @@ function moverPane(P, A, indice) {
   if (indice == null || indice >= A.ordem.length) A.ordem.push(P.id);
   else A.ordem.splice(indice, 0, P.id);
   P.aid = A.id;
+  for (const Q of panes.values()) if (Q.estudo && (Q.estudo.raizId || Q.estudo.origemId) === P.id) Q.aid = A.id;   // g2-estudar: o estudo vai junto com a origem
   if (antiga !== A) { P.coluna = novoIdAleatorio(); P.larguraColuna = 0; P.pesoAltura = 1; }
   // mudou de projeto: o chat recomeca na pasta da aba nova
   if (antiga && antiga !== A && P.cwd !== A.cwd) {
@@ -953,6 +980,8 @@ function newPane(opts = {}) {
     chat: $('.pane-chat', el),
   };
   panes.set(id, P);
+  // g2-estudar: pane do Estudar (mora no pop-up #estudoPop, nunca em A.ordem: renderer/estudar.js)
+  P.estudo = opts.estudo || null;
   observarAlturaPainel(P);
 
   // Os quatro assistentes ficam disponíveis em qualquer painel.
@@ -976,12 +1005,14 @@ function newPane(opts = {}) {
   const btnCwd = $('.p-cwd', el);
   pintarPasta(P, nomePasta(P.cwd));
   btnCwd.addEventListener('click', () => mudarPastaDoChat(P));
+  if (P.estudo) btnCwd.disabled = true;   // g2-estudar: o estudo usa a pasta do chat de origem
 
   $('.p-close', el).addEventListener('click', () => closePane(id));
 
   // arrastar o chat pelo cabecalho para trocar de lugar na tela
   $('.pane-hd', el).addEventListener('mousedown', (e) => {
     if (e.button !== 0) return;
+    if (P.estudo) return;   // g2-estudar: o estudo tem cabeçalho próprio no pop-up
     if (e.target.closest('button')) return;
     setFocus(P);
     comecarArrastePane(P, e);
@@ -994,6 +1025,7 @@ function newPane(opts = {}) {
   // O menu da cabeceira também organiza sem precisar arrastar.
   $('.pane-hd', el).title = 'Arraste para empilhar ou separar. Botão direito para organizar.';
   $('.pane-hd', el).addEventListener('contextmenu', e => {
+    if (P.estudo) return;   // g2-estudar
     if (e.target.closest('button')) return;
     e.preventDefault();
     const outros = abaDe(P).ordem.map(id => panes.get(id)).filter(q => q && q !== P);
@@ -1123,7 +1155,7 @@ function newPane(opts = {}) {
   });
 
   $('.p-send', el).addEventListener('click', () => send(P));
-  $('.p-stop', el).addEventListener('click', () => window.api.paneInterrupt({ paneId: id, engine: P.engine }));
+  $('.p-stop', el).addEventListener('click', () => { P.paradoPorMim = true; window.api.paneInterrupt({ paneId: id, engine: P.engine }); });
 
   // botao do modo (abre o menu de Modos)
   $('.p-modo', el).addEventListener('click', (e) => { e.stopPropagation(); menuModos(P); });
@@ -1164,6 +1196,7 @@ function newPane(opts = {}) {
   // botao do time de agentes (fica na direita, ao lado do modelo)
   criarBotaoAgentes(P, el);
   criarControlesCodex(P);
+  if (P.estudo) { for (const b of el.querySelectorAll('.p-quadro, .p-agentes')) b.remove(); }   // g2-estudar: quadro e time abririam painéis por trás do pop-up
 
   // botao do microfone (ditar em vez de digitar)
   const btMic = document.createElement('button');
@@ -1181,6 +1214,9 @@ function newPane(opts = {}) {
   fillModels(P); paintEngine(P); pintarModo(P); pintarUso(P); lerUso(P.engine);
   if (!opts.model) aplicarEscolhaDaPasta(P);   // esta pasta ja tem cerebro preferido?
 
+  // g2-estudar: as marcas dos estudos seguem o desenho do chat; o pane do estudo sai solto (quem monta é o estudar.js)
+  if (!P.estudo && typeof observarMarcasDoChat === 'function') observarMarcasDoChat(P);
+  if (P.estudo) return P;
   if (opts.indice == null || opts.indice >= A.ordem.length) A.ordem.push(id);
   else A.ordem.splice(opts.indice, 0, id);
   remontarEspaco(A);
@@ -1310,6 +1346,8 @@ function serializarChat(P) {
         /* branch isolada (leva 10.5). Sem guardar, reabrir o app devolvia o chat para a pasta
            principal em silencio — e a proxima mensagem mexeria na branch de verdade. */
         worktree: P.worktree || undefined,
+        // g3-debate — chat de concurso: reabrir o app mantém o par e o "Comparar"
+        concurso: P.concurso || undefined,
       };
 }
 
@@ -1430,6 +1468,8 @@ async function restaurarAbasCorpo(salvas) {
       // chat que estava numa branch isolada volta nela (leva 10.5); o rotulo "⎇ nome" tem
       // de ser repintado aqui porque o newPane desenhou antes de saber do worktree
       if (c.worktree && !NA_VPS(c.cwd || a.cwd)) { P.worktree = c.worktree; mostrarPastaNoPainel(P); }
+      // g3-debate — o par do concurso volta junto (o par se acha pelo número da rodada)
+      if (c.concurso && typeof c.concurso === 'object' && /^\d{8}-\d{4}-[a-z0-9]{1,3}$/.test(String(c.concurso.id || ''))) P.concurso = c.concurso;
       /* 25/09: trocou de IA e fechou antes de mandar: a costura pendente volta junto */
       if (c.parteAnterior && c.parteAnterior.id) P.parteAnterior = c.parteAnterior;
       if (Array.isArray(c.ligacoesPendentes)) P.ligacoesPendentes = c.ligacoesPendentes.filter(x => x && x.nova && x.nova.id && x.anterior && x.anterior.id);
@@ -1529,6 +1569,7 @@ async function restaurarAbasCorpo(salvas) {
       if (!painelAindaAtual(P, revisao)) return;
       const aviso = $('.note', P.chat); if (aviso) aviso.remove();
       for (const m of (msgs || [])) renderizarHistorico(P, m);
+      horaDasRespostas(P);
       $$('.tool-st.run', P.el).forEach(x => { x.className = 'tool-st ok'; x.innerHTML = ico('check'); });
       // sem isto o "Escreva embaixo pra começar" ficava por cima da conversa que acabou de voltar
       if (msgs && msgs.length) { clearEmpty(P); note(P, '— daqui pra baixo é a conversa de agora —'); }
@@ -1595,6 +1636,7 @@ async function trocarMotor(P, novo) {
   // clique ser engolido em silencio, e uma mensagem enviada nesse meio-tempo subia o motor errado.
   if (!MOTORES_VISIVEIS.includes(novo) || novo === P.engine || P.trocando) return;
   if (P.historicoIncompleto) { avisoTemp(P, 'Falta carregar uma parte da conversa. Use Tentar de novo no aviso do histórico antes de trocar de IA.', true); return; }
+  if (P.estudo && (P.hist.length || P.started || P.busy || P.estudo.reaberto)) { avisoTemp(P, 'No estudo, a IA fica a mesma depois da primeira pergunta.', true); return; }   // g2-estudar
   // IA de chave sem a chave colada: em vez de só avisar, abre a janela para colar
   if (EH_PROVEDOR(novo) && !NA_VPS(P.cwd) && semChaveDoProvedor(novo)) { abrirChaveProvedor(novo); return; }
   if (motorIndisponivelNaPasta(novo, P.cwd)) {
@@ -1663,11 +1705,14 @@ async function trocarMotor(P, novo) {
     pararTrabalho(P); limparPassos(P); limparContinuar(P);
     fillModels(P); paintEngine(P); pintarModo(P); setDot(P, 'off');
     if (P.hist.length) P.passarContexto = montarContexto(P);
+    // g2-estudar: o estudo refaz o contexto escondido para a IA nova
+    if (P.estudo && typeof alternarConversaToda === 'function') alternarConversaToda(P, !!P.estudo.conversaToda);
+    if (P.estudo && typeof pintarCabecaDoEstudo === 'function') pintarCabecaDoEstudo(P);
     avisarInstalacaoMotor(P);
   } finally {
     P.trocando = false;
   }
-  cfg.lastEngine = novo; window.api.setConfig(cfg);
+  if (!P.estudo) { cfg.lastEngine = novo; window.api.setConfig(cfg); }   // g2-estudar: a IA do estudo não vira a dos chats novos
   pintarUso(P); lerUso(P.engine); savePanes();   // nao zera o "ja fechei": ele nao pediu o aviso de volta
 }
 
@@ -1802,7 +1847,7 @@ function paintEngine(P) {
 function setFocus(P) {
   if (!P) return;
   const A = abaDe(P);
-  if (A) { A.ativo = P.id; if (abaAtiva !== A) ativarAbaProjeto(A); }
+  if (A && !P.estudo) { A.ativo = P.id; if (abaAtiva !== A) ativarAbaProjeto(A); }   // g2-estudar: guarda do estudo
   if (window.SEM_ELECTRON) window.dispatchEvent(new CustomEvent('cockpit:foco', { detail: { paneId: P.id } }));
   // o chat recebeu foco: a resposta nova já foi vista, o ponto azul some (README, "Estados")
   if (P.nova) { P.nova = false; pintarPonto(P); }
@@ -1813,7 +1858,9 @@ function setFocus(P) {
   for (const q of panes.values()) q.el.classList.toggle('focus', q === P);
   loadTree(P.cwd);
   atualizarGit(P);   // leva 10.4: o chip do git segue o chat que está em foco
-  $('#tbTitle').textContent = shortPath(P.cwd) + '  ·  ' + nomeDoMotor(P.engine);
+  // no celular o topo mostra só o nome da pasta, como no Mac (pedido dele, 19/11)
+  $('#tbTitle').textContent = window.SEM_ELECTRON ? nomePasta(P.cwd).replace(/^Pasta: /, '') : shortPath(P.cwd) + '  ·  ' + nomeDoMotor(P.engine);
+  nomeNoCabecalho(P);
   const pn = $('#projName'); if (pn) pn.textContent = nomePasta(P.cwd);
   pintarCorFoco();
   marcarAbertas();   // a conversa selecionada da lista é a do chat em foco: muda junto com ele
@@ -1856,6 +1903,12 @@ async function closePane(id, semPerguntar) {
     const nome = (P.titulo || '').trim().slice(0, 40) || 'este chat';
     if (!confirm('O ' + nomeDoMotor(P.engine) + ' está trabalhando em “' + nome + '”.\n\nFechar agora joga fora o que ele está fazendo. Fechar mesmo assim?')) return;
   }
+  // g2-estudar: a origem parada com o estudo dela respondendo também pergunta; depois, o estudo fecha junto
+  if (!P.estudo && !semPerguntar && !(P.busy || agTrabalhando(P)) && estudosOcupadosDe(P).length) {
+    const nomeE = (P.titulo || '').trim().slice(0, 40) || 'este chat';
+    if (!confirm('O estudo de “' + nomeE + '” está trabalhando.\n\nFechar este chat fecha o estudo e joga fora o que ele está fazendo. Fechar mesmo assim?')) return;
+  }
+  if (!P.estudo && typeof fecharEstudosDe === 'function') fecharEstudosDe(P);
   // o quadro branco e dono de UM painel so: fechar outro painel nao pode derrubar o desenho dele
   // (so depois do confirm: "Cancelar" nao pode deixar rastro de coisa fechada)
   if (window.Quadro && window.Quadro.aberto && window.Quadro.aberto() && window.Quadro.donoEh && window.Quadro.donoEh(P)) { try { window.Quadro.fechar(); } catch (_) {} }
@@ -1869,6 +1922,22 @@ async function closePane(id, semPerguntar) {
   // menu num painel que ja nao esta mais na tela
   pararBuscaDeArquivos(P);
   soltarNavArquivos(P);
+  // g2-estudar: fechar o ESTUDO não mexe na faixa (nem A.ordem, nem "reabrir o último fechado")
+  if (P.estudo) {
+    window.api.paneStop({ paneId: id, engine: P.engine }).catch(() => {});
+    P.tamanhoObserver?.disconnect();
+    const eraAberto = typeof estudoAberto !== 'undefined' && estudoAberto === P;
+    if (typeof estudoAoFechar === 'function') estudoAoFechar(P);
+    if (typeof tirarPopDeEstudo === 'function') tirarPopDeEstudo(P);
+    P.el.remove(); panes.delete(id);
+    marcarAbertas();
+    const tinhaFoco = focusPane === P;
+    if (tinhaFoco) focusPane = null;
+    if (typeof estudoDepoisDeFechar === 'function') estudoDepoisDeFechar(P, eraAberto, tinhaFoco);
+    avisarQuemEspera();
+    return;
+  }
+  if (typeof marcasSoltarDoPane === 'function') marcasSoltarDoPane(P);
   const A = abaDe(P);
   // ANTES de tirar o painel do DOM: no instante em que ele sai, os que sobram ja alargam
   // e o texto reflui. Anotar depois disso seria anotar o estrago e devolve-lo fielmente.
@@ -1880,6 +1949,9 @@ async function closePane(id, semPerguntar) {
     // Parar o Codex pode levar ate 1,5s (ele espera o turn/interrupt) e na VPS vai por ssh.
     // O chat tem de sumir no clique: o processo principal termina de matar o turno sozinho.
     window.api.paneStop({ paneId: id, engine: P.engine }).catch(() => {});
+    // g3-debate — o debate deste chat para junto; o lado de concurso sem mudança sai (pasta e branch)
+    try { window.CockpitDebate?.aoFecharPainel?.(P); } catch (_) {}
+    try { window.CockpitConcurso?.aoFechar?.(P); } catch (_) {}
     P.tamanhoObserver?.disconnect();
     P.el.remove(); panes.delete(id);
     marcarAbertas();          // fechou o chat: a borda da conversa na lista apaga junto
@@ -2007,6 +2079,7 @@ function pintarPonto(P) {
   /* "nova" é o último da fila (README: esperando > trabalhando > nova): só vale em chat parado.
      O painel.css desenha o ponto azul antes do nome a partir desta classe. */
   if (P.nova && !espera && P.dotEstado !== 'busy') pt.className += ' nova';
+  if (P.estudo && typeof pintarEstadoDoEstudo === 'function') pintarEstadoDoEstudo(P);   // g2-estudar
 }
 
 /* Resposta nova (README do redesenho, "Estados"): o turno acabou num chat que NÃO está em foco.
@@ -2052,6 +2125,7 @@ function clearEmpty(P) { const e = $('.pane-empty', P.el); if (e) e.remove(); }
 function voltarVazio(P) {
   P.chat.innerHTML = '<div class="pane-empty"><div class="pe-logo"></div></div>';
   paintEngine(P);
+  if (P.estudo && typeof pintarVazioDoEstudo === 'function') pintarVazioDoEstudo(P);   // g2-estudar: o estudo diz de onde vem o texto
 }
 
 const soNome = (c) => String(c || '').split('/').pop();
@@ -2206,7 +2280,7 @@ function limparPassos(P) { P.execEl = null; P.thinkEl = null; P.trabPassos = [];
    Redesenho (README, "Fim do turno"): ele saiu de dentro da caixa de escrever e mora na linha do
    fim do turno ("levou 2m · ver mudanças · Continuar"). Turno curto que não deixou essa linha
    ganha uma linha só dele, no mesmo formato, no fim da conversa. */
-function podeContinuar(P) { return !!(P && !P.busy && !P.queued && P.hist && P.hist.length); }
+function podeContinuar(P) { return !!(P && !P.busy && (!P.queued || P.filaPausada) && P.hist && P.hist.length); }
 function mostrarContinuar(P) {
   limparContinuar(P);
   if (!podeContinuar(P)) return;
@@ -2353,7 +2427,39 @@ function scroll(P, force) {
   if (force || atBottom(P)) P.chat.scrollTop = P.chat.scrollHeight;
 }
 
-function userMsg(P, text, anexos) {
+/* 19/11: hora discreta em cada fala dele e no fim de cada resposta. Hoje sai só "14:32";
+   outro dia sai "18/11 14:32". A data inteira fica no passar do mouse. */
+function horaCurta(ts) {
+  const d = new Date(ts || Date.now());
+  if (isNaN(d.getTime())) return '';
+  const hm = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  if (d.toDateString() === new Date().toDateString()) return hm;
+  return d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) + ' ' + hm;
+}
+function horaCompleta(ts) {
+  const d = new Date(ts || Date.now());
+  return isNaN(d.getTime()) ? '' : d.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+}
+/* conversa reaberta: a hora vai embaixo da ÚLTIMA fala de cada resposta (a que vem antes da
+   próxima mensagem dele), igual à linha do fim do turno da conversa ao vivo */
+function horaDasRespostas(P) {
+  if (!P || !P.chat) return;
+  const falas = Array.from(P.chat.querySelectorAll(':scope > .msg'));
+  falas.forEach((f, i) => {
+    if (!f.classList.contains('bot') || !f.dataset.ts || f.dataset.horaPosta) return;
+    const prox = falas[i + 1];
+    if (prox && !prox.classList.contains('user')) return;
+    f.dataset.horaPosta = '1';
+    const d = document.createElement('div');
+    d.className = 'turno-fim';
+    const h = document.createElement('span');
+    h.className = 'turno-hora'; h.textContent = horaCurta(Number(f.dataset.ts)); h.title = horaCompleta(Number(f.dataset.ts));
+    d.appendChild(h);
+    f.after(d);
+  });
+}
+
+function userMsg(P, text, anexos, ts) {
   clearEmpty(P);
   const d = document.createElement('div');
   d.className = 'msg user';
@@ -2361,9 +2467,12 @@ function userMsg(P, text, anexos) {
      esquerda dele (e não mais no pé da bolha). A barra já nasce aqui dentro: o barraDeAcoes
      acha ela e não cria outra embaixo. O .av (foto) continua no DOM para o pintarAvatar,
      mas o design só mostra "Você" — o CSS esconde. */
-  d.innerHTML = '<div class="msg-role"><div class="msg-acoes"></div><span class="av"></span>Você</div>'
+  d.innerHTML = '<div class="msg-role"><div class="msg-acoes"></div><span class="av"></span>Você<span class="msg-hora"></span></div>'
     + '<div class="msg-anx hidden"></div><div class="msg-body"></div>';
   pintarAvatar($('.av', d));
+  // ts indefinido = mensagem de agora; 0 = conversa antiga sem hora gravada (não inventa)
+  const quando = ts === undefined ? Date.now() : ts;
+  if (quando) { const h = $('.msg-hora', d); h.textContent = horaCurta(quando); h.title = horaCompleta(quando); }
   if (anexos && anexos.length) {
     const cx = $('.msg-anx', d);
     cx.classList.remove('hidden');
@@ -2436,6 +2545,11 @@ function tirarBolhasDaFila(P) {
   for (const i of idx) tirarDoHist(P, i);
 }
 function devolverFilaAoCampo(P, texto) {
+  if (Array.isArray(texto)) {
+    P.filaPausada = false;
+    texto = { attachments: texto.flatMap(p => p.attachments || []),
+      displayText: texto.map(p => (p.displayText == null ? p.text : p.displayText)).filter(Boolean).join('\n\n') };
+  }
   if (texto && typeof texto === 'object') {
     reporAnexos(P, texto.attachments || []);
     texto = texto.displayText == null ? (texto.text || '') : texto.displayText;
@@ -2471,6 +2585,7 @@ function botoesDaMinhaMensagem(P, d, texto) {
      que abrem menu, que já paravam o clique) */
   bVolta.onclick = (e) => { e.stopPropagation(); menuVoltarNoTempo(P, d, texto); };
   barra.appendChild(bCopia); barra.appendChild(bEdit); barra.appendChild(bVolta);
+  if (P.estudo) { bEdit.remove(); bVolta.remove(); }   // g2-estudar: no estudo a fala só tem o copiar
 }
 
 function editarMinhaMensagem(P, d, texto) {
@@ -2495,23 +2610,26 @@ function editarMinhaMensagem(P, d, texto) {
        sobram duas iguais na tela e duas no P.hist. Em mensagem normal a antiga fica de
        proposito — ali mostrar as duas versoes e o esperado. */
     if (d.classList.contains('naoenviada')) tirarBolha(P, d);
-    /* R3-029: bolha ainda "esperando" na fila (motor ocupado, ainda vai sair) — se nao tirar
-       o texto velho de P.queued antes do send() de baixo, juntarNaFila GRUDA o corrigido em
-       cima do errado (join '\n\n') e cria bolha nova, e o anexo original se perde porque
-       P.anexos ja foi esvaziado no 1o envio. So da pra zerar P.queued com seguranca quando a
-       fila tem SO essa mensagem: com 2+ na fila o texto de cada uma ja esta misturado dentro
-       do mesmo P.queued, e apagar tudo perderia as outras — ai so tira a bolha mesmo. */
-    else if (d.classList.contains('esperando') && P.filaMsgs && P.filaMsgs.length === 1 && P.filaMsgs[0].el === d) {
-      if (P.queued && P.queued.attachments) reporAnexos(P, P.queued.attachments);
-      P.queued = null;
-      tirarBolha(P, d);
-    } else if (d.classList.contains('esperando')) {
+    /* R3-029: bolha ainda "esperando" na fila (motor ocupado, ainda vai sair) — o pacote velho
+       sai antes do send() de baixo (senão vão o errado e o corrigido), o anexo original volta
+       para P.anexos (esvaziado no 1o envio) e o corrigido entra no MESMO lugar da fila. */
+    else if (d.classList.contains('esperando')) {
+      const fila = P.queued || [];
+      let i = fila.findIndex(p => p.bolha === d);
+      if (i < 0) i = (P.filaMsgs || []).findIndex(f => f.el === d);
+      if (fila[i]) {
+        if (fila[i].attachments) reporAnexos(P, fila[i].attachments);
+        const resto = fila.filter((_, k) => k !== i);
+        P.queued = resto.length ? resto : null;
+        P.posFila = i;
+      }
       tirarBolha(P, d);
     }
     const inp = $('.p-input', P.el);
     inp.value = novo;
     inp.dispatchEvent(new Event('input'));
     send(P);
+    P.posFila = null;
   };
   ta.addEventListener('keydown', (e) => {
     e.stopPropagation();
@@ -2934,6 +3052,7 @@ function fecharBuscaConversa(P) {
    errado e queimar limite a toa. A escolha fica colada na PASTA (e no motor), nao no chat. */
 function chaveDaPasta(P) { return (P.cwd || '') + '|' + P.engine; }
 function lembrarEscolhaDaPasta(P) {
+  if (P.estudo) return;   // g2-estudar: o modelo do estudo não vira o cérebro preferido da pasta
   if (!P.cwd) return;
   cfg.porPasta = cfg.porPasta || {};
   cfg.porPasta[chaveDaPasta(P)] = { model: P.model || '', effort: P.effort || '' };
@@ -3179,6 +3298,16 @@ async function ditadoWhisper(P) {
     // automatico ajuda quem fala longe do microfone
     fluxo = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: false, autoGainControl: true } });
   } catch (e) {
+    /* No celular o aviso de Ajustes do Mac nao servia: o Safari so libera microfone em pagina
+       com cadeado (https). Aberto por http, navigator.mediaDevices nem existe. */
+    if (window.SEM_ELECTRON) {
+      if (!window.isSecureContext) {
+        avisoEnvio(P, 'No celular o áudio só funciona pelo link com cadeado (https) do Tailscale.');
+      } else {
+        avisoEnvio(P, 'O celular não deixou usar o microfone. Libere em Ajustes › Safari › Microfone.');
+      }
+      return;
+    }
     avisoEnvio(P, 'Não consegui usar o microfone. Libere em Ajustes do Sistema › Privacidade › Microfone.');
     return;
   }
@@ -3634,6 +3763,7 @@ function linkarArquivos(P, el) {
     card.append(tipo, nome, acao); card.onclick = e => { e.preventDefault(); e.stopPropagation(); verArquivo(P, caminho); };
     const par = a.closest('p'); if (par) par.after(card); else a.after(card);
   }
+  if (typeof g5PlayersDaFala === 'function') g5PlayersDaFala(P, el);   // g5-tela — áudio e vídeo do Mac ganham player logo abaixo do link
 }
 
 function textFinal(P, key, text) {
@@ -3660,6 +3790,7 @@ function textFinal(P, key, text) {
   // O delta já abriu este bloco. Só a entrada DELE pode ser atualizada pelo final.
   if (b.hist && P.hist.includes(b.hist)) b.hist.texto = text;
   else { b.hist = { quem: nomeDoMotor(P.engine), texto: text }; P.hist.push(b.hist); }
+  b.el.__hist = b.hist;   // g2-estudar: o Estudar acha a fala que a pessoa está lendo
 }
 /* ============ antes e depois de cada edição ============
    O motor mexe no arquivo e a tela mostrava só o nome dele. Aqui a mudança aparece pintada:
@@ -3844,6 +3975,7 @@ function toolStart(P, id, name, arg, extra) {
   if (!d) return;
   P.tools.set(id, { el: d, out: $('.exec-out', d), buf: '' });
   const ex = extra || {};
+  if (typeof g5OlharPasso === 'function') g5OlharPasso(P, id, name, arg, ex);   // g5-tela — página .html escrita ou imagem salva neste passo
   // Nada nasce aberto. O passo mostra só a frase do que está fazendo; o conteúdo (diff,
   // saída do comando, lista de tarefas) só aparece se ele clicar.
   if (ex.edicao) {
@@ -3886,6 +4018,7 @@ function toolEnd(P, id, output, isErr, imagens) {
   /* ANTES do return antecipado da linha de baixo: um passo com diff (semTexto) tambem pode ter
      trazido print, e ali a funcao ja teria voltado sem pendurar a imagem. */
   if (imagens && imagens.length) mostrarPrintsDoPasso(P, t.el, imagens);
+  if (!(imagens && imagens.length) && typeof g5ImagemDoPasso === 'function') g5ImagemDoPasso(P, t, isErr);   // g5-tela — imagem salva no disco: miniatura com o Marcar
   if (t.semTexto && !isErr) return;      // o diff (ou a lista de tarefas) vale mais que o texto cru
   let txt = (output || t.buf || '').toString().trim();
   if (txt.length > 20000) txt = txt.slice(0, 20000) + '\n… (cortado)';
@@ -3944,10 +4077,17 @@ function marcarFimDoTurno(P) {
   tempoDoChat(P).vivo += levou; pintarTempo(P);
   const temMudanca = !!(P.diffTurno || (P.mudancasTurno && P.mudancasTurno.length));
   const prints = (P.printsTurno || []).slice();      // congela: o turno seguinte zera a lista
-  // resposta curta, sem mudanca e sem print nao precisa de carimbo
-  if (levou < 3000 && !temMudanca && !prints.length) return;
+  // resposta curta, sem mudanca e sem print: a linha leva só a hora (19/11)
+  const curto = levou < 3000 && !temMudanca && !prints.length;
   const d = document.createElement('div');
   d.className = 'turno-fim';
+  const hr = document.createElement('span');
+  hr.className = 'turno-hora'; hr.textContent = horaCurta(); hr.title = horaCompleta();
+  d.appendChild(hr);
+  // a fala que fechou o turno não ganha hora de novo se a conversa for redesenhada
+  const ultFala = Array.from(P.chat.querySelectorAll(':scope > .msg.bot')).pop();
+  if (ultFala) ultFala.dataset.horaPosta = '1';
+  if (curto) { P.chat.appendChild(d); scroll(P); return; }
   const txt = document.createElement('span');
   txt.className = 'turno-levou';
   const tok = P.tokens ? (P.tokens / 1000).toFixed(1) + 'k de contexto' : '';
@@ -4113,6 +4253,7 @@ function verImagemGrande(P, src) {
   v.onclick = (e) => { if (e.target === v) fecharVisor(P); };
   $('.visor-nome', v).textContent = 'Print do agente';
   cabecaVisor(v, 'Print do agente', '', 'image');
+  if (typeof botaoMarcarNoVisor === 'function') botaoMarcarNoVisor(v, () => marcarImagem(P, { src, origem: '', sub: 'Print do agente' }));   // g5-tela
   $('.visor-x', v).innerHTML = ico('x');
   $('.visor-x', v).onclick = () => fecharVisor(P);
   // este print nao e' um arquivo no disco: nao ha o que abrir no Mac
@@ -4219,11 +4360,33 @@ function envioComAnexos(P, text, anexos) {
   return { text: P.engine === 'codex' ? text : montarEnvio(text, anexos),
     attachments: anexos || [], displayText: text };
 }
-function juntarNaFila(P, pacote) {
-  const antes = typeof P.queued === 'string' ? { text: P.queued, displayText: P.queued } : P.queued;
-  P.queued = antes ? { text: [antes.text, pacote.text].filter(Boolean).join('\n\n'),
-    displayText: [antes.displayText, pacote.displayText].filter(Boolean).join('\n\n'),
-    attachments: [...(antes.attachments || []), ...(pacote.attachments || [])] } : pacote;
+/* 22/11: cada mensagem é um pedido. P.queued é a lista deles (ou null); um sai por turno.
+   P.posFila = lugar de uma mensagem corrigida, que volta para onde estava. */
+function porNaFila(P, pacote) {
+  const fila = P.queued || [];
+  if (!fila.length) P.filaPausada = false;   // fila nova não herda pausa de uma que já acabou
+  const i = Number.isInteger(P.posFila) ? Math.min(P.posFila, fila.length) : fila.length;
+  P.queued = [...fila.slice(0, i), pacote, ...fila.slice(i)];
+  // a corrigida nasce no fim da tela: sobe para antes do pedido que vem depois dela
+  const seguinte = P.queued[i + 1];
+  if (pacote.bolha && seguinte && seguinte.bolha && seguinte.bolha.parentNode === P.chat && P.chat.insertBefore) P.chat.insertBefore(pacote.bolha, seguinte.bolha);
+}
+/* o pedido que vai sair desce para o fim da conversa: a resposta dele nasce embaixo dele, e não
+   embaixo do último que ele escreveu. No histórico desce junto (é o que o contexto e o voltar leem). */
+function descerBolha(P, d) {
+  if (!d || d.parentNode !== P.chat) return;
+  P.chat.appendChild(d);
+  d.dataset.edicoes = String((P.edicoes || []).length);
+  const i = Number(d.dataset.hist);
+  if (!Number.isInteger(i) || !P.hist[i]) return;
+  const item = P.hist[i];
+  tirarDoHist(P, i);
+  P.hist.push(item);
+  d.dataset.hist = String(P.hist.length - 1);
+}
+function pausarFila(P, sim) {
+  P.filaPausada = !!sim;
+  for (const f of (P.filaMsgs || [])) if (f.el) f.el.classList.toggle('pausada', !!sim);
 }
 function reporAnexos(P, anexos) {
   for (const a of anexos) if (!P.anexos.some(x => x.path === a.path)) P.anexos.push(a);
@@ -4254,23 +4417,32 @@ function invalidarConversa(P) {
 
 /* A fila continua pertencendo ao painel durante os 150 ms de espera. Tirar antes
    fazia um timer antigo mandar mensagens depois de fechar ou trocar a conversa. */
-function agendarFila(P) {
-  if (P.filaTimer || !P.queued) return;
+function agendarFila(P, espera) {
+  if (P.filaTimer || !P.queued || P.filaPausada) return;
   const revisao = P.revisaoConversa || 0;
   P.filaTimer = setTimeout(async () => {
     P.filaTimer = null;
-    if (!painelAindaAtual(P, revisao) || P.trocando || P.busy || !P.queued) return;
-    const pacote = P.queued;
-    P.queued = null;
-    if (!P.started) { devolverFilaAoCampo(P, pacote); return; }
-    // Só estas bolhas foram enviadas. Outra mensagem pode entrar durante o await.
-    const fila = P.filaMsgs || [];
-    P.filaMsgs = [];
+    if (!painelAindaAtual(P, revisao) || P.trocando || P.busy || !P.queued || P.filaPausada) return;
+    /* o turno fechou mas o pedido não: agente dele em segundo plano (o Claude acorda sozinho com o
+       resultado e fecha outro turno) ou pergunta esperando ele. O próximo espera. Só vale a lista
+       oficial de vivos, que não deixa servidor ligado em segundo plano segurar a fila. */
+    if (P.perguntasAtual || (P.ag && P.ag.vivos && agTrabalhando(P))) { agendarFila(P, 1000); return; }
+    if (!P.started) { const tudo = P.queued; P.queued = null; devolverFilaAoCampo(P, tudo); return; }
+    // sai UM. O resto, e o que entrar durante o await, continua esperando.
+    const [pacote, ...resto] = P.queued;
+    P.queued = resto.length ? resto : null;
+    const msgs = P.filaMsgs || [];
+    const i = Math.max(0, pacote.bolha ? msgs.findIndex(f => f.el === pacote.bolha) : 0);
+    const fila = msgs.slice(i, i + 1);
+    P.filaMsgs = msgs.filter((_, k) => k !== i);
+    P.paradoPorMim = false;
+    P.codexPlan = null; P.trabOque = '';
+    for (const f of fila) descerBolha(P, f.el);
     P.busy = true; P.comecouEm = Date.now(); setDot(P, 'busy');
     comecarTurno(P); limparContinuar(P); trabalhando(P);
     const escolhasDoEnvio = prepararEscolhasEnvio(P);
     try {
-      const q = typeof pacote === 'string' ? { text: pacote } : pacote;
+      const q = pacote;
       if (escolhasDoEnvio) escolhasDoEnvio.phase = 'sending';
       const ok = await window.api.paneSend({ paneId: P.id, engine: P.engine,
         text: q.text || '', attachments: q.attachments || [],
@@ -4284,20 +4456,27 @@ function agendarFila(P) {
       concluirEscolhasEnvio(P, escolhasDoEnvio, false);
       P.busy = false; P.started = false;
       // Falha do motor devolve também as mensagens recebidas enquanto ele caía.
-      const depois = P.queued;
-      P.queued = pacote;
-      if (depois) juntarNaFila(P, typeof depois === 'string' ? { text: depois, displayText: depois } : depois);
-      const devolver = P.queued; P.queued = null;
+      const devolver = [pacote, ...(P.queued || [])]; P.queued = null;
       P.filaMsgs = [...fila, ...(P.filaMsgs || [])];
       setDot(P, 'off'); pararTrabalho(P); limparPassos(P);
       note(P, 'A mensagem que estava na fila não foi enviada. Ela voltou para a caixa: é só mandar de novo.', true);
       devolverFilaAoCampo(P, devolver);
     }
-  }, 150);
+  }, espera || (P.engine === 'codex' ? 700 : 150));   // o Codex avisa o fim duas vezes seguidas: espera os dois
 }
 async function send(P, textoProgramatico, opcoes = {}) {
   const retorno = (ok, error, naFila = false) => opcoes.ajustes ? { ok, error, naFila } : undefined;
   if (P.trocando || P.carregandoHistorico || motoresTrocandoConta.has(P.engine) || panes.get(P.id) !== P) return retorno(false, 'Aguarde a conversa terminar de abrir e tente novamente.');
+  // g2-estudar: "a conversa toda" do Codex ainda sendo ramificada; o fork adiado sai no 1º envio que tem o que mandar
+  if (P.estudo && P.estudo.preparando) { avisoTemp(P, 'Preparando a conversa toda…'); return retorno(false, 'Preparando a conversa toda.'); }
+  if (P.estudo && P.estudo.forkAdiado && typeof prepararForkDoEstudo === 'function') {
+    const temAlgo = typeof textoProgramatico === 'string' ? !!textoProgramatico.trim()
+      : !!((($('.p-input', P.el) || {}).value || '').trim()) || !!(P.anexos && P.anexos.length) || !!P.quadroColado;
+    if (temAlgo) {
+      if (!(await prepararForkDoEstudo(P))) return retorno(false, 'O estudo mudou.');
+      if (P.trocando || panes.get(P.id) !== P) return retorno(false, 'O estudo mudou.');
+    }
+  }
   if (P.historicoIncompleto && (!(P.sessaoId || P.resumeId) || P.passarContexto)) {
     avisoTemp(P, 'Falta carregar uma parte da conversa. Use Tentar de novo no aviso do histórico antes de continuar.', true); return retorno(false, 'Falta carregar uma parte da conversa.');
   }
@@ -4343,6 +4522,10 @@ async function send(P, textoProgramatico, opcoes = {}) {
      O trecho entra no começo do texto (o motor lê; o histórico guarda igual) e o balão dele mostra
      o trecho como citação em cima da fala (userMsg). */
   if (!programatico && P.citacao && text) { text = comCitacao(P.citacao, text); limparCitacao(P); }
+  // g2-estudar: no estudo a citação diz "deste trecho do texto", o texto de terceiro é neutralizado e os botões de estudo marcam a fala
+  if (P.estudo && text.startsWith(CITACAO_ABRE)) text = CITACAO_ESTUDO_ABRE + text.slice(CITACAO_ABRE.length);
+  if (P.estudo && window.InstrucaoEstudo && typeof window.InstrucaoEstudo.neutralizar === 'function') text = window.InstrucaoEstudo.neutralizar(text);
+  if (P.estudo && typeof estudoAoEnviar === 'function') text = estudoAoEnviar(P, text, opcoes);
   /* A mensagem VAI sair: soltar o microfone. Fica DEPOIS da saída acima de propósito — Enter
      no campo vazio no meio do ditado é falha de captação, e ali o ditado tem de continuar.
      `guardarTexto`: o texto já foi lido para `text` e o campo é limpo logo abaixo. */
@@ -4355,7 +4538,8 @@ async function send(P, textoProgramatico, opcoes = {}) {
   if (!programatico) pararBuscaDeArquivos(P);
   if (!programatico) soltarNavArquivos(P);   // e o atalho de setas sai junto: sem menu, sem dono
 
-  if (P.busy || P.queued) {
+  // fila pausada: o que ele manda agora resolve o que parou, então passa na frente
+  if (P.busy || (P.queued && !P.filaPausada)) {
     const anx = anexosDoEnvio.slice();
     if (!programatico) { P.anexos = []; pintarAnexos(P); }
     if (!programatico) P.quadroColado = null;
@@ -4363,9 +4547,8 @@ async function send(P, textoProgramatico, opcoes = {}) {
     guardarPrompt(text);            // pra trazer de volta com a seta pra cima
     P.navHist = undefined;
     const bolha = userMsg(P, text, anx);
-    const pacote = envioComAnexos(P, text, anx);
-    // ja havia uma esperando? Junta em vez de trocar: o `P.queued = envio` de antes apagava a
-    // primeira em silencio — a bolha dela ficava na tela e a mensagem nunca era enviada.
+    const pacote = { ...envioComAnexos(P, text, anx), bolha };
+    // ja havia uma esperando? Entra atras dela, como outro pedido (nunca troca, nunca gruda).
     if (P.envio === 'entra' && P.busy) {
       const nota = avisoEnvio(P, 'Mandando para dentro do trabalho…');
       let r;
@@ -4376,17 +4559,20 @@ async function send(P, textoProgramatico, opcoes = {}) {
         nota.textContent = r && r.ok ? 'Entregue no meio do trabalho' : 'Ficou na fila';
         nota.title = r && r.ok ? 'Ele atende agora, no meio do trabalho.' : 'Não deu para entrar agora. Começa assim que ele terminar.';
       }
-      if (!(r && r.ok)) { juntarNaFila(P, pacote); marcarNaFila(P, bolha, text); if (!P.busy) agendarFila(P); }
+      if (!(r && r.ok)) { porNaFila(P, pacote); marcarNaFila(P, bolha, text); if (!P.busy) agendarFila(P); }
     } else {
-      juntarNaFila(P, pacote);
+      porNaFila(P, pacote);
       marcarNaFila(P, bolha, text);
       avisoEnvio(P, 'Na fila', 'Começa assim que ele terminar.');
       if (!P.busy) agendarFila(P);
     }
     return retorno(true, '', true);
   }
+  P.paradoPorMim = false;
+  if (P.filaPausada) pausarFila(P, false);
   const escolhasDoEnvio = prepararEscolhasEnvio(P);
   const pedidoCodex = escolhasDoEnvio ? escolhasDoEnvio.desired : {};
+  if (!escolhasDoEnvio && typeof planejarDoEnvio === 'function') Object.assign(pedidoCodex, planejarDoEnvio(P));   // g4-seguranca: "Planejar primeiro" (renderer/seguranca.js)
   const historicoAnterior = P.hist.length;
   const anexos = anexosDoEnvio.slice();
   if (!programatico) { P.anexos = []; pintarAnexos(P); }
@@ -4424,6 +4610,7 @@ async function send(P, textoProgramatico, opcoes = {}) {
         const motivoContexto = pedaco.some(h => h.quem !== 'Você') ? undefined : 'primeira-tentativa';
         P.passarContexto = montarContexto({ ...P, hist: pedaco }, true, motivoContexto);
         console.log('[cockpit] sem fio: mandei o contexto desta conversa junto');
+        if (P.estudo && typeof juntarContextoDoEstudo === 'function') P.passarContexto = juntarContextoDoEstudo(P, P.passarContexto);   // g2-estudar
       }
       const inicio = await window.api.paneStart({
         paneId: P.id, engine: P.engine, cwd: P.cwd,
@@ -4436,6 +4623,7 @@ async function send(P, textoProgramatico, opcoes = {}) {
         /* branch isolada (leva 10.5). Só no Claude e só fora da VPS: a flag -w é do Claude, e
            o repositório quem confere é o Mac. Sem worktree o campo nem é mandado. */
         worktree: (P.engine === 'claude' && !NA_VPS(P.cwd) && P.worktree) || undefined,
+        ...(P.estudo ? { estudo: true } : {}),   // g2-estudar: o main monta a instrução do estudo
         ...pedidoCodex,
       });
       if (!painelAindaAtual(P, revisao)) return retorno(false, 'Esta conversa mudou. Reabra o arquivo.');
@@ -4458,6 +4646,7 @@ async function send(P, textoProgramatico, opcoes = {}) {
         const pedaco = P.hist.slice(0, historicoAnterior);
         const motivoContexto = pedaco.some(h => h.quem !== 'Você') ? undefined : 'primeira-tentativa';
         P.passarContexto = montarContexto({ ...P, hist: pedaco }, true, motivoContexto);
+        if (P.estudo && typeof juntarContextoDoEstudo === 'function') P.passarContexto = juntarContextoDoEstudo(P, P.passarContexto);   // g2-estudar
       }
       P.started = true; P.ultraAvisado = false;   // processo novo: liberar o ultracode de novo
       P.forkPendente = false;   // o ramo já nasceu no start; não pode forkar de novo
@@ -4477,6 +4666,10 @@ async function send(P, textoProgramatico, opcoes = {}) {
   pararTrabalho(P); limparPassos(P); limparContinuar(P); trabalhando(P);
   subirNaLista(P);
   let envio = envioComAnexos(P, text, anexos).text;
+  // g2-estudar: a 1ª fala do estudo caiu antes de a IA responder: o contexto escondido vai de novo
+  if (P.estudo && !P.passarContexto && P.estudo.contextoEscondido && P.estudo.contextoPerdido && !P.religandoAgora && !P.estudo.reaberto) {
+    P.passarContexto = P.estudo.contextoEscondido; P.estudo.contextoPerdido = false;
+  }
   const contextoDoEnvio = P.passarContexto;
   const ultraAntes = P.ultraAvisado;
   /* O contexto entra na FRENTE do 'envio' (que ja carrega a lista de anexos), nunca do 'text' cru:
@@ -4629,6 +4822,7 @@ window.addEventListener('unhandledrejection', (e) => {
 function receberEventoPane(ev) {
   const P = panes.get(ev.paneId); if (!P) return;
   if (ev.globalEvent && window.api.onCodexEvent) return;
+  if (P.estudo && (ev.kind === 'text-delta' || ev.kind === 'text-final')) { P.estudo.respondeu = true; P.estudo.contextoPerdido = false; }   // g2-estudar
   /* 26/09 (pedido dele): o "Continuar" só aparece quando a conversa parou DE VERDADE. O Claude às
      vezes fecha um turno e abre outro sozinho (mensagem na fila dele, tarefa de fundo, gancho de
      parada): o botão nascia nesse intervalo e a resposta nova descia embaixo dele, com o chat
@@ -4653,10 +4847,18 @@ function receberEventoPane(ev) {
       P.sessaoId = ev.id; P.resumeId = ev.id; P.sessaoFile = ev.file || '';
       // 25/09: primeira conversa do motor depois de uma troca de IA: costura com a de antes
       if (P.parteAnterior) ligarParteAnterior(P);
+      /* o Claude abriu um turno sozinho (agente que terminou): o 1º texto só vem um segundo depois,
+         e a fila saía nesse buraco, para dentro do turno dele. O início já conta como trabalhando. */
+      if (P.queued && !P.busy && P.started && (P.engine === 'claude' || EH_PROVEDOR(P.engine))) {
+        P.busy = true; setDot(P, 'busy'); comecarTurno(P); trabalhando(P);
+      }
       // grava o fio no disco NA HORA. Antes so ia junto do proximo salvamento por outro motivo:
       // fechar o app logo depois de a conversa nascer perdia o numero dela, e ao reabrir o chat
       // voltava sem fio — a mesma armadilha de continuar o trabalho de outra conversa.
       if (mudou) { savePanes(); try { window.Notas && window.Notas.sessao(P); } catch {} }
+      // g2-estudar: o estudo ganhou a conversa dele (entra no registro); o chat comum que ganhou número refaz as marcas
+      if (P.estudo && typeof estudoAoAnunciarSessao === 'function') estudoAoAnunciarSessao(P);
+      else if (mudou && typeof marcasAgendar === 'function') marcasAgendar(P);
       break;
     }
     // o Claude disse que essa conversa nao existe mais: agora sim o fio se solta
@@ -4734,9 +4936,11 @@ function receberEventoPane(ev) {
       escondePerm(P, false);   // perguntas não bloqueantes continuam respondíveis
       marcarRespostaNova(P);   // antes do setDot: ele repinta o ponto já com o "nova"
       setDot(P, 'idle'); P.blocks.clear(); pararTrabalho(P); limparPassos(P);
+      if (P.estudo && !P.estudo.respondeu && (ev.resultado === 'erro' || (P.pedidoTurno && P.pedidoTurno.erro))) P.estudo.contextoPerdido = true;   // g2-estudar
+      if (typeof estudoAoFimDoTurno === 'function') estudoAoFimDoTurno(P);   // g2-estudar: o estudo regrava o registro; a origem refaz as marcas
       /* o "Continuar" espera 1,5 s de silêncio: se o motor abrir outro turno na hora, ele nem nasce */
       if (P.contTimer) clearTimeout(P.contTimer);
-      P.contTimer = setTimeout(() => { P.contTimer = 0; if (panes.get(P.id) === P && !P.busy && !P.queued) mostrarContinuar(P); }, 1500);
+      P.contTimer = setTimeout(() => { P.contTimer = 0; if (panes.get(P.id) === P && !P.busy && (!P.queued || P.filaPausada)) mostrarContinuar(P); }, 1500);
       planoAoFimDoTurno(P);   // Gemini/ACP no modo Plano: o "Executar" no fim da resposta
       atualizarGit(P);   // leva 10.4: o turno acabou; o chip mostra o que ele mexeu na pasta
       setTimeout(() => { if (!P.busy) { pararTrabalho(P); limparPassos(P); } }, 400);
@@ -4748,9 +4952,22 @@ function receberEventoPane(ev) {
       /* 25/09: com a lateral aberta, relê tambem a costura das conversas antes da lista: uma
          troca de IA gravada por outro chat ou pelo celular so entrava ao fechar e abrir a lateral */
       if (lateralAberta()) lerLigacoes().then(() => loadHist(P.engine, true));
-      agendarFila(P);
+      /* um por vez: só libera o próximo se este terminou. Parar é dele, então pula para o próximo;
+         erro (limite, internet) ou plano esperando o OK pausam, senão a fila inteira queimava em
+         cascata. O fim sem resultado (2º aviso do Codex) não mexe na pausa. */
+      if (P.queued) {
+        if (P.planoPendente || (ev.resultado === 'erro' && !P.paradoPorMim)) {
+          if (!P.filaPausada) avisoEnvio(P, 'Fila pausada', 'Continua quando você responder ou tocar em Continuar.');
+          pausarFila(P, true);
+        } else if (ev.resultado) pausarFila(P, false);
+        agendarFila(P);
+      }
+      // g3-debate — concurso: os dois terminaram? aparece o Comparar
+      if (P.concurso) { try { window.CockpitConcurso?.conferir(P); } catch (_) {} }
+      if (typeof printAoFimDoTurno === 'function') printAoFimDoTurno(P);   // g5-tela — citou uma página local? o "Como ficou" aparece sozinho
       break;
     case 'engine-down': {
+      if (P.estudo && !P.estudo.respondeu) P.estudo.contextoPerdido = true;   // g2-estudar
       // Guardar o FIO da conversa. Sem isto, a proxima mensagem subia um motor novo sem
       // --resume e comecava outra conversa do zero, calada: a tela continuava mostrando tudo
       // que foi dito, entao parecia que ele tinha ficado burro. Na aba da VPS, onde a ssh cai
@@ -4795,7 +5012,7 @@ function receberEventoPane(ev) {
 window.api.onPaneEvent(receberEventoPane);
 /* o Cockpit trocou (ou o usuário trocou/adicionou/tirou) a conta do Claude: repinta anel, conta e Ajustes */
 if (window.api.onContasClaude) window.api.onContasClaude((p) => {
-  try { contaCache.claude = null; USO_FECHADO.claude = null; lerUso('claude', true); pintarContaLateral('claude', true); pintarContasAjustes(true); } catch {}
+  try { contaCache.claude = null; USO_FECHADO.claude = null; lerUso('claude', true); pintarContaLateral('claude', true); lerContasTopo(true); pintarContasAjustes(true); } catch {}
   try { if (p && TROCA_SOZINHA.has(p.motivo)) avisarTrocaDeConta(p); } catch {}
 });
 
@@ -5585,6 +5802,7 @@ function mostrarPlano(P, ev, opts = {}) {
   P.chat.appendChild(d);
   if (!ev.plano) d.classList.add('so-botoes');
   const estado = { key: ev.key, el: d, enviando: false, responder: opts.responder || null, persiste: !!opts.persiste };
+  estado.texto = String(ev.plano || '');   // g4-seguranca: o texto do plano (vira a lista de passos e o arquivo guardado)
   P.planoPendente = estado;
   $('.plx-executar', d).onclick = () => responderPlano(P, true);
   $('.plx-ajustar', d).onclick = () => {
@@ -5625,6 +5843,7 @@ async function responderPlano(P, aprovar, texto) {
   if (est.responder) {
     // Codex / Gemini: o turno já acabou; o próprio responder troca o modo e manda a mensagem
     fecharPlano(P, aprovar ? 'Liberado para executar' : 'Ajustando o plano');
+    if (aprovar && typeof aoAprovarPlanoG4 === 'function') aoAprovarPlanoG4(P, est);   // g4-seguranca
     try { await est.responder(!!aprovar, texto || ''); } catch (e) { avisoTemp(P, String(e && e.message || e), true); }
     return true;
   }
@@ -5636,6 +5855,7 @@ async function responderPlano(P, aprovar, texto) {
     P.mode = antes; P.modoAntesDoPlano = null;
     pintarModo(P); savePanes();
     fecharPlano(P, 'Liberado para executar');
+    if (typeof aoAprovarPlanoG4 === 'function') aoAprovarPlanoG4(P, est);   // g4-seguranca
   } else fecharPlano(P, 'Ajustando o plano');
   return true;
 }
@@ -5695,8 +5915,9 @@ function comCitacao(trecho, fala) {
 }
 function separarCitacao(texto) {
   const t = String(texto || '');
-  if (!t.startsWith(CITACAO_ABRE)) return null;
-  const resto = t.slice(CITACAO_ABRE.length);
+  const abreCitacao = [CITACAO_ABRE, typeof CITACAO_ESTUDO_ABRE === 'string' ? CITACAO_ESTUDO_ABRE : ''].find(a => a && t.startsWith(a));   // g2-estudar: o Estudar cita "do texto"
+  if (!abreCitacao) return null;
+  const resto = t.slice(abreCitacao.length);
   const fim = resto.indexOf('\n\n');
   if (fim < 0) return null;
   const bloco = resto.slice(0, fim).split('\n');
@@ -5755,7 +5976,8 @@ function selecaoNaResposta() {
   if (!P) return null;
   const msg = resposta.closest('.msg.bot') || resposta;
   return { P, texto, caixa: r.getBoundingClientRect(), resposta: (msg.innerText || '').trim(),
-    revisao: P.revisaoConversa || 0, hist: P.hist };
+    revisao: P.revisaoConversa || 0, hist: P.hist,
+    msgEl: msg, range: r.cloneRange(), origem: { tipo: 'resposta', detalhe: '' } };   // g2-estudar
 }
 function mostrarBotaoResponder() {
   const sel = selecaoNaResposta();
@@ -5771,6 +5993,7 @@ function mostrarBotaoResponder() {
       ['Responder', (x) => citarTrecho(x.P, x.texto)],
       ['Mais detalhes', (x) => abrirMaisDetalhes(x.P, x.texto, x.resposta)],
       ['Perguntar no chat lateral', (x) => perguntarNoChatLateral(x.P, x.texto)],
+      ...(typeof abrirEstudo === 'function' ? [['Estudar', (x) => abrirEstudo(x.P, x.texto, x.resposta, x)]] : []),   // g2-estudar
     ];
     for (const [nome, fazer] of acoes) {
       const b = document.createElement('button');
@@ -5797,6 +6020,11 @@ function mostrarBotaoResponder() {
     document.body.appendChild(botaoResponder);
   }
   botaoResponder._sel = sel;
+  // g2-estudar: "Estudar" só com a instrução do estudo carregada; dentro do pop-up o chat lateral some (nasceria atrás dele)
+  for (const b of botaoResponder.querySelectorAll('.sb-op')) {
+    if (b.textContent === 'Estudar') b.hidden = !window.InstrucaoEstudo;
+    else if (b.textContent === 'Perguntar no chat lateral') b.hidden = !!(sel.P && sel.P.estudo);
+  }
   botaoResponder.classList.remove('hidden');
   const w = botaoResponder.offsetWidth || 100;
   const x = Math.max(8, Math.min(sel.caixa.left + sel.caixa.width / 2 - w / 2, window.innerWidth - w - 8));
@@ -6039,7 +6267,7 @@ function pintarSeloTorre() {
   const bt = $('.act[data-view="conversas"]'); if (!bt) return;
   const selo = $('.act-selo', bt); if (!selo) return;
   let n = 0;
-  for (const P of panes.values()) { const c = estadoDoPainel(P).cls; if (c === 'espera' || (P.nova && c !== 'ocupado')) n++; }
+  for (const P of panes.values()) { if (P.estudo) continue; const c = estadoDoPainel(P).cls; if (c === 'espera' || (P.nova && c !== 'ocupado')) n++; }   // g2-estudar: o estudo não está na Torre
   selo.classList.toggle('hidden', !n);
   selo.textContent = n > 9 ? '9+' : String(n || '');
 }
@@ -6140,7 +6368,8 @@ function renderizarHistorico(P, m) {
       fala = fala.replace(/^(?:ATENÇÃO: esta mensagem chegou enquanto você já estava trabalhando|MENSAGEM NOVA NO MEIO DO TRABALHO)[\s\S]*?--- o que eu pedi ---\n?/, '')
         .replace(/^MODO ULTRACODE LIGADO PELO USUÁRIO:[\s\S]*?\n---\n\n/, '');
     } while (fala !== antes);
-    userMsg(P, fala, m.attachments || m.anexos);
+    horaDasRespostas(P);
+    userMsg(P, fala, m.attachments || m.anexos, m.ts ? Date.parse(m.ts) || 0 : 0);
     // Instruções de sistema/skill podem existir em históricos antigos: mantêm o visual,
     // mas nunca são contadas como pedido do usuário para escolher o nome.
     if ((m.isMeta || m.is_meta) && P.hist.length) P.hist[P.hist.length - 1].isMeta = true;
@@ -6149,6 +6378,7 @@ function renderizarHistorico(P, m) {
     // os mesmos passos da fala ao vivo (textFinal): sem o linkarArquivos, a entrega que
     // aparecia na hora sumia de novo ao reabrir a conversa
     const b = botBlock(P, m.id || 'h' + Math.random()); b.raw = m.text || ''; b.el.innerHTML = marked.parse(b.raw);
+    if (m.ts && Date.parse(m.ts)) b.el.parentElement.dataset.ts = String(Date.parse(m.ts));
     linkarArquivos(P, b.el); marcarLinksWeb(b.el); botoesDeCopia(b); marcarRecibo(b.el);
     P.hist.push({ quem: nomeDoMotor(P.engine), texto: b.raw });
   } else if (role === 'tool') {
@@ -6580,12 +6810,24 @@ function subirNaLista(P) {
   if (lateralAberta()) pintarConversas();
 }
 
+function nomeNoCabecalho(P) {
+  if (!window.SEM_ELECTRON || !P || !P.el) return;
+  const hd = $('.pane-hd', P.el);
+  if (!hd) return;
+  let n = $('.hd-nome', hd);
+  if (!n) { n = document.createElement('div'); n.className = 'hd-nome'; hd.appendChild(n); }
+  const pn = $('.pn-txt', P.el);
+  n.textContent = (P.titulo || (pn && pn.textContent) || '').trim();
+}
 function pintarNome(P) {
   const barra = $('.pane-nome', P.el);
   const t = (P.titulo || '').trim();
   barra.classList.toggle('vazio', !t);
   $('.pn-txt', barra).textContent = t;
   barra.title = t;
+  /* celular: a linha do nome (.pane-nome) fica escondida para não comer conversa; o nome vai
+     para o meio da linha dos ícones das IAs, que estava vazia (pedido dele, 19/11) */
+  nomeNoCabecalho(P);
   const A = abaDe(P); if (A) pintarAba(A);
 }
 
@@ -6871,11 +7113,17 @@ document.addEventListener('keydown', (e) => {
   /* sem popup, com pedido de autorização à vista no chat em foco: Esc é "Negar" (tela de
      atalhos). Negar é o menor passo: o motor segue e tenta outro caminho, nada é interrompido. */
   if (focusPane && teclaDoPedido(focusPane, e)) return;
+  // g2-estudar: no pop-up do Estudar o Esc só MINIMIZA (parar a IA do estudo é pelo botão); o 2º Esc logo depois não para a origem
+  if (focusPane && focusPane.estudo && typeof estudoVisivel === 'function' && estudoVisivel(focusPane)) {
+    if (!e.__escGastoNoDetalhe) { escMinimizouEstudoOrigem = focusPane.estudo.raizId || focusPane.estudo.origemId || ''; minimizarEstudo(focusPane); escMinimizouEstudoEm = Date.now(); }
+    return;
+  }
+  if (Date.now() - escMinimizouEstudoEm < 700 && focusPane && focusPane.id === escMinimizouEstudoOrigem) return;
   // sem popup: para o que a IA estiver fazendo
   // Esc nunca para chat que ele nao esta olhando: antes um Esc matava o trabalho de TODOS os
   // chats, inclusive os de outra aba, que ele nem via. Perda de trabalho em silencio.
   const alvo = (focusPane && focusPane.busy) ? [focusPane] : [];
-  for (const P of alvo) window.api.paneInterrupt({ paneId: P.id, engine: P.engine });
+  for (const P of alvo) { P.paradoPorMim = true; window.api.paneInterrupt({ paneId: P.id, engine: P.engine }); }
 });
 /* ↩ / ⌥↩ do pedido com o foco FORA dos campos (clicou na conversa, por exemplo). Dentro do campo
    de escrever quem trata é o keydown dele; em outro campo, botão ou link o Enter é deles; e com
@@ -6889,6 +7137,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key !== 'Enter' || e.defaultPrevented || !focusPane) return;
   const t = e.target;
   if (t && t.closest && t.closest('input, textarea, select, button, a[href], [contenteditable], .term-wrap')) return;
+  if (typeof CAMADA_NO_ESTUDO === 'string' && document.querySelector(CAMADA_NO_ESTUDO)) return;   // g2-estudar: menu/visor dentro do pop-up
   if (document.querySelector(CAMADA_POR_CIMA)) return;
   teclaDoPedido(focusPane, e);
 });
@@ -7408,6 +7657,7 @@ function alternarFoco() {
 /* ---- reabrir o último chat fechado ---- */
 const fechadosRecentes = [];
 function guardarFechado(P) {
+  if (P.estudo) return;   // g2-estudar: o estudo não volta como chat comum
   if (!P.resumeId && !P.sessaoId && !P.hist.length) return;   // chat vazio não vale guardar
   fechadosRecentes.push({
     engine: P.engine, cwd: P.cwd, titulo: P.titulo,
@@ -7492,6 +7742,15 @@ async function menuSkills(P, filtroInicial, focar) {
     { sec: 'Conversa', ic: 'lock', nome: 'Modo foco', desc: 'esconde os passos, deixa só pergunta e resposta · ⌘⇧F', tag: document.body.classList.contains('foco') ? 'ligado' : '', act: () => alternarFoco() },
     { sec: 'Conversa', ic: 'rotate-cw', nome: 'Reabrir o último chat fechado', desc: '⌘⇧W', act: () => reabrirUltimoFechado() },
     { sec: 'Conversa', ic: 'columns-2', nome: 'Perguntar aos outros motores', desc: 'a mesma pergunta nos outros chats desta aba · ⌘D', act: () => perguntarAosOutros(P) },
+    /* g3-debate — debate entre Codex e Claude (renderer/debate.js) e concurso de agentes
+       (renderer/concurso.js). Só no Mac: rodam IA de verdade e o concurso cria branch. */
+    ...(window.SEM_ELECTRON || !window.CockpitDebate ? [] : [{ sec: 'Conversa', ic: 'arrow-left-right', nome: 'Debater com Codex e Claude',
+      tag: P.debateRodando ? 'em andamento' : '',
+      desc: 'os dois leem o projeto (só leitura) e discutem; só roda quando você iniciar', act: () => window.CockpitDebate.abrir(P) }]),
+    ...((window.CockpitConcurso && window.CockpitConcurso.acoesDoMenu(P)) || []),
+    // g5-tela — o print da página local, no computador e no celular, para marcar e comentar
+    ...(typeof podeVerComoFicouAquiG5 === 'function' && podeVerComoFicouAquiG5(P) ? [{ sec: 'Conversa', ic: 'image', nome: 'Ver como ficou',
+      desc: 'print da página (computador e celular) para você marcar em cima e comentar', act: () => verComoFicou(P) }] : []),
     /* Estes dois so acontecem no MAC: o navegador que se le e o de la, e o vault mora no disco
        de la. No telefone o toque nao fazia nada e o app nao dizia por que. */
     ...(window.SEM_ELECTRON ? [] : [
@@ -7499,6 +7758,9 @@ async function menuSkills(P, filtroInicial, focar) {
       { sec: 'Conversa', ic: 'plug', nome: 'Puxar a aba aberta do navegador', desc: 'manda o endereço e o título da aba de agora', act: () => puxarAbaDoNavegador(P) },
     ]),
     { sec: 'Ferramentas', ic: 'plug', nome: 'Conectores', desc: 'ver, reconectar ou adicionar um conector', act: () => janelaConectores(P) },
+    // g3-debate — o mesmo debate, com o diff do Git junto (só pasta deste Mac: o debate não lê a VPS)
+    ...(window.SEM_ELECTRON || !window.CockpitDebate || NA_VPS(P.cwd) ? [] : [{ sec: 'Ferramentas', ic: 'arrow-left-right', nome: 'Revisar código com os dois',
+      desc: 'Codex e Claude discutem as alterações atuais do Git, só leitura', act: () => window.CockpitDebate.abrir(P, { review: true }) }]),
     // a memoria, os agentes e os hooks sao arquivos do MAC: no telefone a janela so abria para
     // dizer que nao conseguiu ler
     ...(window.SEM_ELECTRON ? [] : [{ sec: 'Ferramentas', ic: 'sliders-horizontal', nome: 'Configurar o Claude', desc: 'memória, agentes, hooks e permissões', act: () => janelaConfiguracao(P) }]),
@@ -7514,6 +7776,8 @@ async function menuSkills(P, filtroInicial, focar) {
         : 'branch isolada em .claude/worktrees: experimenta sem sujar a branch de verdade (só Claude)',
       act: () => alternarWorktree(P) },
     { sec: 'Ferramentas', ic: 'star', nome: 'Salvar o texto do campo como prompt…', desc: 'para reaproveitar pedidos longos (fica em ~/.claude/cockpit-prompts.json)', act: () => salvarPromptDoCampo(P) },
+    // g6-automacao: Continuar no Terminal, Conectores desta aba e Diagnosticar conectores (renderer/automacao.js)
+    ...(window.G6Automacao ? window.G6Automacao.acoesDoSlash(P) : []),
   ];
 
   let skills = [];
@@ -9170,7 +9434,8 @@ async function adicionarContaClaude() {
     try { c = await window.api.contasClaudeConfirmar(r.id); } catch (e) { c = { error: String((e && e.message) || e) }; }
     if (c && c.ok) {
       estado('ok', c.email);
-      avisoTemp(P, 'Conta adicionada: ' + c.email + '. O Cockpit troca sozinho quando a que está em uso passar de 90%.');
+      avisoTemp(P, c.deNovo ? 'Conta ' + c.email + ' entrou de novo.' : 'Conta adicionada: ' + c.email + '. O Cockpit troca sozinho quando a que está em uso passar de 90%.');
+      lerContasTopo(true);
       pintarContasAjustes(true);
     } else {
       estado('falhou');
@@ -9197,10 +9462,11 @@ async function contasClaudeNaJanela(P, modal, lista, acao, mais) {
     b.className = 'ct-linha';
     b.innerHTML = '<span class="ct-radio"></span><span class="ct-txt"><span class="ct-n"></span><span class="ct-e"></span></span>';
     $('.ct-n', b).textContent = c.email || (c.principal ? 'Conta principal' : 'Conta do Claude');
-    $('.ct-e', b).textContent = [c.sessao ? 'sessão ' + pct(c.sessao) : '', c.semana ? 'semana ' + pct(c.semana) : '',
+    $('.ct-e', b).textContent = c.precisaEntrar ? 'login venceu · entrar de novo' : [c.sessao ? 'sessão ' + pct(c.sessao) : '', c.semana ? 'semana ' + pct(c.semana) : '',
       c.cheia ? 'cheia' : '', (!c.sessao && !c.semana) ? 'limite indisponível' : ''].filter(Boolean).join(' · ');
     b.title = 'Usar esta conta nos próximos chats';
     b.onclick = async () => {
+      if (c.precisaEntrar) { fecharModal(P); return adicionarContaClaude(); }
       let r = null;
       try { r = await window.api.contasClaudeUsar(c.id); } catch (e) { r = { error: String((e && e.message) || e) }; }
       fecharModal(P);
@@ -9267,8 +9533,8 @@ function pintarAdicionarConta(cx, motores) {
 }
 
 /* 22/10: o Claude pode ter VÁRIAS contas logadas (troca sozinha aos 90%). A linha do Claude mostra a
-   que está em uso; aqui embaixo dela entra uma linha para cada OUTRA conta, com sessão/semana e o
-   botão "Usar". Sem isto, quem logava a 2ª conta só via a nova e achava que a outra tinha sumido. */
+   que está em uso; aqui embaixo dela entra uma linha para cada OUTRA conta, só com o e-mail e o
+   botão "Usar" (o limite de cada uma mora no topo). Sem isto, quem logava a 2ª conta só via a nova e achava que a outra tinha sumido. */
 async function pintarContasExtrasClaude(cx) {
   if (!window.api.contasClaudeEstado) return;
   let est = null;
@@ -9277,7 +9543,6 @@ async function pintarContasExtrasClaude(cx) {
   for (const l of cx.querySelectorAll('.aj-conta[data-claude-id]')) l.remove();
   const base = $('.aj-conta[data-motor="claude"]', cx);
   if (!est || !est.mac || !base || est.contas.length < 2) return;
-  const pct = (j) => Math.min(100, Math.max(0, (j && j.pct) || 0)) + '%';
   let ancora = base;
   for (const c of est.contas) {
     if (c.ativa) continue;
@@ -9286,12 +9551,12 @@ async function pintarContasExtrasClaude(cx) {
     linha.dataset.claudeId = c.id;
     linha.innerHTML = '<span class="ajc-logo mo-logo" data-motor="claude">' + svgMotor('claude') + '</span>'
       + '<span class="ajc-txt"><span class="ajc-n">Claude</span><span class="ajc-e"></span></span>'
-      + '<button class="ajc-bt" type="button">Usar</button>';
-    const resumo = [c.sessao ? 'sessão ' + pct(c.sessao) : '', c.semana ? 'semana ' + pct(c.semana) : '', c.cheia ? 'cheia' : ''].filter(Boolean).join(' · ');
-    $('.ajc-e', linha).textContent = [c.email || 'Conta do Claude', resumo].filter(Boolean).join(' · ');
-    linha.title = 'Usar esta conta nos próximos chats';
+      + '<button class="ajc-bt" type="button">' + (c.precisaEntrar ? 'Entrar de novo' : 'Usar') + '</button>';
+    pintarEmailAjustes($('.ajc-e', linha), c.email || 'Conta do Claude');
+    linha.title = c.precisaEntrar ? 'O login desta conta venceu: entrar de novo com ' + (c.email || 'ela') : 'Usar esta conta nos próximos chats';
     const usar = async (e) => {
       if (e) e.stopPropagation();
+      if (c.precisaEntrar) return adicionarContaClaude();
       let r = null;
       try { r = await window.api.contasClaudeUsar(c.id); } catch (err) { r = { error: String((err && err.message) || err) }; }
       if (r && r.error) return mostrarAviso({ id: 'conta-claude', tipo: 'erro', texto: 'Não consegui trocar: ' + r.error });
@@ -9307,6 +9572,14 @@ async function pintarContasExtrasClaude(cx) {
    Uma linha por IA instalada: logo + nome + a conta (ou "Não vinculada") e UM botão:
    "Vincular conta do Claude" sem conta; "Vincular outra" com conta. Clicar na linha de uma
    IA vinculada abre a janela da Conta dela (sair, contas guardadas, código). */
+// e-mail comprido quebra antes do @, não no meio da palavra
+function pintarEmailAjustes(el, texto) {
+  el.textContent = '';
+  String(texto || '').split(/(?=@)/).forEach((parte, i) => {
+    if (i) el.appendChild(document.createElement('wbr'));
+    el.appendChild(document.createTextNode(parte));
+  });
+}
 async function pintarContasAjustes(forcar) {
   const cx = $('#ajContas');
   if (!cx) return;
@@ -9328,7 +9601,7 @@ async function pintarContasAjustes(forcar) {
         + '<span class="ajc-txt"><span class="ajc-n"></span><span class="ajc-e"></span></span>'
         + '<button class="ajc-bt' + (entrou ? '' : ' destaque') + '"></button>';
       $('.ajc-n', linha).textContent = motor;
-      $('.ajc-e', linha).textContent = !conta ? '…' : entrou ? (conta.email || conta.nome || conta.plano || 'Vinculada') : 'Não vinculada';
+      pintarEmailAjustes($('.ajc-e', linha), !conta ? '…' : entrou ? (conta.email || conta.nome || conta.plano || 'Vinculada') : 'Não vinculada');
       const bt = $('.ajc-bt', linha);
       bt.textContent = EH_PROVEDOR(m) ? (PROVEDORES_UI[m].login ? (entrou ? 'Renovar login' : 'Entrar') : (entrou ? 'Trocar chave' : 'Colar chave')) : (entrou ? 'Vincular outra' : 'Vincular uma conta');
       bt.title = entrou ? (EH_PROVEDOR(m) ? 'Colar outra chave do ' + motor : 'Entrar em outra conta do ' + motor) : '';
@@ -9372,7 +9645,7 @@ async function pintarContaLateral(engine, forcar) {
     try { contaCache[engine] = await window.api.contaLer(engine); } catch { /* fica o que ja tinha */ }
   }
   if (cx) pintarBlocoDeUso(cx, engine, contaCache[engine]);
-  if (topo) pintarAnelTopo(topo, engine, contaCache[engine]);
+  if (topo) pintarTopoDaIA(topo, engine, contaCache[engine]);
 }
 
 /* ---- uso das IAs no topo da janela (26/09, no jeito do Codenotch) ----
@@ -9384,12 +9657,13 @@ async function pintarContaLateral(engine, forcar) {
    o cartão informa que o limite está indisponível. */
 const nivelDeUso = (pct) => pct >= 90 ? 'alto' : pct >= 75 ? 'medio' : '';
 function pctDeUso(j) { return Math.min(100, Math.max(0, Math.round((j && j.pct) || 0))); }
-function pintarAnelTopo(topo, engine, c) {
-  let el = $('.ut-ia[data-motor="' + engine + '"]', topo);
+function pintarAnelTopo(topo, engine, c, conta = '') {
+  let el = $('.ut-ia[data-motor="' + engine + '"]' + (conta ? '[data-conta="' + conta + '"]' : ''), topo);
   if (!el) {
     el = document.createElement('button');
     el.className = 'ut-ia';
     el.dataset.motor = engine;
+    if (conta) el.dataset.conta = conta;
     const depois = MOTORES_VISIVEIS.slice(MOTORES_VISIVEIS.indexOf(engine) + 1)
       .map(m => $('.ut-ia[data-motor="' + m + '"]', topo)).find(Boolean);
     topo.insertBefore(el, depois || null);
@@ -9398,26 +9672,59 @@ function pintarAnelTopo(topo, engine, c) {
     el.addEventListener('focus', () => { if (!el.disabled) abrirCartaoUso(el, engine); });
     el.addEventListener('blur', () => fecharCartaoUso(false));
     // clicar abre a janela da conta (sair, trocar, contas guardadas), como o bloco antigo
-    el.addEventListener('click', () => { if (el.disabled) return; fecharCartaoUso(true); abrirContaDaLateral(engine); });
+    el.addEventListener('click', () => { if (el.disabled) return; fecharCartaoUso(true); if (el.dataset.entrar) return adicionarContaClaude(); abrirContaDaLateral(engine); });
   }
   const entrou = !!(c && c.entrou);
   el.disabled = !entrou;
-  if (!entrou && $('#usoCartao')?.dataset.motor === engine) fecharCartaoUso(true);
-  const j = entrou && (c.sessao || c.semana);
+  const cartaoDeste = (k) => !!k && k.dataset.motor === engine && (k.dataset.conta || '') === conta;
+  if (!entrou && cartaoDeste($('#usoCartao'))) fecharCartaoUso(true);
+  const j = entrou && !c.precisaEntrar && (c.sessao || c.semana);
   const pct = j ? pctDeUso(j) : 0;
   const R = 11, volta = 2 * Math.PI * R;
+  if (entrou && c.precisaEntrar) el.dataset.entrar = '1'; else delete el.dataset.entrar;   // login vencido de vez (26/11)
   el.dataset.nivel = j ? nivelDeUso(pct) : '';
   el.innerHTML = '<span class="ut-anel"><svg viewBox="0 0 28 28" aria-hidden="true">'
     + '<circle class="ut-trilho" cx="14" cy="14" r="' + R + '"></circle>'
     + (j ? '<circle class="ut-feito" cx="14" cy="14" r="' + R + '" stroke-dasharray="' + (volta * pct / 100).toFixed(2) + ' ' + volta.toFixed(2) + '"></circle>' : '')
     + '</svg><span class="ut-logo mo-logo" data-motor="' + engine + '">' + svgMotor(engine) + '</span></span>'
-    + '<span class="ut-pct">' + (j ? pct + '%' : (entrou && c.saldoCurto ? escaparAtributo(c.saldoCurto) : '—')) + '</span>';
+    + '<span class="ut-pct">' + (j ? pct + '%' : (entrou && c.precisaEntrar ? '!' : entrou && c.saldoCurto ? escaparAtributo(c.saldoCurto) : '—')) + '</span>';
   el.setAttribute('aria-label', entrou
     ? 'Uso do ' + nomeDoMotor(engine) + (j ? ': ' + pct + '%' : (c.saldoTexto ? ', saldo ' + c.saldoTexto : ', limite indisponível'))
     : nomeDoMotor(engine) + ': sem conta vinculada');
+  if (conta && c && c.email) el.setAttribute('aria-label', 'Uso do ' + nomeDoMotor(engine) + ' · ' + c.email + (j ? ': ' + pct + '%' : c.precisaEntrar ? ': login venceu, clique para entrar de novo' : ': limite indisponível'));
   // cartão aberto desta IA: repinta junto, com os números novos
   const cartao = $('#usoCartao');
-  if (cartao && !cartao.classList.contains('hidden') && cartao.dataset.motor === engine) abrirCartaoUso(el, engine);
+  if (cartao && !cartao.classList.contains('hidden') && cartaoDeste(cartao)) abrirCartaoUso(el, engine);
+}
+/* Várias contas do Claude: um anel por conta, sempre na mesma ordem (trocar a conta em uso não
+   embaralha). A em uso aproveita o número da faixa de uso, que é o mais fresco. */
+let contasTopo = [];
+function dadosDaContaTopo(c) {
+  const viva = contaCache.claude;
+  if (c.ativa && viva && viva.entrou && viva.email && viva.email === c.email && (viva.sessao || viva.semana || (viva.limitado && !c.sessao && !c.semana))) return viva;
+  if (c.precisaEntrar) return { entrou: true, email: c.email, sessao: null, semana: null, precisaEntrar: true };
+  return { entrou: true, email: c.email, sessao: c.sessao, semana: c.semana,
+    velho: c.erro && c.quando ? c.quando : 0, plano: c.ativa && viva && viva.email === c.email ? viva.plano : '' };
+}
+function pintarTopoDaIA(topo, engine, c) {
+  if (engine !== 'claude') return pintarAnelTopo(topo, engine, c);
+  const varias = contasTopo.length > 1, ids = contasTopo.map(x => x.id);
+  for (const el of $$('.ut-ia[data-motor="claude"]', topo)) {
+    if (varias ? ids.includes(el.dataset.conta) : !el.dataset.conta) continue;
+    if ($('#usoCartao')?.dataset.motor === 'claude') fecharCartaoUso(true);
+    el.remove();
+  }
+  if (!varias) return pintarAnelTopo(topo, engine, c);
+  for (const x of contasTopo) pintarAnelTopo(topo, engine, dadosDaContaTopo(x), x.id);
+}
+async function lerContasTopo(atualizar) {
+  if (!$('#usoTopo') || !window.api.contasClaudeEstado) return;
+  let r = null;
+  try { r = await window.api.contasClaudeEstado(!!atualizar); } catch { return; }   // falhou: ficam os anéis que já estavam
+  if (!r || !Array.isArray(r.contas)) return;
+  contasTopo = r.mac ? r.contas : [];
+  const topo = $('#usoTopo');
+  if (topo) pintarTopoDaIA(topo, 'claude', contaCache.claude);
 }
 /* Uso do computador no topo (09/10): CPU, memória e disco, no mesmo desenho dos anéis das IAs
    (ícone no meio, % ao lado). Lado direito da barra, o inverso dos limites das IAs. O main.js lê
@@ -9537,7 +9844,9 @@ function textoRenova(ms) {
 let cartaoUsoTimer = 0;
 function abrirCartaoUso(el, engine) {
   clearTimeout(cartaoUsoTimer);
-  const c = contaCache[engine];
+  const idConta = el.dataset.conta || '';
+  const daConta = idConta ? contasTopo.find(x => x.id === idConta) : null;
+  const c = daConta ? dadosDaContaTopo(daConta) : contaCache[engine];
   if (!c || !c.entrou || el.disabled) return;
   let cartao = $('#usoCartao');
   if (!cartao) {
@@ -9558,11 +9867,14 @@ function abrirCartaoUso(el, engine) {
   };
   const saldoLinha = c.saldoTexto ? '<div class="uc-num uc-saldo' + (c.semSaldo ? ' sem' : '') + '">Saldo ' + escaparAtributo(c.saldoTexto) + '</div>' : '';
   const corpo = janela(EH_PROVEDOR(engine) ? 'Por minuto' : 'Sessão', c.sessao) + janela(EH_PROVEDOR(engine) ? 'Crédito' : 'Semana', c.semana) + saldoLinha;
-  cartao.dataset.motor = engine; cartao.dataset.pc = '';
+  cartao.dataset.motor = engine; cartao.dataset.pc = ''; cartao.dataset.conta = idConta;
   cartao.innerHTML = '<div class="uc-top"><span class="uc-logo mo-logo" data-motor="' + engine + '">' + svgMotor(engine) + '</span>'
     + '<span class="uc-tit"></span>' + (c.plano ? '<span class="uc-plano"></span>' : '') + '</div>'
-    + (corpo || '<div class="uc-num">' + (EH_PROVEDOR(engine) ? 'Saldo indisponível' : 'Limite indisponível') + '</div>')
-    + (c.velho ? '<div class="uc-velho">Última leitura ' + escaparAtributo(haQuanto(c.velho)) + '</div>' : '');
+    + (c.precisaEntrar ? '<div class="uc-num">Login venceu · clique para entrar de novo</div>' : '')
+    + (corpo || c.precisaEntrar ? corpo : '<div class="uc-num">' + (EH_PROVEDOR(engine) ? 'Saldo indisponível' : c.limitado && c.voltaEm ? 'O Claude segurou a consulta · volta às ' + escaparAtributo(new Date(c.voltaEm).toTimeString().slice(0, 5)) : 'Limite indisponível') + '</div>')
+    + (c.velho ? '<div class="uc-velho">Última leitura ' + escaparAtributo(haQuanto(c.velho)) + '</div>' : '')
+    + (c.email ? '<div class="uc-email"></div>' : '');
+  if (c.email) $('.uc-email', cartao).textContent = c.email;
   $('.uc-tit', cartao).textContent = (EH_PROVEDOR(engine) ? 'Saldo do ' : 'Uso do ') + nomeDoMotor(engine);
   if (c.plano) $('.uc-plano', cartao).textContent = String(c.plano).charAt(0).toUpperCase() + String(c.plano).slice(1);
   cartao.classList.remove('hidden');
@@ -10642,6 +10954,7 @@ function posicionarVisor(v) {
 }
 // cabecalho do visor: icone + nome + pasta (em mono). Guardado: o molde antigo nao tinha os dois
 function cabecaVisor(v, nome, caminho, icone) {
+  { const vm = v && v.querySelector && v.querySelector('.visor-marcar'); if (vm) vm.remove(); }   // g5-tela — o "Marcar" era do conteúdo de antes
   const ic = $('.visor-ic', v); if (ic) ic.innerHTML = ico(icone || 'file');
   const cam = $('.visor-caminho', v);
   if (cam) {
@@ -10735,6 +11048,7 @@ async function verArquivo(P, caminho) {
   // o tamanho sai da tela e fica no balao do nome (a tela so tem nome + pasta)
   $('.visor-nome', v).textContent = a.nome;
   $('.visor-nome', v).title = a.nome + '  ·  ' + tamanhoBonito(a.bytes);
+  if (a.tipo === 'imagem' && !/\.svg$/i.test(caminho) && typeof botaoMarcarNoVisor === 'function') botaoMarcarNoVisor(v, () => marcarImagem(P, { src: a.dados, origem: a.nome, sub: a.nome }));   // g5-tela
   if (a.tipo === 'imagem') { corpo.innerHTML = ''; const i = document.createElement('img'); i.src = a.dados; corpo.appendChild(i); }
   else if (a.tipo === 'texto') {
     /* codigo com o numero da linha na frente. A coluna dos numeros e um <div> (nao <pre>): o
@@ -11377,6 +11691,7 @@ function desenharPartes(P, lidas) {
       if (antes && antes !== parte.engine) marcaTroca(P, nomeDoMotor(antes), nomeDoMotor(parte.engine));
       P.engine = parte.engine;
       for (const m of msgs) renderizarHistorico(P, m);
+      horaDasRespostas(P);
       antes = parte.engine;
       desenhou += msgs.length;
     }
@@ -12250,6 +12565,7 @@ async function openSession(s, el) {
     if (!painelAindaAtual(P, revisao)) return;
     if (!Array.isArray(msgs)) throw new Error(msgs && (msgs.error || msgs.erro) || 'Histórico indisponível.');
     for (const m of msgs) renderizarHistorico(P, m);
+    horaDasRespostas(P);
     $$('.tool-st.run', P.el).forEach(x => { x.className = 'tool-st ok'; x.innerHTML = ico('check'); });
     scroll(P, true);
     if (focusPane === P) $('.p-input', P.el).focus();
@@ -12849,9 +13165,29 @@ async function pintarWeb(st) {
   const [end, senha] = box.querySelectorAll('b');
   end.textContent = st.endereco || ''; senha.textContent = st.senha || '';
 }
+/* A tela lia a chave uma vez só, no boot, e o acesso do celular sobe uns segundos DEPOIS dela: a
+   chave ficava desligada com o acesso ligado. Com os Ajustes à vista ela relê. */
+let webLeitura = 0, webMexendo = 0;
+async function lerChaveWeb() {
+  if (!$('#chkWeb') || !window.api.webEstado || webMexendo) return;
+  const n = ++webLeitura;
+  let st = null;
+  try { st = await window.api.webEstado(); } catch { return; }
+  if (!st || n !== webLeitura || webMexendo) return;   // ele mexeu na chave enquanto lia: vale o clique
+  $('#chkWeb').checked = !!st.ligado;
+  pintarWeb(st);
+}
 if ($('#chkWeb')) {
+  $('.act[data-view="settings"]')?.addEventListener('click', () => { lerChaveWeb(); });
+  setInterval(() => {
+    const v = $('.side-view[data-view="settings"]');
+    if (document.hidden || !v || v.classList.contains('hidden') || $('#sidebar').classList.contains('hidden')) return;
+    lerChaveWeb();
+  }, 3000);
   $('#chkWeb').addEventListener('change', async (e) => {
-    const st = await window.api.webLigar(e.target.checked);
+    webMexendo++; webLeitura++;
+    let st;
+    try { st = await window.api.webLigar(e.target.checked); } finally { webMexendo--; }
     if (st && st.error) { alert('Não consegui abrir: ' + st.error); e.target.checked = false; return; }
     pintarWeb(st);
   });
@@ -12975,6 +13311,7 @@ function estadoDoPainel(P) {
    o nome em --label-1 e a caixa de escrever com o anel. */
 function irAoChat(P) {
   if (!P || !panes.has(P.id)) return;
+  if (P.estudo && typeof mostrarEstudo === 'function') { mostrarEstudo(P); return; }   // g2-estudar: ir até o estudo = devolver o pop-up
   P.apagLiberado = true;
   setFocus(P);
   const inp = $('.p-input', P.el); if (inp) inp.focus();
@@ -13262,6 +13599,7 @@ setInterval(() => {
   if (!$('#usoTopo') && ($('#sidebar').classList.contains('hidden') || !lateralAberta())) return;
   // Gemini e Grok não passam pelo lerUso: a conta relê o uso deles, no máximo a cada 5 min
   for (const eng of ['gemini', 'grok', ...PROVEDORES_IDS].filter(e => MOTORES_VISIVEIS.includes(e))) if (contaCache[eng] && contaCache[eng].entrou && Date.now() - contaLidaEm[eng] > 300000) pintarContaLateral(eng, true);
+  lerContasTopo(true);
   // 25/09: a vista única mostra o uso de todas: relê as duas que têm limite de sessão e semana
   for (const eng of ['claude', 'codex', ...PROVEDORES_IDS].filter(e => MOTORES_VISIVEIS.includes(e))) if (contaCache[eng] && (!EH_PROVEDOR(eng) || contaCache[eng].entrou)) lerUso(eng, true);   // o lerUso repinta a lateral
 }, 120000);
@@ -13332,6 +13670,7 @@ document.addEventListener('keydown', (e) => {
   if (window.SEM_ELECTRON && (e.metaKey || e.ctrlKey) && e.key === '/') { e.preventDefault(); alternarTelaAtalhos(); return; }
   // ⌘⇧E abre o quadro branco. No telefone nao ha menu do Mac: aqui e o unico caminho de teclado.
   if ((e.metaKey || e.ctrlKey) && e.shiftKey && (e.key === 'e' || e.key === 'E')) {
+    if (focusPane && focusPane.estudo) return;   // g2-estudar: sem quadro branco no estudo
     if (!focusPane || !window.Quadro) return;
     e.preventDefault();
     window.Quadro.abrir(focusPane);
@@ -13402,6 +13741,7 @@ const ATALHOS = [
     ['⌘A', 'Selecionar tudo do campo'],
     ['⌘Z / ⌘⇧Z', 'Desfazer / refazer (⌘Y também refaz)', 'Desfazer / refazer'],
     ['⌘⇧D', 'Ditar: falar em vez de digitar', 'Ditar'],
+    ['⌘⇧R', 'Recortar um pedaço da tela e anexar no chat', 'Recortar a tela'],   // g5-tela
     ['Esc', 'Fecha o que estiver aberto; com pedido de autorização, nega; sem nada, para a IA deste chat', 'Fechar ou parar'],
     ['↑ / ↓', 'Com o campo vazio, traz de volta o que você já mandou (as 50 últimas)', 'Mensagens já enviadas'],
     ['letra solta', 'Digitar fora do campo joga o texto no campo deste chat', 'Escrever de qualquer lugar'],
@@ -13651,6 +13991,8 @@ function acaoDeMenu(a) {
   const ACOES_DO_PAINEL = ['newPane', 'newTab', 'closePane', 'reabrirFechado', 'pickFolder', 'clearPane',
     'buscarNaConversa', 'buscarConversa', 'perguntarAosDois', 'ditar', 'salvarVault', 'toggleSidebar', 'foco'];
   if (window.Quadro && window.Quadro.aberto && window.Quadro.aberto() && ACOES_DO_PAINEL.includes(a)) return;
+  // g1-conversa — o Leitor em tela cheia e a mini página tapam o chat: ⌘W fecha só eles (porteiroDaConversa, no fim do arquivo)
+  if (typeof porteiroDaConversa === 'function' && porteiroDaConversa(a)) return;
   if (a === 'atalhos') return alternarTelaAtalhos();
   if (a === 'desfazer' || a === 'refazer' || a === 'selecionarTudo') return edicaoDoMenu(a);
   // clicou no recado do sistema: traz a aba e o chat que ficaram prontos para a frente
@@ -13668,7 +14010,7 @@ function acaoDeMenu(a) {
   if (a === 'reabrirFechado') return reabrirUltimoFechado();
   if (a === 'buscarNaConversa') return abrirBuscaConversa(focusPane);
   if (a === 'buscarConversa') return abrirBuscaDeConversa();
-  if (a === 'perguntarAosDois') return focusPane && perguntarAosOutros(focusPane);
+  if (a === 'perguntarAosDois') return focusPane && !focusPane.estudo && perguntarAosOutros(focusPane);   // g2-estudar: ⌘D não vale no estudo
   if (a === 'ditar') return focusPane && alternarDitado(focusPane);
   if (a === 'quadro') {
     // R2-025: avisa o main.js se abriu de verdade — sem painel em foco, focusPane e null e nada abre
@@ -13684,6 +14026,7 @@ function acaoDeMenu(a) {
     return false;
   }
   if (a === 'salvarVault') return focusPane && salvarConversaNoVault(focusPane);
+  if (a === 'recorte') return typeof recortarTela === 'function' && !(window.Quadro && window.Quadro.aberto && window.Quadro.aberto()) && focusPane && recortarTela(focusPane);   // g5-tela — ⌘⇧R
   if (a === 'newPane') novoChatNaAba();
   else if (a === 'newTab') telaNovaAba();
   else if (a === 'closePane' && focusPane) {
@@ -13755,6 +14098,7 @@ document.addEventListener('keydown', (e) => {
     cfg.defCwd = cfg.defCwd || HOME;
     pintarCaminho($('#defCwd'), cfg.defCwd);
     $('#chkRobos').checked = !!cfg.verRobos;
+    if (typeof pintarAjustesDoEstudo === 'function') pintarAjustesDoEstudo();   // g2-estudar: Ajustes › Estudar
     if ($('#chkAtalhosGlobais')) {
       $('#chkAtalhosGlobais').checked = !!cfg.atalhosGlobais;
       // se a tecla estiver tomada por outro programa, ele tem de saber ao abrir os Ajustes
@@ -13816,8 +14160,9 @@ document.addEventListener('keydown', (e) => {
   const noTelefone = !!window.SEM_ELECTRON;
   // Mostra os quatro lugares imediatamente; a leitura das contas atualiza cada um depois.
   if ($('#usoTopo')) {
-    for (const eng of MOTORES_VISIVEIS) pintarAnelTopo($('#usoTopo'), eng, contaCache[eng]);
+    for (const eng of MOTORES_VISIVEIS) pintarTopoDaIA($('#usoTopo'), eng, contaCache[eng]);
     pintarUsoLateral();
+    lerContasTopo(false).then(() => lerContasTopo(true));
   }
   iniciarUsoPc();
   // leva 12.5: o radar de motores instalados, sem segurar o boot e sem derrubar nada se falhar
@@ -13859,6 +14204,8 @@ document.addEventListener('keydown', (e) => {
   /* leva 10.4: o chip do git em TODOS os chats, não só no que está em foco — cada aba pode
      estar numa pasta diferente, e a branch de cada uma importa. */
   for (const Q of panes.values()) atualizarGit(Q);
+  // g3-debate — lado de concurso que nenhum chat usa: sem mudança sai, com mudança vira recado
+  setTimeout(() => { try { window.CockpitConcurso?.limparOrfaos?.(); } catch (_) {} }, 8000);
   /* leva 6 — caixa de entrada. A ordem importa e é esta: primeiro registrar o ouvinte, só
      DEPOIS avisar o Mac que a tela já ouve. O `inbox:ouvindo` é quem levanta a bandeira lá; se
      ele fosse chamado antes, o main mandaria o aviso para uma tela que ainda não escuta, o
@@ -13884,6 +14231,10 @@ document.addEventListener('keydown', (e) => {
   /* leva 10.6: radar de versão. Atrasado de propósito: a consulta ao npm leva segundos e o
      boot não pode esperar por ela. Se ainda não houver chat nenhum, ele mesmo se reagenda. */
   setTimeout(checarVersoesDosMotores, 12000);
+  // g2-estudar: Ajustes › Estudar, as marcas dos estudos no texto e o baralho na lateral
+  if (typeof ligarAjustesDoEstudo === 'function') ligarAjustesDoEstudo();
+  if (typeof iniciarMarcasDeEstudo === 'function') iniciarMarcasDeEstudo();
+  if (typeof iniciarEstudosLateral === 'function') iniciarEstudosLateral();
   window.__cockpitPronto = true;
   window.dispatchEvent(new Event('cockpit:pronto'));
 })();
@@ -13900,13 +14251,16 @@ document.addEventListener('keydown', (e) => {
   const CHAVE = 'cockpit:rascunhos-mac:' + JANELA_N, VALIDADE = 24 * 60 * 60 * 1000;
   const fio = P => P.sessaoId || P.resumeId || '';
   let pronto = false, relogio = 0;
-  function guardar() {
+  // na saída da tela a fila vai junto, escrita no campo: ela mora só na memória
+  const daFila = P => (P.queued || []).map(p => [p.displayText,
+    ...(p.attachments || []).map(a => a && a.path)].filter(Boolean).join('\n'));
+  function guardar(saindo) {
     clearTimeout(relogio);
     if (!pronto) return;
     const agora = Date.now();
     const itens = [...panes.values()].map((P, indice) => ({
       engine: P.engine, cwd: P.cwd, fio: fio(P), indice, em: agora,
-      texto: (P.el.querySelector('.p-input') || {}).value || '',
+      texto: [...(saindo === true ? daFila(P) : []), (P.el.querySelector('.p-input') || {}).value || ''].filter(Boolean).join('\n\n'),
     })).filter(x => x.texto);
     try {
       if (itens.length) localStorage.setItem(CHAVE, JSON.stringify(itens));
@@ -13942,7 +14296,7 @@ document.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey && e.target.matches && e.target.matches('.p-input')) setTimeout(guardar, 0);
   });
   window.addEventListener('blur', guardar);
-  window.addEventListener('pagehide', guardar);
+  window.addEventListener('pagehide', () => guardar(true));
   window.addEventListener('cockpit:salvar-rascunhos', guardar);
 })();
 
@@ -13965,3 +14319,569 @@ document.addEventListener('keydown', (e) => {
   const mo = new MutationObserver(ver);
   for (const alvo of [document.body, lat, vista]) if (alvo) mo.observe(alvo, { attributes: true, attributeFilter: ['class'] });
 })();
+
+/* ===================== g5-tela — recursos de TELA trazidos da versão de clientes =====================
+   1. "Ver como ficou": print da página LOCAL do chat (arquivo .html da pasta ou http://localhost) no
+      computador e no celular, num cartão na conversa. Clicar abre grande; "Marcar" abre a camada de
+      desenho (marcar-print.js) e "Mandar" vira mensagem neste chat com a imagem marcada. Acontece
+      sozinho no fim do turno quando a resposta cita (ou o turno escreveu) uma página local, e pelo
+      "Ver como ficou" do /. Quem decide o que pode virar print é o main (print-pagina.js).
+      cfg.printAutomatico === false desliga só o print sozinho do fim do turno.
+   2. Recorte de tela: ⌘⇧R (menu Painel › Recortar a tela). O macOS desenha a seleção e o recorte
+      entra como anexo no chat em foco, pelo mesmo anexar() de sempre. O + de anexo continua só com
+      Anexar arquivo e Fotografar (regra de 26/09): o recorte fica no atalho e no menu.
+   3. Áudio e vídeo do Mac: o link de .mp3/.m4a/.mp4/.mov… da resposta ganha um player logo abaixo
+      (cockpit-midia://, só na janela do Mac). O link continua lá e abre como antes.
+   Tudo aqui é acréscimo: o que já existia só ganhou uma linha que chama estas funções.
+   Só declarações de função (sem const/let no topo): o linkarArquivos e o fim do turno podem
+   chamar daqui antes de o fim deste arquivo ser lido, e função declarada já existe desde o início. */
+
+function g5Estado() {
+  if (!g5Estado.s) g5Estado.s = { playersDaFala: new WeakMap(), chaveMidia: undefined, pedidoChave: null, tocando: null, recorteAberto: false };
+  return g5Estado.s;
+}
+function g5NomeDoArquivo(c) { return String(c || '').split('/').pop(); }
+function g5RotuloTamanho(t) { return ({ computador: 'Computador', celular: 'Celular' })[t] || t || ''; }
+function g5NomeDaPagina(alvo) {
+  const s = String(alvo || '');
+  if (/^https?:\/\//i.test(s)) return s.replace(/^https?:\/\//i, '').replace(/\/$/, '');
+  return s.split('/').filter(Boolean).pop() || s;
+}
+function g5UltimaResposta(P) {
+  const h = [...((P && P.hist) || [])].reverse().find((x) => x && x.quem !== 'Você');
+  return h ? String(h.texto || '') : '';
+}
+
+/* ---------- 1. Ver como ficou ---------- */
+function podeVerComoFicouAquiG5(P) {
+  return !!P && !window.SEM_ELECTRON && !!(window.api && window.api.printPagina) && !!window.RevisarPrint
+    && window.RevisarPrint.podeVerComoFicou({ cwd: P.cwd, vps: NA_VPS(P.cwd) });
+}
+async function verComoFicou(P, endereco, o = {}) {
+  if (!P || panes.get(P.id) !== P || !podeVerComoFicouAquiG5(P)) return null;
+  let alvo = typeof endereco === 'string' ? endereco.trim() : '';
+  if (!alvo) {
+    const r = await perguntarTexto(P, 'Ver como ficou', 'arquivo .html desta pasta ou http://localhost:3000', P._ultimaPagina || '');
+    alvo = String(r || '').trim();
+    if (!alvo) return null;
+  }
+  P._ultimaPagina = alvo;
+  const cartao = cartaoDePrint(P, alvo);
+  let r;
+  try { r = await window.api.printPagina({ cwd: P.cwd, endereco: alvo }); }
+  catch (e) { r = { ok: false, error: (e && e.message) || String(e) }; }
+  if (!cartao.isConnected) return r;
+  if (!r || !r.ok) {
+    if (o.auto) { cartao.remove(); return r; }
+    cartao.classList.remove('tirando');
+    cartao.classList.add('falhou');
+    $('.pc-prints', cartao).innerHTML = '';
+    const d = document.createElement('div'); d.className = 'pc-erro';
+    d.textContent = (r && r.error) || 'Não consegui tirar o print.';
+    $('.pc-prints', cartao).appendChild(d);
+    if (r && r.externo && /^https?:/i.test(alvo)) {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'cont-chip';
+      b.innerHTML = '<span>Abrir no navegador</span>';
+      b.onclick = (ev) => { ev.stopPropagation(); abrirLinkDoChat(P, alvo); };
+      d.appendChild(b);
+    }
+    return r;
+  }
+  preencherCartaoDePrint(P, cartao, alvo, r);
+  return r;
+}
+function abrirLinkDoChat(_P, url) { window.api.abrirLink(url); }
+function cartaoDePrint(P, alvo) {
+  const d = document.createElement('div');
+  d.className = 'print-cartao tirando';
+  d.innerHTML = '<div class="pc-cab"><span class="pc-ic"></span><span class="pc-tit">Como ficou</span>'
+    + '<span class="pc-end"></span><span class="pc-gap"></span>'
+    + '<button class="pc-de-novo" type="button" title="Tirar o print de novo"></button></div>'
+    + '<div class="pc-prints"><div class="pc-tirando">Tirando o print no computador e no celular…</div></div>';
+  $('.pc-ic', d).innerHTML = ico('image');
+  $('.pc-end', d).textContent = g5NomeDaPagina(alvo);
+  $('.pc-end', d).title = alvo;
+  const bt = $('.pc-de-novo', d);
+  bt.innerHTML = ico('rotate-cw');
+  bt.onclick = (e) => { e.stopPropagation(); d.remove(); verComoFicou(P, alvo); };
+  clearEmpty(P);
+  P.chat.appendChild(d);
+  if (P.trabEl && P.busy) P.chat.appendChild(P.trabEl);
+  scroll(P);
+  return d;
+}
+function preencherCartaoDePrint(P, cartao, alvo, r) {
+  cartao.classList.remove('tirando');
+  const caixa = $('.pc-prints', cartao);
+  caixa.innerHTML = '';
+  for (const pr of r.prints || []) {
+    const item = document.createElement('div');
+    item.className = 'pc-print';
+    item.dataset.tamanho = pr.tamanho;
+    item.innerHTML = '<button class="pc-quadro" type="button"></button>'
+      + '<div class="pc-rodape"><span class="pc-rot"></span><button class="pc-marcar" type="button">Marcar</button></div>';
+    const q = $('.pc-quadro', item);
+    q.title = 'Ver grande';
+    if (pr.mini) { const img = document.createElement('img'); img.src = pr.mini; img.alt = 'print no ' + g5RotuloTamanho(pr.tamanho).toLowerCase(); q.appendChild(img); }
+    else q.innerHTML = ico('image');
+    $('.pc-rot', item).textContent = g5RotuloTamanho(pr.tamanho);
+    if (pr.cortado) $('.pc-rot', item).title = 'A página é mais comprida: o print vai até ' + pr.altura + ' px.';
+    q.onclick = (e) => { e.stopPropagation(); abrirPrintGrande(P, alvo, pr); };
+    $('.pc-marcar', item).onclick = (e) => { e.stopPropagation(); marcarPrint(P, alvo, pr); };
+    caixa.appendChild(item);
+  }
+  scroll(P);
+}
+async function lerPrint(pr) {
+  const a = await lerParaVisor(pr.arquivo);
+  if (!a || a.erro || a.tipo !== 'imagem' || !a.dados) throw new Error((a && a.erro) || 'O print sumiu do disco. Tire de novo.');
+  return a.dados;
+}
+/* o visor de sempre (verImagemGrande), só com o título e o "Marcar e comentar" deste print */
+function verImagemGrandeG5(P, src, o) {
+  verImagemGrande(P, src);
+  const v = $('.p-visor', P.el);
+  if (!v) return;
+  if (o && o.titulo) cabecaVisor(v, o.titulo, o.caminho || '', 'image');
+  if (o && typeof o.marcar === 'function') botaoMarcarNoVisor(v, o.marcar);
+}
+async function abrirPrintGrande(P, alvo, pr) {
+  let src;
+  try { src = await lerPrint(pr); } catch (e) { avisoTemp(P, e.message, true); return; }
+  const sub = g5RotuloTamanho(pr.tamanho) + ' · ' + g5NomeDaPagina(alvo);
+  verImagemGrandeG5(P, src, {
+    titulo: (g5RotuloTamanho(pr.tamanho) || 'Print') + ' · ' + g5NomeDaPagina(alvo),
+    caminho: pr.arquivo,
+    marcar: () => marcarImagem(P, { src, origem: alvo, tamanho: pr.tamanho, escala: pr.tamanho === 'celular' ? 2 : 1, sub }),
+  });
+}
+async function marcarPrint(P, alvo, pr) {
+  let src;
+  try { src = await lerPrint(pr); } catch (e) { avisoTemp(P, e.message, true); return; }
+  marcarImagem(P, { src, origem: alvo, tamanho: pr.tamanho, escala: pr.tamanho === 'celular' ? 2 : 1, sub: g5RotuloTamanho(pr.tamanho) + ' · ' + g5NomeDaPagina(alvo) });
+}
+/* abre a camada de desenho por cima da imagem; "Mandar" vira mensagem dele neste chat */
+function marcarImagem(P, o) {
+  if (!window.MarcarPrint) { avisoTemp(P, 'A ferramenta de marcar não carregou.', true); return false; }
+  fecharVisor(P);
+  return window.MarcarPrint.abrir({
+    src: o.src, escala: o.escala || 1, sub: o.sub || '',
+    aoMandar: (png, info) => mandarImagemMarcada(P, png, { ...info, origem: o.origem || '', tamanho: o.tamanho || '', escala: o.escala || 1 }),
+  });
+}
+/* A imagem marcada vira arquivo (colados/), anexo e mensagem. O send() deste app só leva anexo
+   quando sai da CAIXA de escrever (o envio por código vai sem anexo), então a mensagem passa pela
+   caixa: com a caixa livre, sai na hora, igual a ele apertar Enter; com algo já escrito ou anexado
+   (um rascunho dele), a imagem e o texto entram na caixa junto e esperam o Enter dele, sem apagar
+   nada do que estava lá. */
+async function mandarImagemMarcada(P, png, info) {
+  if (!P || panes.get(P.id) !== P) return { error: 'Este chat foi fechado.' };
+  const r = await window.api.imagemSalvar({ dados: png, prefixo: 'marcado' });
+  if (!r || r.error || !r.arquivo) return { error: (r && r.error) || 'não consegui guardar a imagem' };
+  const a = await window.api.anexoLer(r.arquivo);
+  if (!a || a.erro || a.error) return { error: (a && (a.erro || a.error)) || 'não consegui anexar a imagem' };
+  // o print do celular é tirado em 2x: o "trecho de … px" sai em px da página, não da imagem
+  const k = Number(info.escala) > 1 ? Number(info.escala) : 1;
+  const rc = info.recorte ? { ...info.recorte, y: Math.round(info.recorte.y / k), h: Math.round(info.recorte.h / k) } : null;
+  const texto = window.RevisarPrint.textoDoEnvio({
+    comentario: info.comentario, origem: info.origem, tamanho: info.tamanho,
+    recorte: rc, alturaTotal: Math.round((info.altura || 0) / k), marcou: info.marcou,
+  });
+  if (panes.get(P.id) !== P) return { error: 'Este chat foi fechado.' };
+  setFocus(P);
+  const inp = $('.p-input', P.el);
+  if (!inp) return { error: 'Este chat não tem caixa de escrever.' };
+  P.anexos = P.anexos || [];
+  const caixaLivre = !inp.value.trim() && !P.anexos.length && !P.citacao && !P.planoPendente && !P.quadroColado
+    && !(typeof VIVO !== 'undefined' && VIVO.P === P) && !(typeof DITADO !== 'undefined' && DITADO.P === P);
+  if (!P.anexos.some((x) => x.path === a.path)) P.anexos.push(a);
+  pintarAnexos(P);
+  if (caixaLivre) {
+    inp.value = texto;
+    await send(P);
+    return { ok: true };
+  }
+  inp.value = inp.value.trim() ? inp.value.replace(/\s+$/, '') + '\n\n' + texto : texto;
+  inp.dispatchEvent(new Event('input', { bubbles: true }));
+  inp.focus();
+  avisoTemp(P, 'A imagem marcada e o texto entraram na caixa, junto com o que já estava lá. Aperte Enter para mandar.');
+  return { ok: true };
+}
+/* Botão "Marcar e comentar" no topo do visor, quando o que está aberto é uma imagem. Some quando
+   o visor troca de conteúdo (o cabecaVisor tira) ou fecha. */
+function botaoMarcarNoVisor(v, aoMarcar) {
+  if (!v) return;
+  const velho = $('.visor-marcar', v); if (velho) velho.remove();
+  if (typeof aoMarcar !== 'function' || !window.MarcarPrint) return;
+  const abrir = $('.visor-abrir', v);
+  if (!abrir || !abrir.parentNode) return;
+  const b = document.createElement('button');
+  b.className = 'visor-marcar'; b.type = 'button';
+  b.title = 'Circular, riscar e comentar em cima desta imagem';
+  b.innerHTML = ico('pencil') + '<span>Marcar e comentar</span>';
+  b.onclick = (e) => { e.stopPropagation(); aoMarcar(); };
+  abrir.parentNode.insertBefore(b, abrir);
+}
+/* fim do turno: a resposta citou (ou o turno escreveu) uma página local? Print sozinho, uma vez.
+   Só na janela do Mac (o celular recebe o mesmo fim de turno e tiraria OUTRO print). */
+function printAoFimDoTurno(P) {
+  try {
+    if (!P) return;
+    if (window.SEM_ELECTRON) { P._paginasDoTurno = []; return; }
+    if (!podeVerComoFicouAquiG5(P) || (typeof cfg !== 'undefined' && cfg && cfg.printAutomatico === false)) { P._paginasDoTurno = []; return; }
+    const citadas = window.RevisarPrint.paginasNoTexto(g5UltimaResposta(P));
+    const escritas = P._paginasDoTurno || [];
+    P._paginasDoTurno = [];
+    const alvo = citadas.length ? citadas[citadas.length - 1] : escritas[escritas.length - 1];
+    if (!alvo) return;
+    verComoFicou(P, alvo, { auto: true });
+  } catch (e) { console.error('print do fim do turno', e); }
+}
+/* toolStart: o passo escreveu uma página (.html) ou deixou uma imagem no disco? A página entra na
+   lista do "Como ficou" do fim do turno; a imagem ganha miniatura quando o passo acabar. */
+function g5OlharPasso(P, id, name, arg, ex) {
+  if (!P || !P.busy) return;   // só no turno ao vivo: reabrir uma conversa velha não lê imagem nenhuma
+  try {
+    const arquivoDoPasso = ex && ex.edicao && ex.edicao.arquivo ? String(ex.edicao.arquivo) : '';
+    if (arquivoDoPasso && /\.html?$/i.test(arquivoDoPasso)) (P._paginasDoTurno = P._paginasDoTurno || []).push(arquivoDoPasso);
+    if (window.RevisarPrint && P.tools.get(id)) {
+      let entrada = arquivoDoPasso ? { file_path: arquivoDoPasso } : null;
+      if (!entrada && typeof arg === 'string' && /^\s*\{/.test(arg)) { try { entrada = JSON.parse(arg); } catch { entrada = null; } }
+      if (!entrada && arg && typeof arg === 'object') entrada = arg;
+      const img = window.RevisarPrint.imagemGerada(arquivoDoPasso ? 'Write' : name, entrada, P.cwd);
+      if (img && !NA_VPS(P.cwd)) P.tools.get(id).imagemGerada = img;
+    }
+  } catch { /* olhar o passo nunca derruba o passo */ }
+}
+function g5ImagemDoPasso(P, t, isErr) {
+  if (t && t.imagemGerada && !isErr) miniaturaDaImagemGerada(P, t.el, t.imagemGerada);
+}
+/* imagem que o agente salvou/tirou num passo: miniatura no próprio passo, com o Marcar */
+async function miniaturaDaImagemGerada(P, d, caminho) {
+  if (!d || !caminho) return;
+  let a;
+  try { a = await lerParaVisor(caminho); } catch { return; }
+  if (!a || a.tipo !== 'imagem' || !a.dados || !d.isConnected) return;
+  let cx = $('.pa-imgs', d);
+  if (!cx) { cx = document.createElement('div'); cx.className = 'pa-imgs'; d.appendChild(cx); }
+  const nome = g5NomeDoArquivo(caminho);
+  const img = document.createElement('img');
+  img.className = 'pa-img'; img.src = a.dados; img.alt = nome;
+  img.title = nome + ' — clique para ver grande e marcar';
+  img.addEventListener('click', (e) => { e.stopPropagation(); verImagemGrandeG5(P, a.dados, { titulo: a.nome || nome, caminho, marcar: () => marcarImagem(P, { src: a.dados, origem: nome, sub: nome }) }); });
+  cx.appendChild(img);
+  scroll(P);
+}
+
+/* ---------- 2. recorte de tela vira anexo ---------- */
+function podeRecortarG5() { return !window.SEM_ELECTRON && !!(window.api && window.api.recorteTirar); }
+async function recortarTela(P) {
+  P = P || focusPane;
+  const st = g5Estado();
+  if (!P || !podeRecortarG5() || st.recorteAberto) return null;
+  fecharMenus();
+  st.recorteAberto = true;
+  let r = null;
+  try { r = await window.api.recorteTirar(); }
+  catch (e) { r = { error: (e && e.message) || 'não consegui recortar a tela' }; }
+  finally { st.recorteAberto = false; }
+  if (!r || r.cancelado || r.ocupado) return r;
+  if (panes.get(P.id) !== P) P = focusPane;   // o chat fechou durante a seleção: vai para o que está na frente
+  if (!P) return r;
+  if (r.arquivo) { await anexar(P, [r.arquivo]); const i = $('.p-input', P.el); if (i) i.focus(); return r; }
+  if (r.semPermissao) { avisoPermissaoRecorte(P, r.error); return r; }
+  avisoTemp(P, 'Não consegui recortar a tela: ' + (r.error || 'erro'), true);
+  return r;
+}
+function avisoPermissaoRecorte(P, texto) {
+  const d = document.createElement('div');
+  d.className = 'note err recorte-permissao';
+  const t = document.createElement('span'); t.textContent = texto;
+  const b = document.createElement('button');
+  b.type = 'button'; b.className = 'cont-chip'; b.innerHTML = '<span>Abrir Ajustes</span>';
+  b.addEventListener('click', (ev) => { ev.stopPropagation(); window.api.recorteAjustes && window.api.recorteAjustes(); });
+  d.appendChild(t); d.appendChild(b);
+  clearEmpty(P);
+  P.chat.appendChild(d);
+  if (P.trabEl) P.chat.appendChild(P.trabEl);
+  scroll(P, true);
+}
+
+/* ---------- 3. áudio e vídeo do Mac tocando na conversa ----------
+   O <audio>/<video> aponta para cockpit-midia://arquivo/<chave>/<caminho>, que só o main atende
+   (midia-local.js) e só com a chave desta execução. Sem chave (celular, chat da VPS): fica só o
+   link, como antes. A MESMA fala é redesenhada várias vezes enquanto chega (o texto inteiro de novo
+   a cada pedaço): o player é guardado por fala e por caminho, e o redesenho só o MUDA de lugar —
+   um player novo a cada redesenho voltaria o áudio ao começo. Player que o redesenho não usou mais
+   é desligado (solta o arquivo). No máximo 4 por fala. Um toca por vez. */
+function g5TipoDaMidia(c) {
+  if (/\.(mp3|m4a|aac|wav|ogg|opus)$/i.test(c)) return 'audio';
+  if (/\.(mp4|m4v|mov|webm)$/i.test(c)) return 'video';
+  return null;
+}
+function g5PedirChaveMidia() {
+  const st = g5Estado();
+  if (!st.pedidoChave) {
+    const f = !window.SEM_ELECTRON && window.api && window.api.chaveMidia;
+    // só TEXTO vale como chave
+    st.pedidoChave = (typeof f === 'function' ? new Promise((ok) => ok(f())) : Promise.resolve(null))
+      .then((c) => (typeof c === 'string' && c ? c : null), () => null)
+      .then((c) => { st.chaveMidia = c; return c; });
+  }
+  return st.pedidoChave;
+}
+function g5PorDepoisDoLink(a, cx) {
+  const ehVisual = (n) => !!(n && n.classList && (n.classList.contains('entrega-img') || n.classList.contains('entrega-midia') || n.classList.contains('entrega-doc')));
+  const item = a.closest('li');
+  let base = null;
+  if (item) { base = item; for (let l = item.closest('ul,ol'); l; l = l.parentElement && l.parentElement.closest('ul,ol')) base = l; }
+  else base = a.closest('p');
+  if (!base || !base.parentNode) { if (a.nextSibling !== cx) a.after(cx); return; }
+  let ult = base;
+  while (ult.nextElementSibling !== cx && ehVisual(ult.nextElementSibling)) ult = ult.nextElementSibling;
+  if (ult.nextElementSibling !== cx) ult.after(cx);   // já está no lugar: não mexe
+}
+function g5DesligarPlayer(cx) {
+  const m = cx && cx.__midia;
+  if (!m) return;
+  const st = g5Estado();
+  m.onerror = m.onloadedmetadata = m.onplay = null;
+  if (st.tocando === m) st.tocando = null;
+  try { m.pause(); m.removeAttribute('src'); m.load(); } catch (_) {}
+  cx.__midia = null;
+}
+function g5SumirPlayer(cx) {
+  const gaveta = cx.__fala && g5Estado().playersDaFala.get(cx.__fala);
+  if (gaveta && gaveta.get(cx.__caminho) === cx) gaveta.set(cx.__caminho, 'falhou');
+  g5DesligarPlayer(cx);
+  cx.remove();   // fica só o link, como antes
+}
+function g5MontarPlayer(cx, caminho, tipo, chave) {
+  const st = g5Estado();
+  const m = document.createElement(tipo);
+  m.controls = true; m.preload = 'metadata';
+  if (tipo === 'video') { m.playsInline = true; m.setAttribute('playsinline', ''); }
+  m.onplay = () => {
+    if (st.tocando && st.tocando !== m && !st.tocando.paused) { try { st.tocando.pause(); } catch (_) {} }
+    st.tocando = m;
+  };
+  m.onloadedmetadata = () => {
+    // vídeo sem imagem (o Chromium sem o decodificador dele): o player sai e fica o link
+    if (tipo === 'video' && !m.videoWidth) { g5SumirPlayer(cx); return; }
+    cx.classList.remove('carregando');
+    const rolador = tipo === 'video' && cx.closest && cx.closest('.pane-chat, .p-chat');
+    if (rolador && rolador.scrollHeight - rolador.scrollTop - rolador.clientHeight < 140 + (m.clientHeight || 0)) rolador.scrollTop = rolador.scrollHeight;
+  };
+  m.onerror = () => g5SumirPlayer(cx);   // arquivo que não existe, formato que não toca: some e fica o link
+  m.src = 'cockpit-midia://arquivo/' + chave + '/' + encodeURIComponent(caminho);
+  const quadro = document.createElement('span'); quadro.className = 'em-quadro';
+  quadro.appendChild(m);
+  const nome = document.createElement('span'); nome.className = 'ei-nome';
+  nome.textContent = g5NomeDoArquivo(caminho);
+  cx.append(quadro, nome);
+  cx.__midia = m;
+}
+function g5PlayerDaEntrega(el, a, caminho, tipo, antigo) {
+  if (antigo === 'falhou') return 'falhou';
+  if (antigo) { g5PorDepoisDoLink(a, antigo); return antigo; }   // o mesmo elemento: não para nem volta ao começo
+  const st = g5Estado();
+  const cx = document.createElement('span');
+  cx.className = 'entrega-midia em-' + tipo + ' carregando';
+  cx.__fala = el; cx.__caminho = caminho;
+  g5PorDepoisDoLink(a, cx);
+  if (typeof st.chaveMidia === 'string') g5MontarPlayer(cx, caminho, tipo, st.chaveMidia);
+  else g5PedirChaveMidia().then((chave) => {
+    const gaveta = st.playersDaFala.get(el);
+    if (!chave || !gaveta || gaveta.get(caminho) !== cx) { cx.remove(); if (!chave && gaveta) gaveta.delete(caminho); return; }
+    g5MontarPlayer(cx, caminho, tipo, chave);
+  });
+  return cx;
+}
+/* chamado no fim do linkarArquivos: os links de arquivo da fala já estão marcados (a.arquivo) */
+function g5PlayersDaFala(P, el) {
+  try {
+    if (!P || !el || !el.querySelectorAll) return;
+    const st = g5Estado();
+    const comPlayer = !window.SEM_ELECTRON && st.chaveMidia !== null && !!(window.api && typeof window.api.chaveMidia === 'function') && !NA_VPS(P.cwd);
+    const antes = st.playersDaFala.get(el);
+    const players = new Map();
+    if (comPlayer) {
+      for (const a of el.querySelectorAll('a.arquivo[data-caminho]')) {
+        const caminho = caminhoDoPainel(P, a.dataset.caminho);
+        const tipo = NA_VPS(caminho) ? null : g5TipoDaMidia(caminho);
+        // o mesmo arquivo citado duas vezes na fala ganha um player só (no primeiro link)
+        if (tipo && players.size < 4 && !players.has(caminho)) players.set(caminho, g5PlayerDaEntrega(el, a, caminho, tipo, antes && antes.get(caminho)));
+      }
+    }
+    // o player que este redesenho não usou mais (o link saiu da fala) é desligado
+    if (antes) for (const [c, cx] of antes) if (cx !== 'falhou' && players.get(c) !== cx) { g5DesligarPlayer(cx); cx.remove(); }
+    if (players.size) st.playersDaFala.set(el, players); else st.playersDaFala.delete(el);
+  } catch (e) { console.error('player da entrega', e); }
+}
+/* ===================== fim g5-tela ===================== */
+/* ======================= g1-conversa — recursos da conversa =======================
+   As peças moram em arquivos próprios, carregados antes deste (index.html e index-web.html):
+   visual-blocos.js (```grafico e ```mermaid), mini-pagina.js (```artefato), instrucao-visual.js,
+   tabelas-vivas.js, exportar-resposta.js, leitor.js, ouvir-resposta.js e sugestao-proximo.js.
+   Aqui só a LIGAÇÃO, e só acrescentando: as funções de cima (textFinal, pintarPonta,
+   botoesDeCopia, linkarArquivos, fecharVisor, verArquivo, setFocus, send, marcarFimDoTurno)
+   continuam fazendo exatamente o que faziam; o embrulho roda o original e depois (ou antes) o
+   que é novo. Sem as peças carregadas (os testes rodam o app.js solto) nada disto age. */
+(function recursosDaConversa() {
+  const tem = (nome) => typeof window !== 'undefined' && typeof window[nome] === 'function';
+  const tenta = (onde, fazer) => { try { return fazer(); } catch (e) { try { console.error('[conversa] ' + onde + ':', e); } catch {} return undefined; } };
+
+  // o alto-falante da barrinha (o desenho é o mesmo da origem)
+  if (!ICONES.speaker && !CK_TRACOS.speaker) ICONES.speaker = '<path d="M2.5 6.25h2.25L8 3.5v9L4.75 9.75H2.5z"/><path d="M10.5 6.1a2.75 2.75 0 0 1 0 3.8M12.25 4.4a5.25 5.25 0 0 1 0 7.2"/>';
+
+  // ```grafico, ```mermaid e ```artefato viram o cartão (o resto do código segue no renderer de sempre)
+  if (tem('prepararMarkedVisual')) tenta('marked', () => prepararMarkedVisual(marked, markdownSeguro));
+
+  // o arquivo salvo (imagem, PDF, mini página) que entra como linha na conversa abre no visor
+  if (typeof window !== 'undefined' && typeof window.abrirArquivo !== 'function') window.abrirArquivo = (P, caminho) => verArquivo(P, caminho);
+
+  /* desenhar: a parte fixa do streaming (pintarPonta), o texto final (textFinal) e a conversa
+     reaberta (botoesDeCopia). O texto final reaproveita o desenho que já estava pronto. */
+  let guardadosDoFinal = null;
+  const pintarPontaAntes = pintarPonta;
+  pintarPonta = function (b) {
+    const jaFixos = b ? b.fixos || 0 : 0;
+    const r = pintarPontaAntes.apply(this, arguments);
+    if (b && b.el && (b.fixos || 0) > jaFixos && tem('desenharVisuais')) tenta('ponta', () => desenharVisuais([...b.el.childNodes].slice(jaFixos, b.fixos)));
+    return r;
+  };
+  const textFinalAntes = textFinal;
+  textFinal = function (P, key, text) {
+    let guardados = null;
+    if (tem('guardarVisuais') && P && P.blocks) {
+      const b = P.blocks.get('resp');
+      const blocoNovo = !b || P.blocks.get('respKey') !== key || (P.execEl && P.execEl.isConnected);
+      if (!blocoNovo && b.el) guardados = tenta('guardar', () => guardarVisuais(b.el)) || null;
+    }
+    guardadosDoFinal = guardados;
+    try { return textFinalAntes.apply(this, arguments); } finally { guardadosDoFinal = null; }
+  };
+  const botoesDeCopiaAntes = botoesDeCopia;
+  botoesDeCopia = function (b) {
+    const r = botoesDeCopiaAntes.apply(this, arguments);
+    if (!b || !b.el) return r;
+    const msg = b.el.closest && b.el.closest('.msg');
+    const continuacao = msg && msg.classList && msg.classList.contains('emenda') && temRotuloAcima(msg);
+    if (msg && !continuacao) {
+      if (tem('botaoOuvir')) tenta('ouvir', () => botaoOuvir(msg));
+      if (tem('botaoExportar')) tenta('exportar', () => botaoExportar(msg));
+      if (tem('botaoLeitor')) tenta('leitor', () => botaoLeitor(msg));
+    }
+    if (tem('prepararTabelas')) tenta('tabelas', () => prepararTabelas(b.el));
+    // o código guardado do cartão (gráfico, diagrama, mini página) tem o copiar na barra do cartão
+    for (const pre of b.el.querySelectorAll('pre.vb-fonte')) {
+      pre.classList.remove('com-copia');
+      for (const bt of pre.querySelectorAll(':scope > .bt-copiar')) bt.remove();
+    }
+    if (tem('desenharVisuais')) tenta('desenhar', () => desenharVisuais(b.el, guardadosDoFinal ? { guardados: guardadosDoFinal } : {}));
+    return r;
+  };
+  // link de .md na conversa ganha o botãozinho "ler em tela cheia" (o clique no link continua o de sempre)
+  const linkarArquivosAntes = linkarArquivos;
+  linkarArquivos = function (P, el) {
+    const r = linkarArquivosAntes.apply(this, arguments);
+    if (tem('leitorLinksMd')) tenta('links md', () => leitorLinksMd(P, el));
+    return r;
+  };
+
+  // o visor fecha ou passa a mostrar um arquivo: a mini página que estava nele sai antes (o processo dela morre)
+  const fecharVisorAntes = fecharVisor;
+  fecharVisor = function (P) {
+    if (P && typeof P.fecharMini === 'function') tenta('fechar mini', () => P.fecharMini());
+    return fecharVisorAntes.apply(this, arguments);
+  };
+  const verArquivoAntes = verArquivo;
+  verArquivo = function (P) {
+    if (P && typeof P.fecharMini === 'function') tenta('fechar mini', () => P.fecharMini());
+    return verArquivoAntes.apply(this, arguments);
+  };
+
+  // ir a outro chat tira o Leitor da frente e para a leitura em voz alta
+  const setFocusAntes = setFocus;
+  setFocus = function (P) {
+    const r = setFocusAntes.apply(this, arguments);
+    if (P && tem('leitorAoFocar')) tenta('leitor foco', () => leitorAoFocar(P));
+    if (tem('ouvirTrocouDeChat')) tenta('ouvir foco', () => ouvirTrocouDeChat(P));
+    return r;
+  };
+  // mensagem nova: a fala para e a sugestão do turno anterior morre
+  const sendAntes = send;
+  send = function (P) {
+    if (tem('pararFala')) tenta('parar fala', () => pararFala());
+    if (P && tem('cancelarSugestaoProximo')) tenta('cancelar sugestão', () => cancelarSugestaoProximo(P));
+    return sendAntes.apply(this, arguments);
+  };
+  /* fim do turno: o marcarFimDoTurno é a 1ª linha do 'turn-end', antes do P.blocks.clear (a resposta final
+     ainda está à mão). Só no fim de verdade (o Codex manda 'turn-end' duas vezes; a guarda do P.t0 é a dele). */
+  const marcarFimDoTurnoAntes = marcarFimDoTurno;
+  marcarFimDoTurno = function (P) {
+    const deVerdade = !!(P && P.t0);
+    const r = marcarFimDoTurnoAntes.apply(this, arguments);
+    if (!deVerdade) return r;
+    // o último pedido da pessoa, para a sugestão do próximo passo
+    tenta('pedido', () => { const h = (P.hist || []).slice().reverse().find((x) => x && x.quem === 'Você'); P.pedidoTurno = { texto: h && typeof h.texto === 'string' ? h.texto : '' }; });
+    if (tem('lerAoFimDoTurno')) tenta('ler', () => lerAoFimDoTurno(P));
+    if (tem('pedirSugestaoProximo')) tenta('sugestão', () => pedirSugestaoProximo(P));
+    if (tem('leitorAoFimDoTurno')) tenta('leitor', () => leitorAoFimDoTurno(P));
+    return r;
+  };
+
+  /* Esc com o Leitor na frente: fecha a camada de cima dele (busca, menu) ou o próprio Leitor, e para AQUI
+     (não desce até "parar a IA" do chat coberto). Visor, janelinha, quadro e atalhos por cima: o Esc de sempre. */
+  if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || e.defaultPrevented || !tem('leitorDono')) return;
+    const D = leitorDono();
+    if (!D || !D._leitor) return;
+    if (window.VisualBlocos && window.VisualBlocos.ampliadoAberto && window.VisualBlocos.ampliadoAberto()) return;
+    if (document.querySelector('.exp-menu, #telaAtalhos:not(.hidden), #qdPainel:not(.hidden), #agPainel:not(.hidden)')) return;
+    for (const P of panes.values()) {
+      if (!P.el) continue;
+      const v = P.el.querySelector('.p-visor'), m = P.el.querySelector('.p-modal');
+      if ((v && !v.classList.contains('hidden')) || (m && !m.classList.contains('hidden'))) return;
+    }
+    const L = D._leitor, busca = L.el.querySelector('.lt-busca'), menu = L.el.querySelector('.lt-menu');
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (busca && !busca.hidden) leitorFecharBusca(L, true);
+    else if (menu && !menu.hidden) menu.hidden = true;
+    else if (!e.repeat) fecharLeitor(D);
+  }, true);
+
+  // Ajustes › Ler em voz alta, Respostas visuais e Sugerir o próximo passo
+  tenta('ajustes', () => {
+    if (tem('ligarAjustesOuvir')) ligarAjustesOuvir();
+    if (tem('ligarAjusteSugestao')) ligarAjusteSugestao();
+    const chkVisual = document.getElementById('chkRespostasVisuais');
+    if (chkVisual) chkVisual.addEventListener('change', async (e) => { cfg.respostasVisuais = !!e.target.checked; await window.api.setConfig(cfg); });
+    if (window.SEM_ELECTRON) { const b = document.getElementById('visuaisBloco'); if (b) b.classList.add('hidden'); }
+    if (!window.api || typeof window.api.getConfig !== 'function') return;
+    // o boot lê o config sozinho; aqui só a leitura própria para marcar as três chaves e listar as vozes
+    Promise.resolve(window.api.getConfig()).then((c) => {
+      const d = c && typeof c === 'object' ? c : {};
+      if (chkVisual) chkVisual.checked = d.respostasVisuais !== false;
+      // os dois pintores escondem o bloco fora do Mac e listam as vozes; as chaves vêm da leitura daqui
+      if (tem('pintarAjustesOuvir')) tenta('vozes', () => pintarAjustesOuvir());
+      if (tem('pintarAjusteSugestao')) tenta('sugestão', () => pintarAjusteSugestao());
+      const chkLer = document.getElementById('chkLerRespostas'); if (chkLer) chkLer.checked = d.lerRespostas === true;
+      const chkSug = document.getElementById('chkSugestoesProximo'); if (chkSug) chkSug.checked = d.sugestoesProximo === true;
+    }).catch(() => {});
+  });
+  // o Mac avisou que a fala acabou (ou foi morta): o botão volta
+  tenta('ouvir fim', () => { if (!window.SEM_ELECTRON && window.api && typeof window.api.onOuvirFim === 'function' && tem('ouvirTerminou')) window.api.onOuvirFim(ouvirTerminou); });
+})();
+
+/* g1-conversa — ⌘W (e as outras ações de menu) com o Leitor ou a mini página na frente: o porteiro do acaoDeMenu.
+   Devolve true quando a ação acabou aqui. */
+function porteiroDaConversa(a) {
+  // a mini página aberta no visor da aba da frente: ⌘W fecha só ela
+  if (a === 'closePane' && window.MiniPagina && typeof window.MiniPagina.paneNaFrente === 'function') {
+    const P = window.MiniPagina.paneNaFrente();
+    if (P) { fecharVisor(P); return true; }
+  }
+  if (typeof leitorNoMenu === 'function' && typeof leitorNaFrente === 'function') return !!leitorNoMenu(a, leitorNaFrente());
+  return false;
+}

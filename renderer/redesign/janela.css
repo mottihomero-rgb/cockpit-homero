@@ -349,6 +349,8 @@ body:has(> #novaAba:not(.hidden)) .aba.ativa:hover{background:var(--fill-3);colo
 #usoCartao [data-nivel="alto"] .uc-barra span{background:var(--status-error)}
 #usoCartao .uc-num{font:400 11px/14px var(--font-sans);color:var(--label-2);font-variant-numeric:tabular-nums}
 #usoCartao .uc-velho{margin-top:10px;font:400 11px/14px var(--font-sans);color:var(--label-3)}
+/* de qual conta é: discreto, no pé do cartão */
+#usoCartao .uc-email{margin-top:10px;font:400 10px/13px var(--font-sans);color:var(--label-3);overflow-wrap:anywhere}
 html[data-theme$="-hc"] #usoCartao,body.sem-vidro #usoCartao{background:var(--bg-elevated)}
 
 /* saldo (IAs de chave) no cartão do topo */
@@ -392,3 +394,51 @@ html[data-theme$="-hc"] #usoCartao,body.sem-vidro #usoCartao{background:var(--bg
 /* arrastando para fora do Cockpit: o fantasma vira o aviso "abrir em nova janela" */
 .aba-fantasma.fora{background:var(--accent,#3178da);color:#fff;max-width:300px}
 .aba-fantasma.fora .aba-ic{color:#fff}
+
+/* Toca de Natal nos anéis de limite das IAs (23/11/2026, só na época de Natal).
+   Para tirar: apagar este bloco. Só os anéis de IA (data-motor); CPU/RAM/disco ficam sem. */
+.ut-ia[data-motor] .ut-anel::after{content:"";position:absolute;z-index:2;pointer-events:none;
+  width:17px;height:14px;top:-9px;left:5px;transform:rotate(14deg);
+  background:no-repeat center/contain url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 20'%3E%3Cpath d='M3.5 15C5 8.5 9.5 3.5 16.5 2.2c2.2 3.6 3.6 8 4.4 12.8z' fill='%23d6312b'/%3E%3Cpath d='M9 6.5c2-2 4.4-3.3 7-3.9' stroke='%23f26b5e' stroke-width='1.2' fill='none' stroke-linecap='round'/%3E%3Crect x='1.2' y='13.6' width='21.6' height='5.2' rx='2.6' fill='%23fff' stroke='%23d4d4d4' stroke-width='.7'/%3E%3Ccircle cx='17' cy='2.9' r='2.6' fill='%23fff' stroke='%23d4d4d4' stroke-width='.7'/%3E%3C/svg%3E")}
+
+/* Neve ao passar o mouse no limite das IAs (23/11/2026, junto com a toca de Natal).
+   Cai dentro do anel em destaque e dentro do cartão "Uso do X". CPU/RAM/disco ficam sem.
+   Para tirar: apagar este bloco junto com o da toca. */
+:root{--neve:rgba(255,255,255,.95)}
+[data-theme^="light"]{--neve:rgba(140,162,192,.85)}
+.ut-ia[data-motor]{position:relative}
+.ut-ia[data-motor]::before,#usoCartao:not([data-motor=""])::before,#usoCartao:not([data-motor=""])::after{
+  content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:3}
+.ut-ia[data-motor]::before{opacity:0;transition:opacity var(--dur-fast,.15s) ease-out;
+  background-image:
+    radial-gradient(circle at 4px 3px,var(--neve) 0 1px,transparent 1.5px),
+    radial-gradient(circle at 15px 11px,var(--neve) 0 .9px,transparent 1.4px),
+    radial-gradient(circle at 27px 6px,var(--neve) 0 1.1px,transparent 1.6px),
+    radial-gradient(circle at 38px 17px,var(--neve) 0 .9px,transparent 1.4px),
+    radial-gradient(circle at 9px 20px,var(--neve) 0 .8px,transparent 1.3px),
+    radial-gradient(circle at 46px 4px,var(--neve) 0 1px,transparent 1.5px);
+  background-size:52px 26px;animation:neve-cai-26 1.8s linear infinite;animation-play-state:paused}
+.ut-ia[data-motor]:not(:disabled):is(:hover,:focus-visible)::before{opacity:1;animation-play-state:running}
+#usoCartao:not([data-motor=""])::before{
+  background-image:
+    radial-gradient(circle at 14px 12px,var(--neve) 0 1.2px,transparent 1.8px),
+    radial-gradient(circle at 61px 88px,var(--neve) 0 1px,transparent 1.6px),
+    radial-gradient(circle at 103px 31px,var(--neve) 0 1.3px,transparent 1.9px),
+    radial-gradient(circle at 150px 104px,var(--neve) 0 0.9px,transparent 1.5px),
+    radial-gradient(circle at 188px 52px,var(--neve) 0 1.1px,transparent 1.7px),
+    radial-gradient(circle at 231px 9px,var(--neve) 0 1px,transparent 1.6px),
+    radial-gradient(circle at 252px 77px,var(--neve) 0 1.2px,transparent 1.8px),
+    radial-gradient(circle at 37px 57px,var(--neve) 0 0.9px,transparent 1.5px),
+    radial-gradient(circle at 126px 70px,var(--neve) 0 1px,transparent 1.6px);
+  background-size:268px 130px;animation:neve-cai-130 7s linear infinite}
+#usoCartao:not([data-motor=""])::after{opacity:.8;
+  background-image:
+    radial-gradient(circle at 26px 40px,var(--neve) 0 1.8px,transparent 2.4px),
+    radial-gradient(circle at 92px 9px,var(--neve) 0 1.6px,transparent 2.2px),
+    radial-gradient(circle at 171px 72px,var(--neve) 0 2px,transparent 2.6px),
+    radial-gradient(circle at 240px 33px,var(--neve) 0 1.7px,transparent 2.3px);
+  background-size:268px 100px;animation:neve-cai-100 4.5s linear infinite}
+@keyframes neve-cai-26{from{background-position:0 0}to{background-position:0 26px}}
+@keyframes neve-cai-130{from{background-position:0 0}to{background-position:0 130px}}
+@keyframes neve-cai-100{from{background-position:0 0}to{background-position:0 100px}}
+@media (prefers-reduced-motion: reduce){.ut-ia[data-motor]::before,#usoCartao::before,#usoCartao::after{animation:none}}

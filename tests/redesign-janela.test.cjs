@@ -47,6 +47,8 @@ test('o contador da aba é só o número (e some com zero chat)', () => {
   const ctx = {
     A, $: (s) => pecas[s], NA_VPS: () => false, nomeProjeto: () => 'Pedro', shortPath: (p) => p,
     panes: new Map(), estadoDoPainel: () => ({ cls: '' }), agTrabalhando: () => false,
+    // 30/11: pintarAba olha window.SEM_ELECTRON (no celular pinta a inicial da pasta); aqui é o Mac
+    window: { SEM_ELECTRON: false }, pintarIniciaisDasAbas: () => { throw new Error('só no celular'); },
   };
   vm.runInNewContext('(function pintarAba(A) {' + corpo[1] + '\n})(A)', ctx);
   assert.equal(pecas['.aba-tit'].textContent, '3');

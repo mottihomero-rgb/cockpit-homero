@@ -338,7 +338,14 @@ const somConclusao = require('./som-conclusao').criarSomConclusao({
   registrarErro: e => anota('Não consegui tocar o som de conclusão:', e && e.message),
 });
 const ouvintesWeb = new Set();
+/* g3-debate — debate entre motores (cockpit-debate.js): cada fala do Codex roda numa thread
+   propria, presa a um painel de mentira ('debate-<uuid>') que nao existe na tela. O que o Codex
+   manda pra esse painel vai so' pro debate: nao toca o som de conclusao, nao vai pra janela nem
+   pro celular. Painel de verdade nunca tem ouvinte aqui, entao nada muda para eles. */
+const debateListeners = new Map();   // paneId do debate -> funcao que recebe o evento
 function emit(paneId, kind, data) {
+  // g6-automacao — a nota de erro de limite de uso leva a hora em que libera (a tela espera e manda "continue")
+  if (kind === 'note' && data && data.error && !data.limite) data = g6LimiteNaNota(data);
   // qualquer evento que nao seja pedaco de texto tem de sair DEPOIS do texto que ja estava
   // acumulado, senao o "texto final" chega antes do fim do rascunho e a resposta duplica
   if (kind !== 'text-delta') despejarDelta(paneId);
@@ -351,6 +358,13 @@ function emit(paneId, kind, data) {
       const continua = a && (a.kind === 'async' || a.kind === 'elicitation' || a.kind === 'input' && a.isBlocking === false);
       if (a && a.paneId === paneId && (kind === 'engine-down' || !continua)) pendingApprovals.delete(k);
     }
+  }
+  /* g3-debate — painel de debate: o evento vai so' pro ouvinte dele e para aqui. Aviso geral do
+     Codex (globalEvent: conta, aprovacao orfa) nao e' da fala e nao pode derruba-la. */
+  const ouvinteDebate = debateListeners.get(paneId);
+  if (ouvinteDebate) {
+    if (!(data && data.globalEvent)) { try { ouvinteDebate({ paneId, kind, ...data }); } catch (e) { anota('debate: evento do motor falhou', e && e.message); } }
+    return;
   }
   somConclusao.evento(paneId, kind, data);
   const msg = { paneId, kind, ...data };
@@ -560,6 +574,8 @@ function limparPaineisCodex(destino, avisar = true) {
   for (const [paneId, d] of codexPaneDest) {
     if (d !== destino) continue;
     if (avisar) emit(paneId, 'engine-down', {});
+    // g3-debate — sem aviso (troca de conta) o debate precisa saber, senao a fala esperava o prazo inteiro
+    else if (debateListeners.has(paneId)) emit(paneId, 'engine-down', { deProposito: true, tipo: 'proposito' });
     const tid = codex.paneToThread.get(paneId);
     if (tid) codex.threadToPane.delete(tid);
     codex.paneToThread.delete(paneId);
@@ -708,6 +724,7 @@ function codexServerRequest(destino, m) {
     return;
   }
   const base = { rpcId: m.id, destino, paneId: pane, threadId: params.threadId, turnId: params.turnId };
+  const motivoTravaG4 = motivoTravaCodexG4(meth, params);   // g4-seguranca: o motivo da lista de ações perigosas (se casar)
   if (meth === 'item/commandExecution/requestApproval' || meth === 'execCommandApproval') {
     // guarda o MESMO payload que vai no emit: e o que o celular pede de volta no reconnect (pane:estado)
     const dadosEvento = { key,
@@ -718,6 +735,7 @@ function codexServerRequest(destino, m) {
       // pergunta de novo nesta conversa. É o "Sempre permitir" do cartão.
       allowAlways: true,
     };
+    marcarCartaoCodexG4(meth, dadosEvento, motivoTravaG4);   // g4-seguranca
     pendingApprovals.set(key, { ...base, kind: 'cmd', legacy: meth === 'execCommandApproval', evento: { tipo: 'approval', dados: dadosEvento } });
     emit(pane, 'approval', dadosEvento);
     return;
@@ -745,6 +763,7 @@ function codexServerRequest(destino, m) {
   if (meth === 'mcpServer/elicitation/request') {
     const dadosEvento = { key, questionKind: 'elicitation', message: params.message || '', serverName: params.serverName,
       schema: params.requestedSchema || null, mode: params.mode, url: params.url || '', isBlocking: true };
+    marcarCartaoCodexG4(meth, dadosEvento, motivoTravaG4);   // g4-seguranca
     pendingApprovals.set(key, { ...base, kind: 'elicitation', mode: params.mode, schema: params.requestedSchema, evento: { tipo: 'question', dados: dadosEvento } });
     emit(pane, 'question', dadosEvento);
     return;
@@ -1331,7 +1350,10 @@ function claudeStart(paneId, opts) {
     args.push('--allow-dangerously-skip-permissions');
     const sf = claudeSettingsSemBypass();
     if (sf) { args.push('--setting-sources', 'project,local'); args.push('--settings', sf); }
+    if (sf && !ehRemoto(opts.cwd)) acrescentarTravaNoSettingsG4(sf);   // g4-seguranca: a trava de segurança entra no mesmo --settings
   }
+  // g4-seguranca: no "sem pedir permissão" a trava de segurança vai como hook só deste chat (nunca no settings global)
+  if (modo === 'bypass' && !ehRemoto(opts.cwd)) { const tf = settingsDaTravaClaudeG4(); if (tf) args.push('--settings', tf); }
   const provedor = opts.provedor && ehProvedor(opts.provedor) ? opts.provedor : '';
   // modelo de fora não conhece "esforço" nem o modo ultracode da Anthropic
   if (opts.effort && !provedor) args.push('--effort', opts.effort);
@@ -1339,8 +1361,11 @@ function claudeStart(paneId, opts) {
   // em paralelo) por conta propria. Em --print o CLI nasce com a regra contraria, entao alem
   // deste texto o renderer ainda manda a autorizacao junto da primeira mensagem.
   if (opts.effort === 'max' && !provedor) args.push('--append-system-prompt', ULTRACODE_SP);
+  if (!provedor && typeof estudoNoArgsDoClaude === 'function') estudoNoArgsDoClaude(paneId, args);   // g2-estudar: o pane do Estudar leva a instrução de estudo no mesmo texto de sistema
   if (opts.model) args.push('--model', opts.model);
   if (opts.resumeId) args.push('--resume', opts.resumeId);
+  // g6-automacao — modelo reserva (Opus caiu → Sonnet na mesma resposta). Só no Mac; desligável nos Ajustes
+  { const cadeia = g6CadeiaReserva(opts, provedor); if (cadeia) args.push('--fallback-model', cadeia); }
   /* RAMIFICAR de verdade: --resume + --fork-session abre uma conversa NOVA levando o historico
      INTEIRO da antiga, e a de origem fica intacta. Linha nova, logo depois do --resume, para o
      argv sair na mesma ordem do fork de origem. Sem opts.fork nada muda: e o caminho de sempre. */
@@ -1371,6 +1396,10 @@ function claudeStart(paneId, opts) {
     if (!args.includes('--disable-slash-commands')) args.push('--disable-slash-commands');
     if (!args.includes('--setting-sources')) args.push('--setting-sources', 'project,local');
   }
+  /* g1-conversa — respostas visuais: o aviso do que a tela desenha (gráfico, diagrama, mini página)
+     vai junto do --append-system-prompt. IA de chave (modelo pequeno) não recebe. */
+  if (!provedor) juntarInstrucaoVisual(args);
+  g6NegarConectores(paneId, opts, args, provedor);   // g6-automacao (conectores por aba)
   let proc;
   let contaId = '';   // conta do Claude em que ESTE processo nasce (fica fixa até ele morrer)
   if (ehRemoto(opts.cwd) && opts.provedor && ehProvedor(opts.provedor)) {
@@ -1571,6 +1600,7 @@ function claudeMessage(paneId, m) {
     return;
   }
 
+  if (m.type === 'control_response' && g6RespostaDeControle(paneId, m)) return;   // g6-automacao (diagnóstico dos conectores)
   if (m.type === 'control_response') return;
   if (m.type === 'control_request' && m.request && m.request.subtype === 'can_use_tool') {
     const atual = claudePanes.get(paneId);
@@ -1595,6 +1625,8 @@ function claudeMessage(paneId, m) {
        plano (Agent e Workflow do ULTRACODE) ainda pedem aceite para apagar pasta (rm -rf com curinga
        ou variável). Antes de 26/09 isso era negado calado; com o canal aberto em todo modo virou
        cartão que ficava a noite inteira esperando. Neste modo o Cockpit aprova sozinho. */
+    // g4-seguranca: ação da lista de perigosas não é aprovada sozinha: vira o cartão travado (sem "sempre", sem Enter)
+    if (cartaoDaTravaClaudeG4(paneId, key, m)) return;
     if (atual && atual.modo === 'bypass') {
       anota('aceite automatico (sem pedir permissao):', paneId, m.request.tool_name || '', claudeToolArg(m.request.tool_name, m.request.input));
       escreverClaude(paneId, { type: 'control_response', response: { request_id: m.request_id, subtype: 'success', response: { behavior: 'allow', updatedInput: m.request.input || {} } } });
@@ -1711,8 +1743,11 @@ function claudeMessage(paneId, m) {
   }
   // 26/09: o Claude resumiu a conversa (sozinho, quando encheu, ou pelo Resumir): a faixa "Conversa resumida"
   if (m.type === 'system' && m.subtype === 'status' && m.status === 'compacting') { emit(paneId, 'compacting', {}); return; }
+  // g6-automacao — modelo reserva: o principal caiu e o CLI seguiu no reserva NA MESMA resposta
+  if (m.type === 'system' && m.subtype === 'model_fallback') { g6AvisarReserva(paneId, m); return; }
   if (m.type === 'system' && m.subtype === 'compact_boundary') { emit(paneId, 'compactou', {}); return; }
   if (m.type === 'system' && m.subtype === 'init' && m.session_id) {
+    g6AnotarConectoresVistos(paneId, m);   // g6-automacao (conectores por aba)
     // o numero REAL da conversa so aparece aqui (ao ramificar ele nasce diferente do pedido)
     marcarDonoDoFio(paneId, m.session_id, 'claude');
     { const st1 = claudePanes.get(paneId); if (st1) st1.sessionId = m.session_id; }
@@ -2791,7 +2826,11 @@ handle('detalhe:perguntar', async (_e, o) => {
   const controle = { origem: origemDetalhe(_e), cancelado: false };
   detalhesAtivos.set(d.requestId, controle);
   try {
-    const env = maisDetalhes.ambienteDoDetalhe(buildEnv());
+    /* 02/12: usa a MESMA conta do Claude que os chats estão usando (antes ia sempre na principal
+       ~/.claude, que podia estar no limite semanal e dava "saiu com código 1"). */
+    let base = buildEnv();
+    try { const ca = contasClaude.contaAtiva(); if (ca && ca.dir) { contasClaude.prepararDir(ca); base = contasClaude.envDaConta(ca, base); } } catch {}
+    const env = maisDetalhes.ambienteDoDetalhe(base);
     const auth = await rodar(CLAUDE_BIN, ['auth', 'status'], 25000, { env, cwd: HOME, controle });
     if (controle.cancelado) return { cancelado: true };
     let conta; try { conta = JSON.parse(auth.out); } catch {}
@@ -2799,7 +2838,8 @@ handle('detalhe:perguntar', async (_e, o) => {
     const r = await rodar(CLAUDE_BIN, maisDetalhes.argsDoDetalhe(), 150000, { env, cwd: HOME, entrada: pedido, controle });
     if (controle.cancelado) return { cancelado: true };
     const texto = String(r.out || '').trim();
-    if (r.err || !texto) return { error: String(r.errout || '').trim().split('\n').pop() || (r.err && r.err.message) || 'Não veio resposta.' };
+    /* 02/12: o CLI escreve o aviso de limite no stdout, não no stderr: mostrar ele em vez de "código 1". */
+    if (r.err || !texto) return { error: String(r.errout || '').trim().split('\n').pop() || (r.err && texto ? texto.split('\n').pop() : '') || (r.err && r.err.message) || 'Não veio resposta.' };
     return { texto };
   } finally { if (detalhesAtivos.get(d.requestId) === controle) detalhesAtivos.delete(d.requestId); }
 });
@@ -3150,6 +3190,10 @@ const CONVERSA_DE_ROBO = /[\/\\]-Users-[^\/\\]*-claude-mem-observer-sessions[\/\
 /* e as que rodam em pasta de robô: a pasta temporária (testes de script, "responda apenas: ok") e a do
    robô que lê o chat do webinário ao vivo (46 conversas iguais na lista em 26/09) */
 const PASTA_DE_ROBO = /^(?:\/private)?\/tmp(?:\/|$)|chat[- ]ao[- ]vivo(?:[- ]do)?[- ]zoom/i;
+/* 26/11: robô que roda `claude -p` na pasta temporária com um pedido gigante (triagem de 67 conversas de
+   leads) tem a 1ª linha maior que o pedaço lido do arquivo: o cwd não era achado, a conversa caía no
+   "Mac inteiro" e enchia a lista de JSON. A pasta do arquivo já diz que é da pasta temporária. */
+const ARQUIVO_DE_ROBO = /[\/\\]projects[\/\\]-(?:private-)?tmp-/;
 
 const INDICE_PATH = () => path.join(app.getPath('userData'), 'indice-conversas.json');
 let indice = null;
@@ -3226,7 +3270,7 @@ function claudeSessions(limit, incluirRobos) {
     if (!incluirRobos && fi.entrada && !ENTRADAS_DE_GENTE.includes(fi.entrada)) continue;
     /* 26/09: as ~600 conversas do robô de memória (claude-mem, desligado em 24/09: "Condense the tool
        payload…") não têm entrypoint gravado e passavam pelo filtro de cima — eram metade da lista. */
-    if (!incluirRobos && (CONVERSA_DE_ROBO.test(it.f) || PASTA_DE_ROBO.test(fi.cwd || ''))) continue;
+    if (!incluirRobos && (CONVERSA_DE_ROBO.test(it.f) || ARQUIVO_DE_ROBO.test(it.f) || PASTA_DE_ROBO.test(fi.cwd || ''))) continue;
     let title = nomesMeus[it.id] || fi.title;
     if (!title) continue;
     // 26/09: a hora da última fala, não a da última gravação do arquivo (ver hora-da-fala.js)
@@ -3299,11 +3343,11 @@ async function claudeHistory(file, maxFalas, maxTools) {
       const c = d.message.content;
       let t = typeof c === 'string' ? c : Array.isArray(c) ? c.filter(x => x && x.type === 'text').map(x => x.text).join('\n') : '';
       t = semResumoDaSessao(tiraBlocos(t));
-      if (t && !ehTecnico(t)) msgs.push({ role: 'user', text: semContexto(t) || t });
+      if (t && !ehTecnico(t)) msgs.push({ role: 'user', text: semContexto(t) || t, ts: d.timestamp });
     } else if (d.type === 'assistant' && d.message) {
       const c = d.message.content || [];
       for (const x of c) {
-        if (x.type === 'text' && x.text && x.text.trim()) msgs.push({ role: 'bot', text: x.text });
+        if (x.type === 'text' && x.text && x.text.trim()) msgs.push({ role: 'bot', text: x.text, ts: d.timestamp });
         else if (x.type === 'tool_use') msgs.push({ role: 'tool', name: x.name, arg: claudeToolArg(x.name, x.input) });
       }
     }
@@ -3325,7 +3369,7 @@ async function codexHistory(file, maxFalas, maxTools) {
       const attachments = (p.content || []).filter(c => ['input_image', 'image'].includes(c.type)).map(c => ({ url: c.image_url || c.url || '', nome: 'Imagem anexada' }));
       if (!t && !attachments.length) return;
       if (t && (ehTecnico(t) || t.includes('<workspace_roots>'))) return;
-      msgs.push({ role: p.role === 'user' ? 'user' : 'bot', text: p.role === 'user' ? (semContexto(t) || t) : t, attachments, anexos: attachments });
+      msgs.push({ role: p.role === 'user' ? 'user' : 'bot', text: p.role === 'user' ? (semContexto(t) || t) : t, attachments, anexos: attachments, ts: d.timestamp });
     } else if (['function_call', 'local_shell_call', 'custom_tool_call'].includes(p.type)) {
       let arg = '';
       const raw = p.input !== undefined ? p.input : p.arguments;
@@ -3760,11 +3804,11 @@ function claudeHistoryTexto(data, maxFalas, maxTools) {
       const c = d.message.content;
       let t = typeof c === 'string' ? c : Array.isArray(c) ? c.filter(x => x && x.type === 'text').map(x => x.text).join('\n') : '';
       t = semResumoDaSessao(tiraBlocos(t));
-      if (t && !ehTecnico(t)) msgs.push({ role: 'user', text: semContexto(t) || t });
+      if (t && !ehTecnico(t)) msgs.push({ role: 'user', text: semContexto(t) || t, ts: d.timestamp });
     } else if (d.type === 'assistant' && d.message) {
       const c = d.message.content || [];
       for (const x of c) {
-        if (x.type === 'text' && x.text && x.text.trim()) msgs.push({ role: 'bot', text: x.text });
+        if (x.type === 'text' && x.text && x.text.trim()) msgs.push({ role: 'bot', text: x.text, ts: d.timestamp });
         else if (x.type === 'tool_use') msgs.push({ role: 'tool', name: x.name, arg: claudeToolArg(x.name, x.input) });
       }
     }
@@ -4345,7 +4389,12 @@ const USO_VALE_MS = 90 * 1000;
 // R3-018: geracao sobe a cada troca de conta (esquecerUso); uma leitura que comecou ANTES da
 // troca so grava no cache se a geracao ainda for a mesma — senao e numero da conta que saiu.
 const usoClaude = { dados: null, quando: 0, pausaAte: 0, pausa: 0, voando: null, geracao: 0 };
-const ultimoBomClaude = () => (usoClaude.dados ? { ...usoClaude.dados, velho: usoClaude.quando } : null);
+const ultimoBomClaude = () => {
+  if (usoClaude.dados) return { ...usoClaude.dados, velho: usoClaude.quando };
+  // app recém-aberto com a consulta segurada: vale o que foi guardado para ESTA conta
+  const g = typeof contasClaude !== 'undefined' && contasClaude.ultimoUso ? contasClaude.ultimoUso(contasClaude.contaAtiva().id) : null;
+  return g ? { ...g.dados, velho: g.quando } : null;
+};
 
 async function usoDoClaude() {
   const agora = Date.now();
@@ -5950,6 +5999,8 @@ handle('janela:fecharAgora', (e) => {
 
 async function shutdown() {
   paneStarts.clear();
+  // g3-debate: debate em andamento para junto (o Claude dele e' processo proprio; o Codex cai com o app-server)
+  try { debates.stopAll(); } catch {}
   const espera = [somConclusao.fechar()];   // R2-034: promessas do SIGKILL de garantia de cada processo filho
   for (const d of detalhesAtivos.values()) { d.cancelado = true; if (d.cancelar) espera.push(d.cancelar()); }
   for (const controle of nomesAtivos.values()) espera.push(cancelarNomeAtivo(controle));
@@ -6922,6 +6973,7 @@ handle('pane:start', async (_e, data) => {
      marcar aqui roubaria o dono dela e deixaria a de origem sem protecao nenhuma. O numero do
      ramo, que nasce novo, ganha dono quando o motor o anuncia. */
   if (!data.fork) marcarDonoDoFio(paneId, resumeId, engine);
+  if (typeof estudoNoPaneStart === 'function') estudoNoPaneStart(paneId, engine, data);   // g2-estudar: marca o pane do Estudar e monta a instrução
   if (engine === 'gemini') {
     try { return cli.start(paneId, { cwd, model, approval, resumeId }); }
     catch (e) { emit(paneId, 'note', { text: e.message, error: true }); return false; }
@@ -6980,6 +7032,8 @@ handle('pane:start', async (_e, data) => {
   await codexStart(dest);
   if (!aberturaAtual()) return false;
   const params = codexThreadParams(settings, porCreditos ? 'api' : 'plan');
+  if (typeof estudoNasInstrucoesDoCodex === 'function') estudoNasInstrucoesDoCodex(paneId, params);   // g2-estudar
+  if (dest === 'local') g6ConectoresNoCodex(params, settings.cwd);   // g6-automacao (conectores por aba)
   let fioInvalido = false;
   if (resumeId) {
     try {
@@ -7037,7 +7091,7 @@ async function codexApplySettingsAgora(paneId, changes) {
     return { ok: true, pending: true, settings: codexPaneSettings.get(paneId) || {}, requestedSettings: settings, message: 'As escolhas entram no próximo envio.' };
   }
   // Config não é campo de turn/start: reaplicar somente a esta conversa via resume.
-  const response = await codexReq(destinoDoPane(paneId), 'thread/resume', { threadId: tid, ...codexThreadParams(settings, codexPaneBilling.get(paneId)) });
+  const response = await codexReq(destinoDoPane(paneId), 'thread/resume', (typeof estudoNasInstrucoesDoCodex === 'function' ? estudoNasInstrucoesDoCodex : (_id, x) => x)(paneId, { threadId: tid, ...codexThreadParams(settings, codexPaneBilling.get(paneId)) }));   // g2-estudar
   if (codex.paneToThread.get(paneId) !== tid || codexPaneIdentity.get(paneId) !== identidade) throw new Error('Esta conversa foi fechada enquanto as escolhas eram aplicadas.');
   const previousMode = (codexPaneSettings.get(paneId) || {}).collaborationMode || 'default';
   codexPaneSettings.set(paneId, { ...settings, collaborationMode: previousMode });
@@ -7081,6 +7135,7 @@ handle('pane:send', async (_e, data) => {
     cancelarSono(paneId);
     acordar(paneId);
     religarSeContaMudou(paneId);
+    modoDaVezClaudeG4(paneId, data.planejar === true);   // g4-seguranca: "Planejar primeiro" só nesta mensagem
     // No Mac a interface continua usando o texto com a lista de caminhos; na VPS a foto vai
     // embutida em base64 (R2-013), porque o processo remoto nao enxerga o disco do Mac.
     const content = claudeAttachmentContent(text, attachments, ehRemoto(claudeCwd.get(paneId)));
@@ -7957,6 +8012,78 @@ function rotMotivo(status, residente) {
 }
 
 let cacheRotinas = { quando: 0, itens: [] };
+const ROT_NOMES = (PESSOAL.rotinasNomes && typeof PESSOAL.rotinasNomes === 'object') ? PESSOAL.rotinasNomes : {};
+// os robôs fora do launchd (servidor e ganchos) e o "Rodar agora" de quem parou: robos-lista.js
+const ROBOS_MAO_PATH = () => path.join(app.getPath('userData'), 'robos-manual.json');
+const robosMao = {
+  ler() { try { const o = JSON.parse(fs.readFileSync(ROBOS_MAO_PATH(), 'utf8')); return o && typeof o === 'object' ? o : {}; } catch { return {}; } },
+  gravar(id, r) { try { gravarSeguro(ROBOS_MAO_PATH(), JSON.stringify({ ...this.ler(), [id]: r })); } catch {} },
+};
+let robosLista = null;
+function robosModulo() {
+  if (!robosLista) robosLista = require('./robos-lista').criar({ rodar, fs, home: HOME, conf: PESSOAL.robosLista, servidor: SERVIDORES.vps, manual: robosMao });
+  return robosLista;
+}
+handle('robos:outros', () => robosModulo().listar());
+/* A saúde das rotinas DELE: ao código de saída do launchd somam o erro que a última rodada deixou no
+   log e a hora marcada que passou com o Mac desligado. Regras em robos-saude.js. */
+const robosFalhaDesde = new Map();
+async function aplicarSaudeDoMac(itens, crus, memoria, runs) {
+  const conf = PESSOAL.robosLista;
+  if (!conf || typeof conf !== 'object') return;
+  const saude = require('./robos-saude'), { regraDe } = require('./robos-lista');
+  const agora = Date.now(), fuso = -new Date().getTimezoneOffset(), mao = robosMao.ler();
+  const u = await rodar('/bin/sh', ['-c', 'LC_ALL=C /usr/bin/last reboot; LC_ALL=C /usr/bin/last shutdown'], 8000);
+  const desligado = saude.periodosDesligado(u && u.out, agora);
+  const porNome = new Map(itens.map((t) => [t.nome, t]));
+  for (const c of crus) {
+    const t = c.dele && porNome.get(c.label);
+    if (!t || t.estado !== 'parada') continue;
+    const regra = regraDe(c.label, conf.saude);
+    if (t.falhou && c.car && Array.isArray(regra.semFalha) && regra.semFalha.includes(c.car.status)) { t.falhou = false; t.motivo = ''; }
+    const logs = [];
+    const caminhos = [c.p.StandardOutPath, c.p.StandardErrorPath].concat(Array.isArray(regra.logs) ? regra.logs : []);
+    for (const f of new Set(caminhos.filter((x) => typeof x === 'string').map((x) => x.replace(/^~(?=\/)/, HOME)))) {
+      try {
+        const st = fs.statSync(f);
+        if (!st.isFile() || !st.size) continue;
+        logs.push({ m: st.mtimeMs, fim: g6FimDoArquivo(f, 6000, 40).texto });
+      } catch {}
+    }
+    const m = mao['mac:' + c.label];
+    let motivo = saude.falhaDoMac({ plist: c.p, runs: runs.get(c.label) || 0, visto: Date.parse((memoria[c.label] || {}).quando || '') || 0,
+      logs, regra: regra.falha, mao: m ? m.inicio : 0, agora, fuso, desligado });
+    if (motivo && regra.motivo) motivo = String(regra.motivo);
+    // quem roda de poucos em poucos minutos só fica vermelho com a falha de pé há 10 min (falha solta pisca)
+    if (motivo && !saude.persiste(robosFalhaDesde, 'mac:' + c.label, c.p, agora)) motivo = '';
+    if (!motivo) robosFalhaDesde.delete('mac:' + c.label);
+    if (motivo) { t.falhou = true; t.motivo = motivo; }
+  }
+}
+/* "Rodar agora" do cartão vermelho. ipcMain direto, como o disparar: o celular não alcança. Só roda
+   quem está com problema na lista lida AQUI. A lista-negra do disparo protege o que está de pé; quem
+   caiu precisa poder voltar, menos o que reabre o próprio Cockpit. O kickstart sem -k não mata nada. */
+ipcMain.handle('robos:rodar', async (e, o) => {
+  if (souRemoto(e)) return { error: 'Rodar robô só funciona no Mac.' };
+  const id = String((o && o.id) || '');
+  try {
+    if (!id.startsWith('mac:')) return await robosModulo().rodarNaMao(id);
+    const label = id.slice(4);
+    if (!ROT_LABEL_OK.test(label) || /^application\./.test(label)) return { error: 'nome de robô inválido' };
+    const t = cacheRotinas.itens.find((x) => x.nome === label);
+    if (!t || !t.dele || !t.falhou) return { error: 'esse robô não está mais com problema: atualize a lista' };
+    let cru = '';
+    try { if (t.caminho) cru = fs.readFileSync(t.caminho, 'utf8'); } catch {}
+    if (/Cockpit\.app/i.test(cru)) return { error: 'este robô reabre o próprio Cockpit: rodar daqui mataria esta janela' };
+    const inicio = Date.now();
+    const r = await rodar('/bin/launchctl', ['kickstart', 'gui/' + ROT_UID() + '/' + label], 30000);
+    if (r.err) return { error: (String(r.errout || '') + String(r.out || '')).trim().slice(0, 160) || 'o launchd não confirmou' };
+    robosMao.gravar(id, { inicio });
+    cacheRotinas.quando = 0;
+    anota('robô rodado na mão:', label);
+    return { ok: true, rodando: true };
+  } catch (err) { return { error: String((err && err.message) || err).slice(0, 200) }; }
+});
 handle('rotinas:listar', async () => {
   if (process.platform !== 'darwin') return { itens: [], error: 'As rotinas agendadas deste Cockpit são as do launchd, que só existe no Mac.' };
   if (Date.now() - cacheRotinas.quando < 15000) return { itens: cacheRotinas.itens };
@@ -8037,6 +8164,8 @@ handle('rotinas:listar', async () => {
     for (const [label, runs] of runsAgora) {
       const antes = memoria[label];
       if (!antes || !Number.isFinite(Number(antes.runs))) { memoria[label] = { runs, quando: '' }; mudouMemoria = true; }
+      // o número só cai quando o Mac reinicia: isso não é rodada, a data de antes continua valendo
+      else if (runs < Number(antes.runs)) { memoria[label] = { runs, quando: antes.quando || '' }; mudouMemoria = true; }
       else if (Number(antes.runs) !== runs) { memoria[label] = { runs, quando: agoraIso }; mudouMemoria = true; }
     }
     if (mudouMemoria) { try { gravarSeguro(ROTINAS_RUNS_PATH(), JSON.stringify(memoria)); } catch {} }
@@ -8061,6 +8190,7 @@ handle('rotinas:listar', async () => {
       const ultima = rodando ? (inicios.get(pid) || memo.quando || '') : (memo.quando || rotDataDoLog(p));
       return {
         nome: c.label,
+        titulo: String(ROT_NOMES[c.label] || ''),
         caminho: c.arq,
         estado: rodando ? 'rodando' : desativada ? 'desativada' : 'parada',
         residente,
@@ -8073,6 +8203,7 @@ handle('rotinas:listar', async () => {
         podeDisparar: !ROT_NAO_DISPARAR.some((re) => re.test(c.label)),
       };
     }).filter((t) => t.nome);
+    try { await aplicarSaudeDoMac(itens, crus, memoria, runsAgora); } catch (e) { anota('saúde dos robôs:', e && e.message); }
     cacheRotinas = { quando: Date.now(), itens };
     return { itens };
   } catch (e) {
@@ -8128,6 +8259,8 @@ function menu() {
       { label: 'Perguntar aos outros motores', accelerator: 'CmdOrCtrl+D', click: () => enviarMenu('perguntarAosDois') },
       { label: 'Ditar (segure para falar)', accelerator: 'CmdOrCtrl+Shift+D', click: () => enviarMenu('ditar') },
       { label: 'Desenhar um fluxo (quadro branco)', accelerator: 'CmdOrCtrl+Shift+E', click: () => enviarMenu('quadro') },
+      // g5-tela — recorte de tela que já entra anexado no chat em foco (⌘⇧R estava livre)
+      { label: 'Recortar a tela (anexa no chat)', accelerator: 'CmdOrCtrl+Shift+R', click: () => enviarMenu('recorte') },
       { type: 'separator' },
       { label: 'Salvar conversa no Obsidian', accelerator: 'CmdOrCtrl+S', click: () => enviarMenu('salvarVault') },
     ]},
@@ -8261,6 +8394,19 @@ function salvarEstadoWeb(ligado) {
   if (ligado) anotarChaveDoMain('webSeguroConfirmado', true);
   return true;
 }
+/* Mac recém-ligado: o Tailscale responde segundos depois do Cockpit. Sem reler, o endereço ficava
+   "Sem endereço" até reabrir o app e o login pelo celular era recusado (origem inválida). */
+function reconferirEndereco(instancia, espera = 5000) {
+  if (/^https?:/.test(String(instancia.endereco || ''))) return;
+  const t = setTimeout(async () => {
+    if (web !== instancia) return;
+    const achado = await enderecoTailscale();
+    if (web !== instancia) return;
+    if (/^https?:/.test(achado)) { instancia.endereco = achado; anota('telefone: endereço achado', achado); }
+    else reconferirEndereco(instancia, Math.min(espera * 2, 300000));
+  }, espera);
+  if (t && t.unref) t.unref();
+}
 async function reconciliarWeb() {
   while (webDesejado && !web) {
     let tentativa = null, geracao = webGeracao;
@@ -8270,6 +8416,7 @@ async function reconciliarWeb() {
       geracao = webGeracao;
       tentativa = require('./servidor-web.js').criar({
         pastaRenderer: pastaDaTela(), handlers: HANDLERS, ouvintes: ouvintesWeb,
+        rotas: { '/voz': (req, res, url) => vozEleven.servirHttp(req, res, url.searchParams.get('id'), url.searchParams.get('t')) },
         porta: Number(process.env.COCKPIT_PORTA_WEB) || 7788, senha: senhaDoTelefone(), somenteTailscale: true,
         endereco: process.env.COCKPIT_ENDERECO_WEB || endereco,
       });
@@ -8279,6 +8426,7 @@ async function reconciliarWeb() {
       web = tentativa;
       if (!salvarEstadoWeb(true)) throw new Error('Não consegui salvar o acesso pelo celular.');
       manterAcordado(true);
+      reconferirEndereco(tentativa);
     } catch (e) {
       fecharWeb(tentativa);
       if (web === tentativa) web = null;
@@ -8506,3 +8654,1857 @@ app.on('before-quit', (event) => {
     app.exit();
   });
 });
+
+/* ======================= g3-debate — debate entre motores =======================
+   Trazido do Cockpit de clientes (1.4.22). Um tema; Codex e Claude discutem em rodadas e LEEM o
+   projeto do painel, so' leitura. Quem guarda, ordena e corta e' o cockpit-debate.js; quem fala
+   com cada motor e' o cockpit-debate-adapters.js; o Codex le pelo leitura-mcp.js (o terminal
+   dele fica desligado no debate). Pasta pessoal, raiz de disco, ~/.ssh, ~/Library/Keychains,
+   contas dos motores e o ~/.cockpit rodam SEM leitura.
+   Os motores sao os MESMOS dos paineis, por caminho proprio e sem tocar em painel nenhum: o
+   Claude e' um processo novo do CLAUDE_BIN (na conta ativa), sem sessao gravada; o Codex e' uma
+   thread efemera no app-server local que ja esta de pe, presa a um painel de mentira (ouvinte
+   no emit, debateListeners).
+   TODOS os canais com ipcMain.handle DIRETO, fora do HANDLERS: debate roda IA de verdade (gasta
+   limite) e le arquivos do Mac. O celular nao alcanca nenhum. */
+const { DebateManager } = require('./cockpit-debate');
+const { createDebateRunner } = require('./cockpit-debate-adapters');
+const { captureReview } = require('./cockpit-review');
+/* o leitor roda como node dentro do proprio Electron. Empacotado, ele sai do .asar
+   (package.json, asarUnpack): por fora nao depende do Electron saber abrir o pacote. */
+const LEITOR_DEBATE = path.join(__dirname, 'leitura-mcp.js').replace(/app\.asar([\\/])/, 'app.asar.unpacked$1');
+function soltarPainelDeDebate(tid, paneId) {
+  debateListeners.delete(paneId);
+  for (const [key, pedido] of pendingApprovals) if (pedido && pedido.paneId === paneId) pendingApprovals.delete(key);
+  if (codex.threadToPane.get(tid) === paneId) codex.threadToPane.delete(tid);
+  codex.paneToThread.delete(paneId); codex.paneTurn.delete(paneId);
+  codexPaneDest.delete(paneId); codexPaneSettings.delete(paneId); codexSettingsRevision.delete(paneId);
+  codexTurnRevision.delete(paneId); codexPendingSettings.delete(paneId);
+  const delta = filaDelta.get(paneId);
+  if (delta) { clearTimeout(delta.timer); filaDelta.delete(paneId); }
+}
+function ambienteDoClaudeDoDebate() {
+  let env = buildEnv();
+  try { const ca = contasClaude.contaAtiva(); if (ca && ca.dir) { contasClaude.prepararDir(ca); env = contasClaude.envDaConta(ca, env); } } catch {}
+  return env;
+}
+const debateRunner = createDebateRunner({
+  codexReady: () => codexStart('local'),
+  codexRequest: (method, params, timeoutMs) => codexReq('local', method, params, timeoutMs),
+  subscribe: (paneId, listener) => { debateListeners.set(paneId, listener); return () => { if (debateListeners.get(paneId) === listener) debateListeners.delete(paneId); }; },
+  /* codexPaneDest: com ele o painel de mentira entra no limparPaineisCodex e ouve o
+     'engine-down' quando o app-server cai (sem isso a fala esperava o prazo inteiro) */
+  bindThread: (tid, paneId) => { codex.threadToPane.set(tid, paneId); codex.paneToThread.set(paneId, tid); codexPaneDest.set(paneId, 'local'); },
+  unbindThread: soltarPainelDeDebate,
+  spawnClaude: (args, cwd) => spawnBin(CLAUDE_BIN, args, { cwd, env: ambienteDoClaudeDoDebate(), stdio: ['pipe', 'pipe', 'pipe'], detached: !EH_WIN }),
+  stopProcess: matarGrupoExtra,   // o grupo inteiro: o Claude pode ter filho
+  workspace: () => { const dir = path.join(app.getPath('userData'), 'debate-workspace'); fs.mkdirSync(dir, { recursive: true }); return dir; },
+  leitor: (cwd) => ({ command: process.execPath, args: [LEITOR_DEBATE], env: { ELECTRON_RUN_AS_NODE: '1', COCKPIT_RAIZ: cwd } }),
+});
+const debates = new DebateManager({
+  directory: () => path.join(app.getPath('userData'), 'debates'), runTurn: debateRunner,
+  onUpdate: (state) => { enviarAoDono(state && state.paneId, 'debate:event', state); },   // a janela dona do painel do debate
+});
+const debateCall = (fn) => async (_e, input) => { try { return await fn(input); } catch (e) { return { error: String((e && e.message) || e).slice(0, 1500) }; } };
+/* painel da VPS: o debate roda neste Mac e nao alcanca os arquivos de la'. Quem decide e' o
+   main (ehRemoto), nao o aviso que a tela manda */
+const remotoDoDebate = (input) => !!(input && (input.remoto || ehRemoto(input.cwd)));
+ipcMain.handle('debate:start', debateCall((input) => debates.start({ ...(input || {}), remoto: remotoDoDebate(input) })));
+ipcMain.handle('debate:get', debateCall((id) => debates.get(id)));
+ipcMain.handle('debate:list', debateCall(() => debates.list()));
+// a tela pergunta antes de montar a janela: a mesma regra que decide a leitura no start
+ipcMain.handle('debate:leitura', debateCall((input) => { const l = debates.leituraDe({ cwd: input && input.cwd, remoto: remotoDoDebate(input) }); return { ...l, ampla: l.semLeitura === 'ampla' }; }));
+ipcMain.handle('debate:continue', debateCall(async (input) => {
+  const state = debates.get(input && input.id);
+  // revisao de codigo: se o codigo mudou desde a revisao, continuar discutiria a versao velha
+  if (state.review) {
+    const atual = await captureReview(state.review.cwd);
+    if (atual.hash !== state.review.hash) throw new Error('O código mudou desde a revisão. Inicie um novo debate para revisar a versão atual.');
+  }
+  return debates.continue(input);
+}));
+ipcMain.handle('debate:stop', debateCall((id) => debates.stop(id)));
+ipcMain.handle('debate:review', debateCall((input) => {
+  if (ehRemoto(input && input.cwd)) throw new Error('A revisão de código só funciona em chat de pasta deste Mac.');
+  return captureReview(input && input.cwd);
+}));
+
+/* ======================= g3-debate — concurso de agentes =======================
+   A mesma tarefa para o Claude e o Codex, cada um num worktree proprio criado a partir do mesmo
+   commit; no fim, o Comparar mostra o que cada um mudou e "Ficar com este" apaga o outro lado
+   (so' depois do OK na tela). As regras e as conferencias moram em concurso.js. Canais DIRETOS
+   na janela do Mac, fora do HANDLERS: criar e apagar branch nao e' coisa do celular. */
+const CONCURSOS_PATH = () => path.join(app.getPath('userData'), 'concursos.json');
+const concurso = require('./concurso').criarConcurso({
+  rodar: (bin, args, ms) => rodar(bin, args, ms),
+  ehRemoto: (c) => ehRemoto(c),
+  lerArquivo: (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } },
+  gravarArquivo: (f, t) => fs.writeFileSync(f, t),
+  existe: (c) => fs.existsSync(c),
+  lerRegistro: () => { try { return JSON.parse(fs.readFileSync(CONCURSOS_PATH(), 'utf8')); } catch { return []; } },
+  gravarRegistro: (lista) => gravarSeguro(CONCURSOS_PATH(), JSON.stringify(lista)),
+});
+ipcMain.handle('concurso:criar', (_e, o) => concurso.criar(o || {}));
+ipcMain.handle('concurso:resumo', (_e, o) => concurso.resumo(o || {}));
+ipcMain.handle('concurso:descartar', (_e, o) => concurso.descartar(o || {}));
+// fechar o chat de um lado e, na abertura, os lados que ninguem usa
+ipcMain.handle('concurso:fecharLado', (_e, o) => concurso.fecharLado(o || {}));
+/* a janela extra nao limpa (ela so' ve as abas dela e apagaria as copias da principal). Da
+   principal, entram tambem as pastas e os numeros das abas das extras. Na duvida, guarda: errar
+   para mais so' deixa uma pasta para depois; errar para menos apaga trabalho. */
+ipcMain.handle('concurso:limparOrfaos', (_e, o) => {
+  if (ehJanelaExtra(_e)) return { sobrou: [] };
+  return concurso.limparOrfaos(somarAbasDasExtrasDoConcurso(o || {}));
+});
+function somarAbasDasExtrasDoConcurso(o) {
+  const emUso = Array.isArray(o.emUso) ? o.emUso.slice() : [];
+  const idsAtivos = Array.isArray(o.idsAtivos) ? o.idsAtivos.slice() : [];
+  const pasta = (x) => { if (typeof x === 'string' && x) emUso.push(x); };
+  const numero = (x) => { if (typeof x === 'string' && x) idsAtivos.push(x); };
+  for (const st of estadoDaJanela.values()) {
+    for (const a of (st && Array.isArray(st.abas) ? st.abas : [])) {
+      pasta(a && a.cwd);
+      for (const c of (a && Array.isArray(a.chats) ? a.chats : [])) {
+        if (!c) continue;
+        pasta(c.cwd); pasta(c.worktree); pasta(c.concurso && c.concurso.caminho);
+        numero(c.concurso && c.concurso.id);
+      }
+    }
+  }
+  return { ...o, emUso, idsAtivos };
+}
+ipcMain.handle('concurso:escolhido', (_e, o) => concurso.escolhido(o || {}));
+/* ===================== g5-tela — recursos de TELA trazidos da versão de clientes =====================
+   Três peças, cada uma num arquivo próprio (as regras e os porquês moram lá):
+     1. "Ver como ficou"  → print-pagina.js  (canal print:pagina)
+     2. Recorte de tela   → recorte-tela.js  (canais recorte:tirar e recorte:ajustes, ⌘⇧R no menu Painel)
+     3. Áudio e vídeo do Mac tocando na conversa → midia-local.js (esquema cockpit-midia://, canal midia:chave)
+   TODOS com ipcMain.handle DIRETO, fora do HANDLERS: tiram print da tela ou leem arquivo do disco, e
+   o celular não alcança nenhum deles (o web.js do celular responde com recusa educada). Além disso,
+   cada canal só atende a tela do próprio Cockpit (uma das janelas do app), nunca outro webContents. */
+const ehTelaDoCockpit = (e) => !!(e && e.sender && todasAsJanelas().some((w) => w.webContents === e.sender));
+
+/* ---- 1. "Ver como ficou": print da página LOCAL (arquivo .html da pasta do chat ou localhost) ----
+   Computador (1440) e celular (390), numa janela escondida e trancada. O mesmo print pedido duas
+   vezes ao mesmo tempo (dois cliques) vira UM print só. */
+const printPaginaMod = require('./print-pagina');
+let capturadorG5 = null;
+function capturadorDoAppG5() {
+  if (capturadorG5) return capturadorG5;
+  const { nativeImage } = require('electron');
+  capturadorG5 = printPaginaMod.criarCapturador({
+    BrowserWindow, nativeImage, home: HOME,
+    pastaPrints: () => path.join(app.getPath('userData'), 'prints'),
+    log: (onde, e) => anota(onde, e),
+    // a página vê um navegador comum, sem o "Electron/…" no nome
+    agente: String(app.userAgentFallback || '').replace(/\s(?:Electron|cockpit|Cockpit)\/\S+/g, '') || undefined,
+  });
+  return capturadorG5;
+}
+const printsEmVooG5 = new Map();
+ipcMain.handle('print:pagina', async (e, o) => {
+  if (!ehTelaDoCockpit(e)) return { ok: false, error: 'Pedido fora da tela do Cockpit.' };
+  const p = o && typeof o === 'object' ? o : {};
+  if (typeof p.cwd !== 'string' || !p.cwd || ehRemoto(p.cwd) || /^vps:/i.test(p.cwd)) return { ok: false, error: 'Chat do remoto não tira print de página deste Mac.' };
+  const tamanhos = Array.isArray(p.tamanhos) ? p.tamanhos.filter((t) => typeof t === 'string').slice(0, 2) : undefined;
+  const chave = JSON.stringify([path.resolve(p.cwd), String(p.endereco || ''), tamanhos || null]);
+  if (printsEmVooG5.has(chave)) return printsEmVooG5.get(chave);
+  const voo = Promise.resolve().then(() => capturadorDoAppG5().capturar(String(p.endereco || ''), p.cwd, { tamanhos }))
+    .finally(() => { printsEmVooG5.delete(chave); });
+  printsEmVooG5.set(chave, voo);
+  return voo;
+});
+/* fechar o app no meio de um print: a janela escondida sai junto, com o depurador solto. Ouvinte
+   À PARTE e na frente (prependListener): o before-quit de sempre (o que segura a saída até o
+   shutdown) continua o mesmo, sem nenhuma linha mudada. */
+if (typeof app.prependListener === 'function') app.prependListener('before-quit', () => { if (capturadorG5) { try { capturadorG5.encerrar(); } catch {} } });
+
+/* ---- 2. recorte de tela: ⌘⇧R (menu Painel › Recortar a tela) ----
+   O screencapture do macOS desenha a seleção; o arquivo cai em colados/ (a faxina de 7 dias do
+   limparColadosAntigos vale para ele) e a tela anexa no chat em foco. É atalho de DENTRO do app
+   (item do menu), não global: não mexe no atalho global de ditar (⌃⌥Espaço) nem no ⌘⇧D. */
+const recorteTelaMod = require('./recorte-tela');
+const recorteTela = recorteTelaMod.criarRecorte({
+  plataforma: process.platform,
+  pasta: () => path.join(app.getPath('userData'), 'colados'),
+  // pego na hora: no teste do main o child_process é de mentira e não tem execFile
+  execFile: (...a) => require('child_process').execFile(...a),
+  existe: (f) => fs.existsSync(f),
+  tamanho: (f) => fs.statSync(f).size,
+  criarPasta: (d) => fs.mkdirSync(d, { recursive: true }),
+  statusTela: () => {
+    const { systemPreferences } = require('electron');
+    return systemPreferences && systemPreferences.getMediaAccessStatus ? systemPreferences.getMediaAccessStatus('screen') : '';
+  },
+});
+ipcMain.handle('recorte:tirar', (e) => (ehTelaDoCockpit(e) ? recorteTela.tirar() : { error: 'Pedido fora da tela do Cockpit.' }));
+// "Abrir Ajustes" do recado de permissão: endereço fixo, nada vem da tela
+ipcMain.handle('recorte:ajustes', async (e) => {
+  if (!ehTelaDoCockpit(e)) return { error: 'Pedido fora da tela do Cockpit.' };
+  try { await shell.openExternal(recorteTelaMod.AJUSTES_GRAVACAO); return { ok: true }; }
+  catch (err) { return { error: String((err && err.message) || err).slice(0, 200) }; }
+});
+
+/* ---- 3. áudio e vídeo do Mac tocando dentro da conversa (cockpit-midia://) ----
+   A chave nasce a cada execução do app (nunca vai para disco) e entra no caminho de toda URL
+   cockpit-midia://arquivo/<chave>/<caminho>. O esquema só é atendido na sessão PADRÃO (a das
+   janelas do Cockpit); o navegador interno e o print moram em partições próprias, onde ele nem
+   existe. A chave só sai pelo canal midia:chave, fora do HANDLERS (o celular não tem player).
+   O registerSchemesAsPrivileged só aceita UMA chamada no app inteiro e tem de vir antes do ready:
+   se outro recurso precisar de esquema próprio, entra no MESMO array daqui. */
+const midiaLocal = require('./midia-local');
+// o registro do cockpit-midia:// vai junto com o do cockpit-mini:// (uma chamada só, mais abaixo)
+const CHAVE_MIDIA = crypto.randomBytes(32).toString('hex');
+function ligarMidiaLocal() {
+  try {
+    const { session } = require('electron');
+    const sessao = session && session.defaultSession;
+    if (!sessao || !sessao.protocol || typeof sessao.protocol.handle !== 'function') return;
+    sessao.protocol.handle(midiaLocal.ESQUEMA, midiaLocal.criarAtendente({ chave: CHAVE_MIDIA }));
+  } catch (e) { anota('midia:esquema', e); }
+}
+app.whenReady().then(ligarMidiaLocal);
+ipcMain.handle('midia:chave', (e) => {
+  try {
+    if (!ehTelaDoCockpit(e)) return null;
+    const { session } = require('electron');
+    // de novo, a sessão onde o esquema existe (a tela do Cockpit, nunca uma página de fora)
+    if (!session || !session.defaultSession || e.sender.session !== session.defaultSession) return null;
+    return CHAVE_MIDIA;
+  } catch { return null; }
+});
+/* ===================== fim g5-tela ===================== */
+/* ======================= g1-conversa — recursos da conversa =======================
+   Tudo aqui é acréscimo: nenhuma função de cima muda de comportamento quando estes recursos
+   não são usados. Todos os canais são ipcMain.handle DIRETO (fora do HANDLERS do celular):
+   fazem o Mac falar, gastam cota do Claude, gravam arquivo no Mac ou rodam JavaScript da IA.
+   1. respostas visuais: o aviso às IAs do que a tela desenha (renderer/instrucao-visual.js),
+      no --append-system-prompt do Claude (claudeStart chama juntarInstrucaoVisual) e nas
+      instruções do Codex (codexThreadParams, embrulhado logo abaixo). Ajustes › Respostas visuais
+      (cfg.respostasVisuais, ligado por padrão; só false desliga). IA de chave não recebe.
+   2. mini página (```artefato): vista nativa trancada (mini-pagina.js explica as travas).
+   3. copiar tabela da resposta para planilha (TSV + HTML só com texto).
+   4. exportar a resposta em PNG/PDF (exportar-resposta.js), em ~/Downloads/Respostas Exportadas.
+   5. ouvir a resposta com a voz do Mac (voz-resposta.js, o `say`). A leitura automática só sai
+      com alguém no Mac (tela destravada e mexendo nos últimos 3 min: powerMonitor).
+   6. sugestão do próximo passo (proximo-passo.js, o Haiku isolado), desligada por padrão. */
+const instrucaoVisual = require('./renderer/instrucao-visual');
+const vozResposta = require('./voz-resposta');
+const proximoPasso = require('./proximo-passo');
+const exportarRespostaMod = require('./exportar-resposta');
+const miniPagina = require('./mini-pagina');
+
+// 1. respostas visuais
+function respostasVisuaisAgora() {
+  let c = {};
+  try { c = loadConfig(); } catch {}
+  return instrucaoVisual.respostasVisuaisLigadas(c);
+}
+// junta o aviso ao --append-system-prompt que já existir (o do ultracode); sem ele, acrescenta um
+function juntarInstrucaoVisual(args) {
+  try {
+    if (!Array.isArray(args) || !respostasVisuaisAgora()) return args;
+    const texto = instrucaoVisual.instrucaoMotor();
+    const i = args.indexOf('--append-system-prompt');
+    if (i >= 0 && typeof args[i + 1] === 'string') args[i + 1] = args[i + 1] + '\n\n' + texto;
+    else args.push('--append-system-prompt', texto);
+  } catch (e) { anota('visual:claude', e); }
+  return args;
+}
+{
+  const paramsDoFioSemVisual = codexThreadParams;
+  codexThreadParams = function (settings, billing) {
+    const p = paramsDoFioSemVisual(settings, billing);
+    try {
+      if (p && respostasVisuaisAgora()) p.developerInstructions = String(p.developerInstructions || '') + '\n\n' + instrucaoVisual.instrucaoMotor();
+    } catch (e) { anota('visual:codex', e); }
+    return p;
+  };
+}
+
+// 2. mini página. O esquema cockpit-mini:// é registrado ANTES do ready (exigência do Electron):
+// este arquivo roda inteiro antes do app.whenReady.
+try {
+  const { protocol } = require('electron');
+  // UMA chamada só no app inteiro: cockpit-mini:// (g1-conversa) e cockpit-midia:// (g5-tela)
+  if (protocol && typeof protocol.registerSchemesAsPrivileged === 'function') protocol.registerSchemesAsPrivileged([miniPagina.privilegioDoEsquema(), midiaLocal.privilegioDoEsquema()]);
+} catch (e) { anota('mini:esquema', e); }
+let minis = null;
+function minisDoApp() {
+  if (minis) return minis;
+  const el = require('electron');
+  minis = miniPagina.criarMiniPaginas({
+    WebContentsView: el.WebContentsView, BaseWindow: el.BaseWindow, session: el.session,
+    getWindow: () => win,
+    emitir: (d) => { try { if (win && !win.isDestroyed()) win.webContents.send('mini:evento', d); } catch {} },
+    log: (onde, e) => anota(onde, e),
+    revelar: (arquivo) => { if (process.env.COCKPIT_TESTE_SEM_FINDER === '1') return; try { shell.showItemInFolder(arquivo); } catch {} },   // teste: sem abrir o Finder
+    home: HOME,
+    pastaDados: app.getPath('userData'),
+  });
+  return minis;
+}
+ipcMain.handle('mini:pedido', miniPagina.canalDoPedido({ getWindow: () => win, minis: minisDoApp }));
+// tela recarregada, janela fechada ou app saindo: a mini página não fica órfã
+function fecharMinis() { if (minis) { try { minis.fecharTodos(); } catch (e) { anota('mini:fecharTodos', e); } } }
+app.on('browser-window-created', (_e, w) => {
+  // o "win" só recebe a janela depois do new BrowserWindow: confere no próximo giro
+  setImmediate(() => {
+    if (!w || w !== win || w.isDestroyed()) return;
+    w.on('closed', fecharMinis);
+    w.webContents.on('did-start-navigation', (d, _url, mesmoDoc, principal) => {
+      const ehPrincipal = d && typeof d.isMainFrame === 'boolean' ? d.isMainFrame : principal;
+      const mesmo = d && typeof d.isSameDocument === 'boolean' ? d.isSameDocument : mesmoDoc;
+      if (ehPrincipal === false || mesmo) return;
+      fecharMinis();
+    });
+  });
+});
+app.on('will-quit', fecharMinis);
+
+// 3. copiar a tabela da resposta (TSV para o Excel/Sheets colarem em colunas, e a mesma tabela em HTML só com texto)
+ipcMain.handle('clipboard:copiarTabela', (_e, o) => {
+  const texto = o && typeof o.texto === 'string' ? o.texto.slice(0, 2 * 1024 * 1024) : '';
+  const html = o && typeof o.html === 'string' && o.html.length <= 4 * 1024 * 1024 ? o.html : '';
+  if (!texto) return { ok: false, error: 'tabela vazia' };
+  clipboard.write(html ? { text: texto, html } : { text: texto });
+  return { ok: true };
+});
+
+// 4. exportar a resposta em PNG/PDF (janela escondida e trancada, JavaScript desligado)
+let exportador = null;
+function exportadorDoApp() {
+  if (exportador) return exportador;
+  exportador = exportarRespostaMod.criarExportador({
+    BrowserWindow,
+    pastaSaida: () => path.join(HOME, 'Downloads', exportarRespostaMod.PASTA_NOME),
+    revelar: (arquivo) => { if (process.env.COCKPIT_TESTE_SEM_FINDER === '1') return; try { shell.showItemInFolder(arquivo); } catch {} },   // teste: sem abrir o Finder
+    log: (onde, e) => anota(onde, e),
+  });
+  return exportador;
+}
+ipcMain.handle('resposta:exportar', (_e, o) => exportadorDoApp().exportar(o));
+
+// 5. ouvir a resposta (voz do Mac, de graça). Um áudio por vez.
+const falador = vozResposta.criarFalador({
+  spawn: (bin, args, o) => spawnBin(bin, args, o),
+  aoAcabar: (id) => { try { enviarATodas('ouvir:fim', { id }); } catch {} },
+});
+// alguém no Mac: tela destravada e mexendo nos últimos 3 minutos
+function alguemNoMac() {
+  try { return require('electron').powerMonitor.getSystemIdleState(180) === 'active'; } catch { return false; }
+}
+let vozesCache = null;   // a lista pt-BR (o `say -v ?` não muda com o app aberto)
+function vozesDoMac() {
+  if (EH_WIN) return Promise.resolve([]);
+  if (!vozesCache) {
+    vozesCache = rodar(vozResposta.SAY_BIN, ['-v', '?'], 8000, { env: buildEnv() })
+      .then((r) => { const v = r.err ? [] : vozResposta.vozesPtBr(r.out); if (!v.length) vozesCache = null; return v; })
+      .catch(() => { vozesCache = null; return []; });
+  }
+  return vozesCache;
+}
+ipcMain.handle('ouvir:vozes', async () => {
+  const vozes = await vozesDoMac();
+  let c = {}; try { c = loadConfig(); } catch {}
+  return { vozes, escolhida: vozResposta.escolherVoz(vozes, c.vozResposta) };
+});
+// 30/11/2026: a voz clonada do ElevenLabs (voz-eleven.js). Configurada no pessoal.json → vozEleven.
+const vozEleven = require('./voz-eleven').criar({ pessoal: () => PESSOAL, home: HOME, log: (m) => anota(m) });
+const tocadorEleven = require('./voz-eleven').criarTocador({
+  voz: vozEleven, spawn: (bin, args, o) => spawnBin(bin, args, o), log: (m) => anota(m),
+  aoAcabar: (id) => { try { enviarATodas('ouvir:fim', { id }); } catch {} },
+});
+// celular: o Mac prepara o áudio e devolve o endereço; quem toca é o próprio celular
+handle('voz:estado', () => ({ eleven: vozEleven.disponivel() }));
+handle('voz:celular', (_e, o) => {
+  const d = (o && typeof o === 'object') ? o : {};
+  if (typeof d.texto !== 'string' || !d.texto.trim()) return { ok: false, error: 'Sem texto.' };
+  if (!vozEleven.disponivel()) return { ok: false, error: 'A voz do ElevenLabs não está configurada no Mac.' };
+  const fala = vozResposta.limparParaFala(d.texto.slice(0, vozResposta.MAX_ENTRADA));
+  if (!fala) return { ok: false, error: 'Não sobrou texto para ler (só código ou tabela).' };
+  const r = vozEleven.pedir(fala);
+  if (r.error) return { ok: false, error: r.error };
+  vozEleven.apelidar(d.apelido, r.pedido.id);
+  return { ok: true, url: '/voz?id=' + r.pedido.id };
+});
+ipcMain.handle('ouvir:falar', async (_e, o) => {
+  const d = (o && typeof o === 'object') ? o : {};
+  if (saindoDoApp) return { ok: false, error: 'O Cockpit está fechando.' };
+  if (typeof d.texto !== 'string' || !d.texto.trim()) return { ok: false, error: 'Sem texto.' };
+  if (d.texto.length > vozResposta.MAX_ENTRADA) d.texto = d.texto.slice(0, vozResposta.MAX_ENTRADA);
+  let c = {}; try { c = loadConfig(); } catch {}
+  if (d.auto === true) {
+    if (c.lerRespostas !== true) return { ok: false, motivo: 'desligado' };
+    if (!alguemNoMac()) return { ok: false, motivo: 'longe' };
+    if (falador.falando() || tocadorEleven.falando()) return { ok: false, motivo: 'ocupado' };   // a leitura automática não corta outra
+  }
+  // a voz clonada primeiro; se o ElevenLabs falhar antes de tocar, cai na voz do Mac
+  if (vozEleven.disponivel() && vozResposta.RE_ID.test(String(d.id || ''))) {
+    const fala = vozResposta.limparParaFala(d.texto);
+    if (!fala) return { ok: false, error: 'Não sobrou texto para ler (só código ou tabela).' };
+    falador.parar();
+    const r = await tocadorEleven.falar({ id: d.id, texto: fala });
+    if (r && r.ok) return r;
+    anota('voz eleven falhou, vai a voz do Mac: ' + ((r && r.error) || ''));
+  }
+  tocadorEleven.parar();
+  const vozes = await vozesDoMac();
+  return falador.falar({ texto: d.texto, id: d.id, voz: vozResposta.escolherVoz(vozes, c.vozResposta) });
+});
+ipcMain.handle('ouvir:parar', () => { const a = tocadorEleven.parar(); const b = falador.parar(); return { ok: true, parou: a || b }; });
+app.on('will-quit', () => { try { falador.parar(); } catch {} try { tocadorEleven.parar(); } catch {} });
+
+// 6. sugestão do próximo passo: só com a opção ligada (conferida no disco), uma por chat, até 3 juntas,
+// prazo de 15 s, falha = lista vazia. Só com o login da assinatura (nunca chave de API herdada).
+const sugestoesAtivas = new Map();   // paneId → controle do rodar
+let contaSugestao = { ok: false, ate: 0 };
+async function assinaturaParaSugestao(env, controle) {
+  if (Date.now() < contaSugestao.ate) return contaSugestao.ok;
+  const auth = await rodar(CLAUDE_BIN, ['auth', 'status'], 10000, { env, cwd: HOME, controle });
+  if (controle.cancelado) return false;
+  let conta; try { conta = JSON.parse(auth.out); } catch {}
+  const ok = !auth.err && maisDetalhes.contaDeAssinatura(conta);
+  contaSugestao = { ok, ate: Date.now() + (ok ? 10 : 2) * 60 * 1000 };
+  return ok;
+}
+function cancelarSugestao(paneId) {
+  const c = sugestoesAtivas.get(paneId);
+  if (!c) return false;
+  sugestoesAtivas.delete(paneId);
+  c.cancelado = true;
+  try { if (c.cancelar) c.cancelar(); } catch {}
+  return true;
+}
+ipcMain.handle('proximo:cancelar', (_e, o) => ({ ok: true, cancelou: cancelarSugestao(String((o && o.paneId) || '')) }));
+ipcMain.handle('proximo:sugerir', async (_e, o) => {
+  const d = (o && typeof o === 'object') ? o : {};
+  if (saindoDoApp || proximoPasso.validarEntrada(d)) return { itens: [] };
+  let c = {}; try { c = loadConfig(); } catch {}
+  if (c.sugestoesProximo !== true) return { itens: [], motivo: 'desligado' };
+  const pedido = proximoPasso.montarPedido({ pedido: d.pedido, resposta: d.resposta });
+  if (!pedido || !fs.existsSync(CLAUDE_BIN)) return { itens: [] };
+  cancelarSugestao(d.paneId);
+  if (sugestoesAtivas.size >= 3) return { itens: [] };
+  const controle = { cancelado: false };
+  sugestoesAtivas.set(d.paneId, controle);
+  try {
+    const env = maisDetalhes.ambienteDoDetalhe(buildEnv());
+    if (!(await assinaturaParaSugestao(env, controle)) || controle.cancelado) return { itens: [] };
+    const r = await rodar(CLAUDE_BIN, proximoPasso.argsDaSugestao(), proximoPasso.PRAZO_MS, { env, cwd: os.tmpdir(), entrada: pedido, controle });
+    if (controle.cancelado || r.err) return { itens: [] };
+    return { itens: proximoPasso.interpretarSaida(r.out) };
+  } catch { return { itens: [] }; }
+  finally { if (sugestoesAtivas.get(d.paneId) === controle) sugestoesAtivas.delete(d.paneId); }
+});
+/* ======================= fim do g1-conversa ======================= */
+
+/* ======================= g2-estudar — Estudar (registro, baralho, caderno) =======================
+   O pop-up do Estudar é um pane de verdade; a tela manda `estudo: true` no pane:start. O módulo estudo.js tem a
+   lógica (registro dos estudos em userData/estudos.json, baralho de cartões em userData/estudo-cartoes.json com o
+   agendador FSRS, e o caderno em .md) e recebe fs/path daqui.
+   - listar/gravar e o baralho (listar, guardar, responder) vão pelo handle(): o celular alcança (PERMITIDOS do
+     servidor-web.js), com as mesmas travas do original (só grava sessão de estudo visto nascer; teto de cartões/hora).
+   - apagar (estudo e cartão) e "Salvar no caderno" (grava arquivo no Mac e abre o Finder): ipcMain.handle direto, só o Mac.
+   - o pane do Estudar não toca o som de conclusão; as sessões dele não aparecem na lista lateral de conversas. */
+const InstrucaoEstudo = require('./renderer/instrucao-estudo');
+const estudoModulo = require('./estudo');
+const paineisDeEstudo = new Map();          // paneId → motor, dos panes do Estudar (pane:start com estudo)
+const instrucaoEstudoDoPane = new Map();    // paneId → texto da instrução do estudo (vai no sistema do Claude e do Codex)
+const sessoesDeEstudoVistas = new Set();    // números de conversa que nasceram de um pane do Estudar (o celular só grava estes)
+function lembrarSessaoDeEstudo(id) {
+  const s = String(id || '');
+  if (!s) return;
+  sessoesDeEstudoVistas.delete(s); sessoesDeEstudoVistas.add(s);
+  if (sessoesDeEstudoVistas.size > 2000) sessoesDeEstudoVistas.delete(sessoesDeEstudoVistas.values().next().value);
+}
+function estudoNoPaneStart(paneId, engine, data) {
+  if (data && data.estudo === true) {
+    paineisDeEstudo.set(paneId, engine);
+    let texto = '';
+    try { texto = InstrucaoEstudo.instrucaoEstudo(loadConfig()).slice(0, InstrucaoEstudo.LIMITES.instrucao); } catch (e) { anota('estudo: não montei a instrução:', e && e.message); }
+    if (texto) instrucaoEstudoDoPane.set(paneId, texto); else instrucaoEstudoDoPane.delete(paneId);
+  } else { paineisDeEstudo.delete(paneId); instrucaoEstudoDoPane.delete(paneId); }
+}
+function estudoNoArgsDoClaude(paneId, args) {
+  const texto = instrucaoEstudoDoPane.get(paneId);
+  if (!texto) return;
+  const i = args.indexOf('--append-system-prompt');
+  if (i >= 0 && typeof args[i + 1] === 'string') args[i + 1] += '\n\n' + texto;
+  else args.push('--append-system-prompt', texto);
+}
+function estudoNasInstrucoesDoCodex(paneId, params) {
+  const texto = instrucaoEstudoDoPane.get(paneId);
+  if (texto && params) params.developerInstructions = (params.developerInstructions ? params.developerInstructions + '\n\n' : '') + texto;
+  return params;
+}
+// o som de conclusão não toca para o estudo, e o número da conversa dele fica lembrado (trava do celular)
+{
+  const eventoDoSom = somConclusao.evento, iniciarSom = somConclusao.iniciar;
+  somConclusao.evento = (paneId, kind, data) => {
+    if (paineisDeEstudo.has(paneId)) { if (kind === 'sessao' && data && data.id) lembrarSessaoDeEstudo(data.id); return; }
+    return eventoDoSom(paneId, kind, data);
+  };
+  somConclusao.iniciar = (paneId, ...resto) => (paineisDeEstudo.has(paneId) ? undefined : iniciarSom(paneId, ...resto));
+}
+const estudos = estudoModulo.criarEstudos({ pasta: () => app.getPath('userData'), fs, path, log: (...a) => anota(...a) });
+handle('estudo:listar', (_e, o) => estudos.listarEstudos(o));
+handle('estudo:gravar', (_e, reg) => estudos.gravarEstudo(reg, souRemoto(_e) ? { aceitaSessao: (id) => sessoesDeEstudoVistas.has(String(id)) } : undefined));
+ipcMain.handle('estudo:apagar', (_e, o) => estudos.apagarEstudo(o));
+handle('cartoes:listar', () => estudos.listarCartoes());
+const limiteCartoesDoCelular = estudoModulo.criarLimitePorHora({ max: 300 });
+handle('cartoes:guardar', (_e, o) => {
+  if (!souRemoto(_e)) return estudos.guardarCartoes(o);
+  const pedidos = o && Array.isArray(o.cartoes) ? o.cartoes.length : 0;
+  if (!limiteCartoesDoCelular.cabe(pedidos)) return { ok: false, erro: 'Já foram guardados muitos cartões pelo celular na última hora. Tente de novo mais tarde, ou guarde pelo Mac.' };
+  const r = estudos.guardarCartoes(o);
+  if (r && r.ok) limiteCartoesDoCelular.registrar(r.novos);
+  return r;
+});
+handle('cartoes:responder', (_e, o) => estudos.responderCartao(o));
+ipcMain.handle('cartoes:apagar', (_e, o) => estudos.apagarCartao(o));
+ipcMain.handle('estudo:salvarNota', (_e, o) => estudoModulo.gravarNota(o, {
+  cfg: loadConfig(), home: HOME, fs, path,
+  revelar: (arquivo) => { try { shell.showItemInFolder(arquivo); } catch {} },
+  log: (...a) => anota(...a),
+}));
+/* As sessões do Estudar saem da lista lateral: quem tem o id no registro de estudos OU o título abrindo com a marca
+   do Estudar. Só as listas da tela passam por aqui; histórico, tempo e reabrir pelo id continuam achando todas. */
+function semSessoesDeEstudo(lista) {
+  if (!Array.isArray(lista)) return lista;
+  let ids = null;
+  try { ids = estudos.idsDeSessao(); } catch (e) { anota('estudos: não li o registro para a lista:', e && e.message); }
+  return lista.filter(s => !estudoModulo.ehSessaoDeEstudo(s, ids));
+}
+/* Os canais que já existiam ganham o Estudar POR CIMA (o de antes continua sendo quem responde): o handle novo chama
+   o antigo e só filtra ou completa o que sai. */
+function estudoPorCima(nome, embrulho) {
+  const antes = HANDLERS[nome];
+  if (typeof antes !== 'function') return;
+  try { if (typeof ipcMain.removeHandler === 'function') ipcMain.removeHandler(nome); handle(nome, embrulho(antes)); }
+  catch (e) { anota('estudo: não consegui ligar o Estudar em', nome, e && e.message); }
+}
+for (const nome of ['sessions:claude', 'sessions:codex', 'sessions:claudeRemoto', 'sessions:cli', 'sessions:acp']) {
+  // a resposta sai do mesmo jeito que saía (lista na hora, ou promessa): só passa pelo filtro
+  estudoPorCima(nome, (antes) => (...a) => { const r = antes(...a); return r && typeof r.then === 'function' ? r.then(semSessoesDeEstudo) : semSessoesDeEstudo(r); });
+}
+// fork do Codex feito para o Estudar ({ estudo: true }) some da lista NA HORA (o 1º envio pode falhar e o fork já existe)
+estudoPorCima('sessao:fork', (antes) => async (e, dados, ...resto) => {
+  const r = await antes(e, dados, ...resto);
+  if (dados && dados.estudo === true && r && r.id) {
+    const h = estudos.esconderSessao(String(r.id));
+    if (!h.ok) { anota('estudos: o fork', r.id, 'não foi escondido da lista:', h.erro); return { ...r, aviso: h.erro }; }
+  }
+  return r;
+});
+// o pane parou: deixa de ser "de estudo" (o mesmo pane pode voltar como chat comum)
+estudoPorCima('pane:stop', (antes) => async (e, dados, ...resto) => {
+  const r = await antes(e, dados, ...resto);
+  if (dados && dados.paneId) { paineisDeEstudo.delete(dados.paneId); instrucaoEstudoDoPane.delete(dados.paneId); }
+  return r;
+});
+/* ======================================================================================
+   g4-seguranca (21/11/2026) — trava de segurança, caixa de revisão, aprovar de longe e
+   "Planejar primeiro". Tudo que este grupo acrescenta no main mora AQUI (mais três linhas
+   marcadas com "g4-seguranca" lá em cima: no claudeStart, no pedido de permissão do Claude e no
+   do Codex, e uma no pane:send). Nada do que já existia muda de comportamento:
+   - a trava só PARA o que casa com a lista de ações perigosas (trava-perigo.js); o resto segue o
+     modo do chat (no "sem pedir permissão" continua aprovado sozinho). Chave para desligar em
+     Ajustes › Segurança (seguranca.json na pasta de dados, separado do config.json);
+   - os avisos de longe (iMessage e Telegram) nascem DESLIGADOS;
+   - os canais que fazem o Mac agir (rodar ação de robô, abrir arquivo, mandar teste) são
+     ipcMain.handle direto: o celular não alcança. O celular só VÊ a caixa (revisao:listar, sem
+     comando nem caminho) e responde o pedido de um chat pelos mesmos pane:approve / pane:plano /
+     pane:perguntas que ele já tinha, com a chave e o chat conferidos (longe:responder).
+   ====================================================================================== */
+const travaPerigo = require('./trava-perigo');
+const revisaoMod = require('./revisao');
+const avisoIMessage = require('./aviso-imessage');
+const avisoTelegram = require('./aviso-telegram');
+const aprovarLonge = require('./renderer/aprovar-longe');
+const planoPrimeiro = require('./renderer/plano-primeiro');
+
+/* ---------- os ajustes deste grupo (arquivo próprio: não briga com as gravações do config.json) ---------- */
+const SEGURANCA_PATH = () => path.join(app.getPath('userData'), 'seguranca.json');
+const SEGURANCA_PADRAO = Object.freeze({ trava: true, avisoIMessage: false, iMessageDestino: '', avisoTelegram: false, telegramPonte: '' });
+let segurancaMemo = null;
+function lerSeguranca() {
+  if (segurancaMemo) return segurancaMemo;
+  let d = {};
+  try { const j = JSON.parse(fs.readFileSync(SEGURANCA_PATH(), 'utf8')); if (j && typeof j === 'object' && !Array.isArray(j)) d = j; } catch {}
+  segurancaMemo = {
+    trava: d.trava !== false,
+    avisoIMessage: d.avisoIMessage === true,
+    iMessageDestino: typeof d.iMessageDestino === 'string' ? d.iMessageDestino.slice(0, 120) : '',
+    avisoTelegram: d.avisoTelegram === true,
+    telegramPonte: typeof d.telegramPonte === 'string' ? d.telegramPonte.slice(0, 1024) : '',
+  };
+  return segurancaMemo;
+}
+function gravarSegurancaG4(novo) {
+  const atual = lerSeguranca();
+  const n = novo && typeof novo === 'object' ? novo : {};
+  const prox = { ...atual };
+  if (typeof n.trava === 'boolean') prox.trava = n.trava;
+  if (typeof n.avisoIMessage === 'boolean') prox.avisoIMessage = n.avisoIMessage;
+  if (typeof n.iMessageDestino === 'string') prox.iMessageDestino = n.iMessageDestino.trim().slice(0, 120);
+  if (typeof n.avisoTelegram === 'boolean') prox.avisoTelegram = n.avisoTelegram;
+  if (typeof n.telegramPonte === 'string') prox.telegramPonte = n.telegramPonte.trim().slice(0, 1024);
+  if (!gravarSeguro(SEGURANCA_PATH(), JSON.stringify(prox, null, 2))) return { ok: false, error: 'Não consegui gravar o ajuste no disco.' };
+  segurancaMemo = prox;
+  return { ok: true, ...prox };
+}
+// nasce DESLIGADA: ligada, ela mudaria o "sem pedir permissão" que ele já usa. Liga em Ajustes › Entrada.
+const travaLigada = () => lerSeguranca().trava === true;
+
+/* ---------- 1. trava de segurança ---------- */
+let ultimoAvisoTravaG4 = '';
+function motivoDaTravaG4(pedido) {
+  if (!travaLigada()) return '';
+  return travaPerigo.motivoDaTrava(pedido, { home: HOME, aoAvisar: (a) => {
+    if (a === ultimoAvisoTravaG4) return;   // a mesma lista quebrada não enche o log a cada pedido
+    ultimoAvisoTravaG4 = a; anota('trava de seguranca:', a);
+  } });
+}
+// o cartão de um pedido travado: o motivo em português, nada de "sempre", Enter não aprova
+function marcarTravadoG4(dados, motivo) {
+  dados.reason = String(motivo || '');
+  dados.trava = true;
+  dados.allowAlways = false;
+  dados.semEnter = true;
+  return dados;
+}
+/* O Claude no "sem pedir permissão" não pergunta nada: quem segura a ação perigosa é um hook
+   PreToolUse que só os chats DESTE Cockpit recebem (--settings, nunca o settings.json global).
+   O hook é uma cópia do trava-perigo.js na pasta de dados, rodada pelo próprio Electron como Node
+   (não depende de Node instalado). Casou com a lista → devolve "ask" e o Claude manda o pedido
+   para o Cockpit (decision_reason_type 'hook'), que mostra o cartão Permitir/Negar.
+   O matcher deixa de fora Read, Grep, Glob e afins: só o que pode casar com a lista paga o hook. */
+const TRAVA_MATCHER = 'Bash|Edit|Write|MultiEdit|NotebookEdit|mcp__.*';
+const aspasShell = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
+function comandoDoHookG4() {
+  const dir = path.join(app.getPath('userData'), 'travas');
+  const alvo = path.join(dir, 'trava-perigo.cjs');
+  const fonte = fs.readFileSync(path.join(__dirname, 'trava-perigo.js'), 'utf8');
+  let atual = null;
+  try { atual = fs.readFileSync(alvo, 'utf8'); } catch {}
+  if (atual !== fonte) { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(alvo, fonte, { mode: 0o644 }); }
+  return 'ELECTRON_RUN_AS_NODE=1 ' + aspasShell(process.execPath) + ' ' + aspasShell(alvo) + ' --hook claude';
+}
+const hookDaTravaG4 = (cmd) => ({ matcher: TRAVA_MATCHER, hooks: [{ type: 'command', command: cmd, timeout: 10 }] });
+function settingsDaTravaClaudeG4() {
+  if (!travaLigada() || EH_WIN) return null;
+  try {
+    const out = path.join(app.getPath('userData'), 'claude-settings-trava.json');
+    fs.writeFileSync(out, JSON.stringify({ hooks: { PreToolUse: [hookDaTravaG4(comandoDoHookG4())] } }));
+    return out;
+  } catch (e) { anota('trava: nao preparei o hook do Claude:', e && e.message); return null; }
+}
+// Manual/Auto já mandam um --settings (a cópia sem o bypass): o hook entra nele, que o CLI aceita um só
+function acrescentarTravaNoSettingsG4(arquivo) {
+  if (!travaLigada() || EH_WIN || !arquivo) return;
+  try {
+    const d = JSON.parse(fs.readFileSync(arquivo, 'utf8'));
+    const hooks = d.hooks && typeof d.hooks === 'object' && !Array.isArray(d.hooks) ? d.hooks : (d.hooks = {});
+    const lista = Array.isArray(hooks.PreToolUse) ? hooks.PreToolUse : (hooks.PreToolUse = []);
+    lista.push(hookDaTravaG4(comandoDoHookG4()));
+    fs.writeFileSync(arquivo, JSON.stringify(d));
+  } catch (e) { anota('trava: nao acrescentei o hook no settings do chat:', e && e.message); }
+}
+/* O pedido de permissão do Claude (can_use_tool). Devolve true quando a trava parou o pedido e o
+   cartão travado já foi mostrado; false = segue o caminho de sempre (inclusive o aceite automático). */
+function cartaoDaTravaClaudeG4(paneId, key, m) {
+  if (!travaLigada()) return false;
+  const rq = m.request || {};
+  const doHook = rq.decision_reason_type === 'hook' && typeof rq.decision_reason === 'string'
+    && rq.decision_reason.indexOf(travaPerigo.PREFIXO_MOTIVO) >= 0 ? rq.decision_reason.slice(0, 600) : '';
+  /* no "sem pedir permissão" vale só o que o hook parou: o pedido que chega sem ele (o ajudante em
+     segundo plano, decisão de 29/09) continua aprovado sozinho, como sempre foi. Nos outros modos o
+     pedido já ia virar cartão: a lista só o marca como travado (sem "sempre"). */
+  const atual = claudePanes.get(paneId);
+  const motivo = doHook || (atual && atual.modo === 'bypass' ? '' : motivoDaTravaG4({ ferramenta: rq.tool_name || '', entrada: rq.input, cwd: claudeCwd.get(paneId) }));
+  if (!motivo) return false;
+  anota('trava de seguranca parou (claude):', paneId, rq.tool_name || '', motivo);
+  const dadosEvento = {
+    key, title: 'Claude quer usar: ' + (rq.tool_name || 'ferramenta'),
+    detail: claudeToolArg(rq.tool_name, rq.input), reason: '',
+    tool: rq.tool_name || '', mudanca: dadosDaEdicao(rq.tool_name, rq.input),
+  };
+  if (dadosEvento.mudanca && !ehRemoto(claudeCwd.get(paneId))) numerarPedidoDeEdicao(rq.tool_name, rq.input, dadosEvento.mudanca);
+  marcarTravadoG4(dadosEvento, motivo);
+  pendingApprovals.set(key, { kind: 'claude', paneId, processo: claudePanes.get(paneId), reqId: m.request_id, input: rq.input, sugestoes: null, evento: { tipo: 'approval', dados: dadosEvento } });
+  emit(paneId, 'approval', dadosEvento);
+  return true;
+}
+// nome da ferramenta MCP no pedido do Codex: o _meta não traz, só a frase "run tool \"x\""
+function ferramentaMcpDoCodexG4(params) {
+  const m = /run tool "([^"]+)"/.exec(String(params.message || ''));
+  return 'mcp__' + String(params.serverName || '') + '__' + (m ? m[1] : '');
+}
+/* Codex: os pedidos que chegam ao Cockpit (Manual, Auto) — comando e ferramenta MCP. O cartão
+   travado não tem "sempre". No "sem pedir permissão" o Codex roda com a política "never" e nada
+   chega aqui (ver o relatório: mudar isso mudaria o modo que já existe). */
+function motivoTravaCodexG4(meth, params) {
+  const p = params || {};
+  if (meth === 'item/commandExecution/requestApproval' || meth === 'execCommandApproval')
+    return motivoDaTravaG4({ ferramenta: 'shell', entrada: { command: p.command }, cwd: p.cwd });
+  if (meth === 'mcpServer/elicitation/request' && p._meta && p._meta.codex_approval_kind === 'mcp_tool_call')
+    return motivoDaTravaG4({ ferramenta: ferramentaMcpDoCodexG4(p), entrada: p._meta.tool_params || {} });
+  return '';
+}
+function marcarCartaoCodexG4(meth, dadosEvento, motivo) {
+  if (!motivo || !dadosEvento) return;
+  anota('trava de seguranca parou (codex):', meth, motivo);
+  if (meth === 'mcpServer/elicitation/request') { dadosEvento.message = motivo + '\n\n' + (dadosEvento.message || ''); dadosEvento.trava = true; return; }
+  marcarTravadoG4(dadosEvento, motivo);
+}
+ipcMain.handle('seguranca:ler', (e) => {
+  if (souRemoto(e)) return {};
+  const s = lerSeguranca();
+  return { ...s, lista: travaPerigo.arquivoDaLista(HOME), telegramPasta: avisoTelegram.pastaDaPonte(s, HOME), celular: !!linkDoCelularG4() };
+});
+ipcMain.handle('seguranca:gravar', (e, novo) => {
+  if (souRemoto(e)) return { ok: false };
+  return gravarSegurancaG4(novo);
+});
+/* "Abrir a lista": sem a lista no disco, grava a padrão (a mesma que vale em memória) e abre no
+   editor do Mac. Editar à mão vale na hora (a trava relê pela data do arquivo). */
+ipcMain.handle('trava:abrirLista', async (e) => {
+  if (souRemoto(e)) return { ok: false };
+  const arq = travaPerigo.arquivoDaLista(HOME);
+  try {
+    if (!fs.existsSync(arq)) {
+      fs.mkdirSync(path.dirname(arq), { recursive: true });
+      fs.writeFileSync(arq, JSON.stringify(travaPerigo.LISTA_PADRAO, null, 2) + '\n', { flag: 'wx' });
+    }
+    const erro = await shell.openPath(arq);
+    return erro ? { ok: false, error: String(erro), arquivo: arq } : { ok: true, arquivo: arq };
+  } catch (err) { return { ok: false, error: String((err && err.message) || err).slice(0, 200), arquivo: arq }; }
+});
+// conferir um comando contra a lista (o "Testar" dos Ajustes): só texto, nada roda
+ipcMain.handle('trava:conferir', (e, o) => {
+  if (souRemoto(e)) return { motivo: '' };
+  const cmd = String((o && o.comando) || '').slice(0, 4000);
+  if (!cmd.trim()) return { motivo: '' };
+  return { motivo: travaPerigo.motivoDaTrava({ ferramenta: 'Bash', entrada: { command: cmd }, cwd: HOME }, { home: HOME }) || '' };
+});
+
+/* ---------- 2. caixa de revisão ----------
+   O que os robôs produziram ou onde falharam (revisao.js explica as fontes e as travas). A pasta
+   aberta é ~/.cockpit/revisao/ (fixa: robô em Python ou shell sabe onde gravar sem perguntar). */
+const PASTA_REVISAO = () => path.join(HOME, '.cockpit', 'revisao');
+const revisaoSimulados = [];   // teste: as ações que TERIAM rodado (nada roda de verdade)
+function executarRevisao(bin, args, o) {
+  if (process.env.COCKPIT_REVISAO_SIMULADO === '1') {
+    revisaoSimulados.push({ bin, args: args.slice(), cwd: o.cwd });
+    return Promise.resolve({ codigo: 0, stdout: 'simulado: nada rodou', stderr: '' });
+  }
+  return new Promise((res) => {
+    try {
+      // execFile: lista de argumentos, sem shell — texto nenhum do item vira comando
+      require('child_process').execFile(bin, args, { cwd: o.cwd, env: buildEnv(), timeout: o.timeout, maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) => {
+        res({ codigo: err ? (typeof err.code === 'number' ? err.code : null) : 0, sinal: (err && err.signal) || '', stdout: String(stdout || ''), stderr: String(stderr || ''),
+          erro: err && typeof err.code !== 'number' && !err.signal ? String(err.message || err) : '' });
+      });
+    } catch (e) { res({ codigo: null, stdout: '', stderr: '', erro: String((e && e.message) || e) }); }
+  });
+}
+const caixaRevisao = revisaoMod.criarCaixa({
+  fs, path, pasta: PASTA_REVISAO, casa: HOME,
+  executar: executarRevisao,
+  lerSqlite: null,   // o adaptador do robô do canal da referência fica quieto aqui
+  // a mesma trava dos chats: o argv vira o "comando de terminal" que ela já sabe conferir
+  motivoDaTrava: (argv, cwd) => motivoDaTravaG4({ ferramenta: 'Bash', entrada: { command: argv }, cwd }),
+  // o "Permitir sempre para este robô" mora na pasta de dados, fora da pasta aberta
+  arquivoPermitidos: () => path.join(app.getPath('userData'), 'revisao-permitidos.json'),
+  lerRotinas: async () => {
+    if (process.platform !== 'darwin' || !HANDLERS['rotinas:listar']) return [];
+    const r = await HANDLERS['rotinas:listar'](null, {});
+    return (r && Array.isArray(r.itens)) ? r.itens : [];
+  },
+  logDaRotina: () => '',
+});
+let revisaoVigia = null, revisaoAvisoMudou = null;
+function revisaoVigiar() {
+  if (revisaoVigia) return;
+  try {
+    revisaoVigia = fs.watch(PASTA_REVISAO(), { persistent: false }, () => {
+      clearTimeout(revisaoAvisoMudou);
+      revisaoAvisoMudou = setTimeout(() => { try { enviarATodas('revisao:mudou'); } catch {} }, 800);
+    });
+    if (revisaoVigia && typeof revisaoVigia.on === 'function') revisaoVigia.on('error', () => {});
+  } catch { revisaoVigia = null; }
+}
+/* o celular só VÊ: sai o comando, o caminho dos arquivos, a pasta e o log */
+function revisaoParaCelular(r) {
+  if (!r || !Array.isArray(r.itens)) return r;
+  return { itens: r.itens.map((it) => ({
+    chave: it.chave, fonte: it.fonte, id: it.id, origem: it.origem, titulo: it.titulo, resumo: it.resumo, quando: it.quando, link: it.link,
+    arquivos: it.arquivos.map((a) => ({ indice: a.indice, nome: a.nome, imagem: a.imagem, existe: a.existe })),
+    acoes: it.acoes.map((a) => ({ indice: a.indice, rotulo: a.rotulo })),
+    soVer: true,
+  })), defeituosos: (r.defeituosos || []).length ? [{ nome: '', erro: r.defeituosos.length + ' com defeito' }] : [] };
+}
+let revisaoEmVoo = null;   // tela + celular pedindo juntos: uma leitura só
+handle('revisao:listar', async (e) => {
+  if (!revisaoEmVoo) {
+    revisaoEmVoo = (async () => {
+      try { const r = await caixaRevisao.listar(); revisaoVigiar(); return r; }
+      catch (err) { return { itens: [], defeituosos: [], error: String((err && err.message) || err).slice(0, 200) }; }
+    })().finally(() => { revisaoEmVoo = null; });
+  }
+  const r = await revisaoEmVoo;
+  return souRemoto(e) ? revisaoParaCelular(r) : r;
+});
+ipcMain.handle('revisao:acao', async (e, o) => {
+  if (souRemoto(e)) return { erro: 'Só no Mac.' };
+  const p = o && typeof o === 'object' ? o : {};
+  try {
+    return await caixaRevisao.acao({ chave: String(p.chave || ''), indice: p.indice, texto: typeof p.texto === 'string' ? p.texto : '',
+      confirmado: p.confirmado === true, assinatura: p.assinatura, permitirSempre: p.permitirSempre === true });
+  } catch (err) { return { erro: String((err && err.message) || err).slice(0, 200) }; }
+});
+ipcMain.handle('revisao:concluir', async (e, o) => {
+  if (souRemoto(e)) return { erro: 'Só no Mac.' };
+  const p = o && typeof o === 'object' ? o : {};
+  return caixaRevisao.concluir({ chave: String(p.chave || ''), como: p.como });
+});
+const REVISAO_TETO_IMAGEM = 40 * 1024 * 1024;
+function imagemDaRevisao(o, miniatura) {
+  const a = caixaRevisao.arquivoDe({ chave: String((o && o.chave) || ''), indice: o && o.indice });
+  if (a.erro) return Promise.resolve({ erro: a.erro });
+  if (!a.imagem) return Promise.resolve({ erro: 'não é uma imagem' });
+  let real;
+  try { real = fs.realpathSync(a.caminho); const st = fs.statSync(real); if (!st.isFile() || st.size > REVISAO_TETO_IMAGEM) return Promise.resolve({ erro: 'imagem grande demais ou inválida' }); }
+  catch { return Promise.resolve({ erro: 'não achei a imagem' }); }
+  const { nativeImage } = require('electron');
+  const viraDados = (img) => {
+    if (!img || img.isEmpty()) return { erro: 'não consegui ler a imagem' };
+    const { width } = img.getSize();
+    const teto = miniatura ? 320 : 2400;
+    return { dados: (width > teto ? img.resize({ width: teto, quality: 'good' }) : img).toDataURL() };
+  };
+  if (miniatura && typeof nativeImage.createThumbnailFromPath === 'function') {
+    return nativeImage.createThumbnailFromPath(real, { width: 320, height: 320 }).then(viraDados).catch(() => viraDados(nativeImage.createFromPath(real)));
+  }
+  try { return Promise.resolve(viraDados(nativeImage.createFromPath(real))); } catch { return Promise.resolve({ erro: 'não consegui ler a imagem' }); }
+}
+ipcMain.handle('revisao:miniatura', (e, o) => (souRemoto(e) ? { erro: 'Só no Mac.' } : imagemDaRevisao(o, true)));
+ipcMain.handle('revisao:imagem', (e, o) => (souRemoto(e) ? { erro: 'Só no Mac.' } : imagemDaRevisao(o, false)));
+// abrir o arquivo do item: só se existir, pelo mesmo "abrir com cuidado" do resto do app (pergunta antes de abrir o que roda código)
+ipcMain.handle('revisao:abrir', async (e, o) => {
+  if (souRemoto(e)) return { error: 'Só no Mac.' };
+  const a = caixaRevisao.arquivoDe({ chave: String((o && o.chave) || ''), indice: o && o.indice });
+  if (a.erro) return { error: a.erro };
+  try { const erro = await abrirComCuidado(a.caminho); return erro ? { error: String(erro) } : { ok: true }; }
+  catch (err) { return { error: String((err && err.message) || err).slice(0, 200) }; }
+});
+ipcMain.handle('revisao:link', async (e, o) => {
+  if (souRemoto(e)) return { error: 'Só no Mac.' };
+  const l = caixaRevisao.linkDe({ chave: String((o && o.chave) || '') });
+  if (l.erro) return { error: l.erro };
+  try { await shell.openExternal(l.link); return { ok: true }; } catch (err) { return { error: String((err && err.message) || err).slice(0, 200) }; }
+});
+ipcMain.handle('revisao:abrirPasta', async (e) => {
+  if (souRemoto(e)) return { error: 'Só no Mac.' };
+  try { fs.mkdirSync(PASTA_REVISAO(), { recursive: true }); const erro = await shell.openPath(PASTA_REVISAO()); return erro ? { error: String(erro) } : { ok: true }; }
+  catch (err) { return { error: String((err && err.message) || err).slice(0, 200) }; }
+});
+
+/* ---------- 3. aprovar de longe ----------
+   A tela do Mac manda um retrato pequeno dos chats (longe:retrato: quem espera você, quem
+   trabalha, quem ficou pronto). Com ele longe do Mac (janela sem foco, tela bloqueada, Mac
+   dormindo ou parado há 3 min), um chat esperando há 2 min vira aviso no iMessage e/ou no
+   Telegram, com o link que abre no celular o chat certo e o cartão do pedido (aviso-imessage.js
+   tem as regras e o antispam: um aviso por pedido, no máximo 6 por hora). */
+const RE_ID_LONGE = /^[A-Za-z0-9_-]{1,80}$/;
+const NOME_IA_G4 = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', grok: 'Grok', acp: 'Agente' };
+const nomeIAG4 = (e) => NOME_IA_G4[e] || 'IA';
+// 'parado' não vira aviso: só dá ao longe:ver o nome e a conversa de um chat que não está esperando nada
+function retratoVazioG4() { return { grupos: [{ id: 'espera', itens: [] }, { id: 'ocupado', itens: [] }, { id: 'pronta', itens: [] }, { id: 'parado', itens: [] }], vivos: [] }; }
+let retratoLonge = retratoVazioG4();
+const linhaG4 = (s, n) => String(s == null ? '' : s).replace(/[\u0000-\u001f\u007f]+/g, ' ').slice(0, n);
+function normalizarRetratoG4(r) {
+  const out = retratoVazioG4();
+  const grupos = r && Array.isArray(r.grupos) ? r.grupos : [];
+  for (const g of out.grupos) {
+    const veio = grupos.find((x) => x && x.id === g.id);
+    for (const it of (veio && Array.isArray(veio.itens) ? veio.itens : []).slice(0, 60)) {
+      if (!it || !RE_ID_LONGE.test(String(it.id || ''))) continue;
+      const item = { id: String(it.id), engine: linhaG4(it.engine, 20), titulo: linhaG4(it.titulo, 200), sessao: linhaG4(it.sessao, 120), cwd: linhaG4(it.cwd, 1024),
+        desde: Number.isFinite(it.desde) ? it.desde : 0, voltaDoPlano: linhaG4(it.voltaDoPlano, 20) };
+      if (it.pedido && typeof it.pedido === 'object' && /^[A-Za-z0-9_.:-]{1,200}$/.test(String(it.pedido.key || ''))) {
+        item.pedido = { key: String(it.pedido.key), tipo: linhaG4(it.pedido.tipo, 20) || 'permissao', desde: Number.isFinite(it.pedido.desde) ? it.pedido.desde : 0 };
+      }
+      g.itens.push(item);
+    }
+  }
+  out.vivos = (r && Array.isArray(r.vivos) ? r.vivos : []).map(String).filter((x) => RE_ID_LONGE.test(x)).slice(0, 200);
+  return out;
+}
+ipcMain.handle('longe:retrato', (e, r) => {
+  if (souRemoto(e) || (win && e && e.sender && e.sender !== win.webContents)) return { ok: true, ignorado: true };   // só a janela principal
+  retratoLonge = normalizarRetratoG4(r);
+  olharAvisosLonge();
+  return { ok: true };
+});
+const linkDoCelularG4 = () => (web && /^https?:\/\//.test(String(web.endereco || '')) ? web.endereco : '');
+function pedidoGuardadoG4(paneId, key) {
+  const a = key ? pendingApprovals.get(key) : null;
+  if (!a || a.paneId !== paneId || (/^claude(?:-|$)/.test(a.kind) && !pedidoClaudeAtual(a))) return null;
+  return a;
+}
+function comODoPedidoG4(item) {
+  const p = item && item.pedido;
+  if (!p) return item;
+  const a = pedidoGuardadoG4(item.id, p.key);
+  const d = (a && a.evento && a.evento.dados) || {};
+  const tipo = d.trava === true ? 'trava' : p.tipo;
+  return { ...item, pedido: { ...p, tipo, title: String(d.title || ''), detail: String(d.detail || ''), tool: String(d.tool || ''), reason: String(d.reason || ''), trava: d.trava === true } };
+}
+function retratoComPedidosG4() {
+  return { ...retratoLonge, grupos: retratoLonge.grupos.map((g) => (g.id === 'espera' ? { ...g, itens: g.itens.map(comODoPedidoG4) } : g)) };
+}
+function enviarIMessageG4(destino, texto) {
+  if (process.env.COCKPIT_IMESSAGE_SIMULADO === '1') { anota('iMessage (simulado):', String(texto).slice(0, 200)); return Promise.resolve(); }
+  return new Promise((ok, falha) => {
+    require('child_process').execFile('/usr/bin/osascript', avisoIMessage.argsOsascript(destino, texto), { timeout: 15000 }, (err, _out, stderr) => {
+      if (!err) return ok();
+      falha(new Error(avisoIMessage.motivoDaFalha({ stderr: String(stderr || ''), message: err.message })));
+    });
+  });
+}
+const pastaTelegramG4 = () => avisoTelegram.pastaDaPonte(lerSeguranca(), HOME);
+function enviarTelegramG4(texto) {
+  if (process.env.COCKPIT_TELEGRAM_SIMULADO === '1') { anota('Telegram (simulado):', String(texto).slice(0, 200)); return Promise.resolve(); }
+  return new Promise((ok, falha) => {
+    const pasta = pastaTelegramG4();
+    try { avisoTelegram.escreverAviso(pasta, texto); ok(); }
+    catch (e) { falha(new Error(avisoTelegram.motivoDaFalha(e, avisoTelegram.estadoDaPonte(pasta)))); }
+  });
+}
+let falhaIMessageEmG4 = 0, falhaTelegramEmG4 = 0;
+const AVISOS_LONGE_PATH = () => path.join(app.getPath('userData'), 'avisos-longe.json');
+const avisosLonge = avisoIMessage.criarAvisos({
+  enviar: enviarIMessageG4,
+  enviarTelegram: enviarTelegramG4,
+  maquina: 'Mac',
+  nomeIA: nomeIAG4,
+  registrar: anota,
+  lerEstado: () => { try { return JSON.parse(fs.readFileSync(AVISOS_LONGE_PATH(), 'utf8')); } catch { return null; } },
+  gravarEstado: (estado) => gravarSeguro(AVISOS_LONGE_PATH(), JSON.stringify(estado)),
+  // falhou: um recado discreto na tela (no máximo um a cada 30 min por canal) e uma linha no log
+  aoFalhar: (e, canal) => {
+    const tg = canal === 'telegram';
+    anota((tg ? 'Telegram' : 'iMessage') + ' nao saiu:', e && e.message);
+    if (Date.now() - (tg ? falhaTelegramEmG4 : falhaIMessageEmG4) < 30 * 60 * 1000) return;
+    if (tg) falhaTelegramEmG4 = Date.now(); else falhaIMessageEmG4 = Date.now();
+    const texto = tg ? 'Não consegui avisar no Telegram: ' + ((e && e.message) || 'a ponte recusou') + '.'
+      : 'Não consegui avisar no iPhone: ' + ((e && e.message) || 'o Mensagens recusou') + '.';
+    try { if (janelaViva(win)) win.webContents.send('seguranca:recado', { texto }); } catch {}
+  },
+});
+let presencaG4 = null;
+function presencaDoMacG4() {
+  if (presencaG4) return presencaG4;
+  let pm = null;
+  try { pm = require('electron').powerMonitor; } catch { pm = null; }
+  if (!pm || typeof pm.on !== 'function') return null;
+  presencaG4 = avisoIMessage.criarPresenca(pm, { aoMudar: (m) => { if (m) olharAvisosLonge(); } });
+  return presencaG4;
+}
+function olharAvisosLonge() {
+  try {
+    const s = lerSeguranca();
+    if (!s.avisoIMessage && !s.avisoTelegram) return;
+    const focado = todasAsJanelas().some((w) => { try { return w.isFocused() && !w.isMinimized() && w.isVisible(); } catch { return false; } });
+    const pres = (appProntoG4() && presencaDoMacG4()) ? presencaG4.estado() : { longe: false, ultimoToque: null };
+    avisosLonge.observar(retratoComPedidosG4(), { ligado: s.avisoIMessage && process.platform === 'darwin', focado, longe: pres.longe, ultimoToque: pres.ultimoToque,
+      destino: s.iMessageDestino, telegram: s.avisoTelegram, link: linkDoCelularG4() });
+  } catch (e) { anota('aviso de longe:', e); }
+}
+const appProntoG4 = () => { try { return typeof app.isReady === 'function' && app.isReady(); } catch { return false; } };
+app.whenReady().then(() => {
+  try { presencaDoMacG4(); } catch {}
+  // a espera de 2 min anda com o relógio, não só com mudança na tela
+  const t = setInterval(olharAvisosLonge, 20000);
+  if (t && t.unref) t.unref();
+});
+/* "Mandar teste": o destino sai do ajuste gravado, nunca do pedido (ninguém usa este canal para
+   mandar mensagem a outra pessoa). Só a janela do Mac. */
+ipcMain.handle('imessage:teste', async (e) => {
+  if (souRemoto(e)) return { ok: false };
+  if (process.platform !== 'darwin') return { ok: false, error: 'O iMessage só existe no Mac.' };
+  return avisosLonge.testar({ destino: lerSeguranca().iMessageDestino, link: linkDoCelularG4() });
+});
+function estadoTelegramG4() {
+  const pasta = pastaTelegramG4();
+  return { pasta, ...avisoTelegram.estadoDaPonte(pasta), celular: !!linkDoCelularG4() };
+}
+ipcMain.handle('telegram:estado', (e) => (souRemoto(e) ? {} : estadoTelegramG4()));
+ipcMain.handle('telegram:teste', async (e) => {
+  if (souRemoto(e)) return { ok: false };
+  const st = estadoTelegramG4();
+  if (!st.existe && process.env.COCKPIT_TELEGRAM_SIMULADO !== '1') return { ok: false, error: avisoTelegram.motivoDaFalha(null, st), ...st };
+  const r = await avisosLonge.testarTelegram({ link: linkDoCelularG4() });
+  return { ...r, ...st };
+});
+/* longe:ver e longe:responder vão ao celular (handle + lista PERMITIDOS do servidor-web.js, com a
+   senha e a sessão de sempre). O celular já respondia pedidos pelo pane:approve / pane:plano /
+   pane:perguntas; estes dois só deixam ele achar e responder o pedido de um chat que roda NO MAC.
+   Nada novo fica alcançável: ver é só leitura; responder passa pelos mesmos handlers, com a chave
+   E o chat conferidos aqui (pedidoGuardadoG4). */
+function chatNoRetratoG4(paneId) {
+  for (const g of retratoLonge.grupos) for (const it of g.itens) if (it.id === paneId) return it;
+  return null;
+}
+function cartaoDoPedidoG4(a, key) {
+  const ev = a.evento || {};
+  const d = ev.dados || {};
+  const base = { key, title: String(d.title || '').slice(0, 300), detail: avisoIMessage.mascararSegredos(String(d.detail || '').slice(0, 4000)),
+    tool: String(d.tool || '').slice(0, 120), reason: String(d.reason || '').slice(0, 400), trava: d.trava === true, pode: [] };
+  if (ev.tipo === 'approval') return { ...base, tipo: d.trava === true ? 'trava' : 'permissao', pode: ['permitir', 'negar'] };
+  if (a.kind === 'claude-plano') {
+    const plano = a.input && typeof a.input.plan === 'string' ? a.input.plan.slice(0, 20000) : '';
+    return { ...base, tipo: 'plano', plano, pode: ['executar'] };
+  }
+  if (a.kind === 'claude-perguntas') {
+    const qs = (a.input && Array.isArray(a.input.questions) ? a.input.questions : []).slice(0, 6).map((q) => ({
+      pergunta: String((q && q.question) || '').slice(0, 400), multipla: !!(q && q.multiSelect),
+      opcoes: (q && Array.isArray(q.options) ? q.options : []).slice(0, 8).map((o) => ({ label: String((o && o.label) || '').slice(0, 120), descricao: String((o && o.description) || '').slice(0, 200) })).filter((o) => o.label),
+    })).filter((q) => q.pergunta);
+    return { ...base, tipo: 'pergunta', perguntas: qs, pode: qs.length && qs.every((q) => q.opcoes.length) ? ['responder'] : [] };
+  }
+  return { ...base, tipo: 'pergunta', pode: [] };
+}
+function cartaoDeLongeG4(paneId, it, pedidoDoLink) {
+  const doRetrato = it && it.pedido;
+  for (const k of [pedidoDoLink, doRetrato && doRetrato.key]) {
+    const a = k && pedidoGuardadoG4(paneId, k);
+    if (a && a.evento) return cartaoDoPedidoG4(a, k);
+  }
+  for (const [k, a] of pendingApprovals) {
+    if (a && a.paneId === paneId && a.evento && pedidoGuardadoG4(paneId, k)) return cartaoDoPedidoG4(a, k);
+  }
+  return null;
+}
+handle('longe:ver', (_e, arg) => {
+  const paneId = String((arg && arg.paneId) || '');
+  const pedido = typeof (arg && arg.pedido) === 'string' ? arg.pedido.slice(0, 200) : '';
+  if (!RE_ID_LONGE.test(paneId)) return { existe: false };
+  const it = chatNoRetratoG4(paneId);
+  if (!it && !retratoLonge.vivos.includes(paneId)) return { existe: false };
+  const x = it || {};
+  return { existe: true, paneId, engine: x.engine || '', ia: nomeIAG4(x.engine), titulo: x.titulo || '', sessao: x.sessao || '',
+    cwd: x.cwd || '', cartao: cartaoDeLongeG4(paneId, x, pedido) };
+});
+handle('longe:responder', async (e, arg) => {
+  const paneId = String((arg && arg.paneId) || '');
+  const key = String((arg && arg.key) || '');
+  const acao = String((arg && arg.acao) || '');
+  if (!RE_ID_LONGE.test(paneId) || !key) return { ok: false, resolvido: true, error: 'Esse pedido já foi resolvido.' };
+  const a = pedidoGuardadoG4(paneId, key);
+  if (!a) return { ok: false, resolvido: true, error: 'Esse pedido já foi resolvido.' };
+  const tipo = a.evento && a.evento.tipo;
+  if (tipo === 'approval' && (acao === 'permitir' || acao === 'negar')) {
+    const ok = await HANDLERS['pane:approve'](e, { key, allow: acao === 'permitir', paneId });
+    if (ok) emit(paneId, 'pedido-respondido', { key, allow: acao === 'permitir' });   // a tela do Mac tira o cartão
+    return ok ? { ok: true } : { ok: false, error: 'A resposta não chegou ao chat. Tente de novo.' };
+  }
+  if (a.kind === 'claude-plano' && acao === 'executar') {
+    const st = claudePanes.get(paneId);
+    const daTela = (chatNoRetratoG4(paneId) || {}).voltaDoPlano;
+    const modo = planoDaVezG4.get(paneId)
+      || (st && st.modo && st.modo !== 'plan' ? st.modo : (daTela && daTela !== 'plan' && CLAUDE_MODE[daTela] ? daTela : 'bypass'));
+    const r = await HANDLERS['pane:plano'](e, { key, paneId, aprovar: true, modo });
+    if (r && r.ok) { planoDaVezG4.delete(paneId); emit(paneId, 'plano-aprovado', { key, modo }); }
+    return r && r.ok ? { ok: true } : { ok: false, error: (r && r.error) || 'A resposta não chegou ao chat.' };
+  }
+  if (a.kind === 'claude-perguntas' && acao === 'responder') {
+    const r = await HANDLERS['pane:perguntas'](e, { key, paneId, answers: arg && arg.respostas });
+    if (r && r.ok) emit(paneId, 'pedido-respondido', { key, perguntas: true });
+    return r && r.ok ? { ok: true } : { ok: false, error: (r && r.error) || 'A resposta não chegou ao chat.' };
+  }
+  return { ok: false, error: 'Esse pedido se responde no Mac.' };
+});
+
+/* ---------- 4. "Planejar primeiro" ----------
+   No Claude, a mensagem marcada (⌥↩ ou a dica "Planejar primeiro?") vai no modo Plano SÓ desta
+   vez, sem trocar o modo do chat nem reiniciar o motor: o pedido de controle set_permission_mode
+   sai antes da mensagem (o CLI lê o stdin em ordem). Enquanto planeja, o motor fica em 'plan':
+   nada é aprovado sozinho. A próxima mensagem sem a marca devolve o modo do chat, se o plano não
+   foi aprovado antes (o pane:plano já devolve o modo quando ele aperta Executar). */
+const planoDaVezG4 = new Map();   // paneId -> modo do chat antes do plano da vez
+function modoDaVezClaudeG4(paneId, planejar) {
+  const st = claudePanes.get(paneId);
+  if (!st || !st.proc) return;
+  let alvo = '';
+  if (planejar && st.modo !== 'plan') { planoDaVezG4.set(paneId, st.modo || 'bypass'); st.modo = 'plan'; alvo = 'plan'; }
+  else if (!planejar && planoDaVezG4.has(paneId)) {
+    const antes = planoDaVezG4.get(paneId); planoDaVezG4.delete(paneId);
+    if (st.modo === 'plan') { st.modo = antes; alvo = CLAUDE_MODE[antes] || 'bypassPermissions'; }
+  }
+  if (!alvo) return;
+  const ok = escreverClaude(paneId, { type: 'control_request', request_id: 'g4-modo-' + crypto.randomUUID(), request: { subtype: 'set_permission_mode', mode: alvo } });
+  if (!ok && alvo === 'plan') { st.modo = planoDaVezG4.get(paneId) || st.modo; planoDaVezG4.delete(paneId); }
+}
+/* o plano aprovado fica guardado na pasta do projeto, em `.cockpit/planos/AAAA-MM-DD HHMM <Título>.md`.
+   Só no Mac e só em pasta deste Mac. Nunca escreve por cima de outro plano. A pasta .cockpit ganha
+   um .gitignore: o plano é anotação, não muda o git do projeto. */
+ipcMain.handle('plano:guardar', async (e, o = {}) => {
+  if (souRemoto(e)) return { ok: false };
+  const op = o && typeof o === 'object' ? o : {};
+  const cwd = typeof op.cwd === 'string' ? op.cwd : '';
+  const texto = typeof op.texto === 'string' ? op.texto.slice(0, 200000) : '';
+  if (!texto.trim() || !cwd || !path.isAbsolute(cwd) || ehRemoto(cwd)) return { ok: false };
+  try {
+    if (!fs.statSync(cwd).isDirectory()) return { ok: false };
+    const raizCockpit = path.join(cwd, '.cockpit');
+    const pasta = path.join(raizCockpit, 'planos');
+    fs.mkdirSync(pasta, { recursive: true });
+    const ignorar = path.join(raizCockpit, '.gitignore');
+    if (!fs.existsSync(ignorar)) { try { fs.writeFileSync(ignorar, '# anotações do Cockpit (planos aprovados): fora do git\n*\n'); } catch {} }
+    const quando = new Date();
+    const nome = planoPrimeiro.nomeLivre(planoPrimeiro.nomeDoArquivo(texto, quando), (n) => fs.existsSync(path.join(pasta, n)));
+    const caminho = path.join(pasta, nome);
+    fs.writeFileSync(caminho, planoPrimeiro.conteudoDoArquivo({ texto, quando, motor: String(op.motor || '') }), { flag: 'wx' });
+    return { ok: true, caminho };
+  } catch (err) {
+    anota('plano: nao guardei o arquivo:', (err && err.code) || (err && err.message));
+    return { ok: false };
+  }
+});
+/* ==================================== fim do g4-seguranca ==================================== */
+/* =====================================================================================
+   g6-automacao — recursos trazidos da versão para clientes (21/11/2026)
+   Só ACRESCENTA: nada do que já existia acima muda de comportamento. Os ganchos de uma linha
+   espalhados pelo arquivo (marcados "g6-automacao") chamam as funções daqui.
+     1. Rotinas criadas pelo Cockpit (rotinas-cockpit.js + rotina-robo.js) e o painel dos
+        funcionários (funcionarios.js). A lista e o disparo de sempre (rotinas:listar e
+        rotinas:disparar) ficam como estão; aqui só entram os canais novos.
+     2. Modelo reserva (modelo-reserva.js) e o limite de uso lido na nota (quedas.js).
+     3. Conectores por aba (conectores-aba.js) e o diagnóstico do conector (mcp-diagnostico.js).
+     4. Continuar no Terminal (continuar-terminal.js).
+     5. Link cockpit:// e pasta solta no ícone do Dock (link-cockpit.js).
+     6. Contas guardadas cifradas no Chaveiro (contas-guardadas.js), só se ele ligar nos Ajustes.
+   Regra de segurança: todo canal que executa comando, abre janela/Terminal, mexe no launchd ou
+   no Chaveiro entra por ipcMain.handle DIRETO (só o Mac), nunca pelo handle() do Wi-Fi.
+   ===================================================================================== */
+const g6Mod = (nome) => require('./' + nome);
+const g6Erro = (e) => String((e && e.message) || e).slice(0, 200);
+
+/* ---------------------------------------------------------------- 2. modelo reserva */
+function g6CadeiaReserva(opts, provedor) {
+  try {
+    if (!opts || !opts.model || provedor || ehRemoto(opts.cwd)) return '';
+    const mr = g6Mod('modelo-reserva');
+    const cfgR = loadConfig();
+    if (!mr.reservaLigada(cfgR)) return '';
+    return mr.cadeiaClaude(opts.model, lerCatalogo(), cfgR).join(',');
+  } catch (e) { anota('modelo reserva:', g6Erro(e)); return ''; }
+}
+function g6AvisarReserva(paneId, m) {
+  try {
+    if (m.parent_tool_use_id) return;   // agente de dentro não conta
+    const mr = g6Mod('modelo-reserva');
+    const cat = lerCatalogo();
+    emit(paneId, 'reserva', { texto: mr.avisoReserva(mr.nomeCurto(m.original_model, cat, 'claude'),
+      mr.nomeCurto(m.fallback_model, cat, 'claude'), mr.tipoDoGatilhoClaude(m.trigger)) });
+  } catch (e) { anota('modelo reserva (aviso):', g6Erro(e)); }
+}
+/* quedas.js: a nota vermelha de limite de uso ganha { limite: { ms, quando, texto } }. Quem decide
+   esperar e mandar "continue" é a tela (renderer/automacao.js), e só quando a troca de conta
+   automática não resolveu. Só limite da CONTA (conversa cheia e afins ficam de fora). */
+function g6LimiteNaNota(data) {
+  try {
+    const lim = g6Mod('quedas').limiteDeConta(data.text);
+    return lim ? { ...data, limite: lim } : data;
+  } catch { return data; }
+}
+
+/* ---------------------------------------------------------------- 3. conectores por aba
+   A escolha mora em cfg.conectoresPorPasta = { [pasta da aba]: { desligados: [...] } }. O chat
+   pega a escolha da pasta da aba que contém a pasta dele (a chave mais comprida que casa). */
+function g6DesligadosDaPasta(cwd) {
+  try {
+    const mapa = loadConfig().conectoresPorPasta;
+    if (!mapa || typeof mapa !== 'object' || typeof cwd !== 'string' || !cwd || ehRemoto(cwd)) return [];
+    let melhor = '';
+    for (const k of Object.keys(mapa)) if ((cwd === k || cwd.startsWith(k.replace(/\/+$/, '') + '/')) && k.length > melhor.length) melhor = k;
+    return melhor ? g6Mod('conectores-aba').desligadosDaChave({ conectoresPorPasta: mapa }, melhor) : [];
+  } catch { return []; }
+}
+function g6NegarConectores(paneId, opts, args, provedor) {
+  try {
+    if (!opts || provedor || ehRemoto(opts.cwd)) return;
+    const ca = g6Mod('conectores-aba');
+    const negar = ca.settingsClaude(g6DesligadosDaPasta(opts.cwd || HOME));
+    if (!negar) return;
+    const i = args.indexOf('--settings');
+    if (i >= 0 && typeof args[i + 1] === 'string') {
+      // o "sem bypass" já mandou um --settings (arquivo): uma cópia SÓ deste chat leva a negação junto
+      const base = JSON.parse(fs.readFileSync(args[i + 1], 'utf8'));
+      const arq = path.join(app.getPath('userData'), 'claude-settings-conectores-' + String(paneId).replace(/[^A-Za-z0-9_-]/g, '_') + '.json');
+      fs.writeFileSync(arq, JSON.stringify(ca.juntarSettings(base, negar)));
+      args[i + 1] = arq;
+    } else args.push('--settings', JSON.stringify(negar));
+  } catch (e) { anota('conectores da aba (Claude):', g6Erro(e)); }
+}
+const g6LerTexto = (arq) => { try { return fs.readFileSync(arq, 'utf8'); } catch { return null; } };
+function g6CodexConectoresLocais() {
+  const pasta = (buildEnv().CODEX_HOME) || path.join(HOME, '.codex');
+  return g6Mod('conectores-aba').lerCodexToml(g6LerTexto(path.join(pasta, 'config.toml')) || '');
+}
+function g6ConectoresNoCodex(params, cwd) {
+  try {
+    const desl = g6DesligadosDaPasta(cwd);
+    if (!desl.length || !params) return;
+    const extra = g6Mod('conectores-aba').configCodex(desl, g6CodexConectoresLocais().nomes);
+    if (Object.keys(extra).length) params.config = { ...(params.config || {}), ...extra };
+  } catch (e) { anota('conectores da aba (Codex):', g6Erro(e)); }
+}
+let g6ConectoresVistos = null;
+const g6ArquivoVistos = () => path.join(app.getPath('userData'), 'conectores-vistos.json');
+function g6LerVistos() {
+  if (g6ConectoresVistos) return g6ConectoresVistos;
+  try { const v = JSON.parse(fs.readFileSync(g6ArquivoVistos(), 'utf8')); g6ConectoresVistos = Array.isArray(v) ? v : []; }
+  catch { g6ConectoresVistos = []; }
+  return g6ConectoresVistos;
+}
+function g6AnotarConectoresVistos(_paneId, init) {
+  try {
+    if (!init || !Array.isArray(init.mcp_servers)) return;
+    const r = g6Mod('conectores-aba').registrarVistos(g6LerVistos(), init);
+    g6ConectoresVistos = r.lista;
+    if (r.mudou) gravarSeguro(g6ArquivoVistos(), JSON.stringify(r.lista));
+  } catch (e) { anota('conectores vistos:', g6Erro(e)); }
+}
+let g6SemearVistos = null;
+ipcMain.handle('conectores:lista', async (_e, o = {}) => {
+  const op = o && typeof o === 'object' ? o : {};
+  const ca = g6Mod('conectores-aba');
+  const cwd = typeof op.cwd === 'string' && path.isAbsolute(op.cwd) && !ehRemoto(op.cwd) ? op.cwd : HOME;
+  // nenhum chat do Claude abriu ainda: os da conta claude.ai só aparecem pelo `claude mcp list`
+  if (!g6LerVistos().some((v) => /^claude\.ai\s/i.test(v.nome))) {
+    if (!g6SemearVistos) {
+      g6SemearVistos = rodar(CLAUDE_BIN, ['mcp', 'list'], 90000, { cwd: HOME }).then((r) => {
+        const servidores = g6Mod('mcp-diagnostico').lerClaudeMcpList(r.out + '\n' + r.errout).map((x) => ({ name: x.nome }));
+        if (servidores.length) g6AnotarConectoresVistos(null, { mcp_servers: servidores, tools: [] });
+      }).catch(() => {}).finally(() => { g6SemearVistos = null; });
+    }
+    await g6SemearVistos;
+  }
+  let claudeJson = null, mcpJson = null;
+  try { claudeJson = JSON.parse(g6LerTexto(path.join(HOME, '.claude.json')) || 'null'); } catch {}
+  try { mcpJson = JSON.parse(g6LerTexto(path.join(cwd, '.mcp.json')) || 'null'); } catch {}
+  const chave = typeof op.chave === 'string' ? op.chave : '';
+  const desligados = ca.desligadosDaChave(loadConfig(), chave);
+  const itens = ca.catalogo({
+    vistos: g6LerVistos(),
+    claudeLocais: ca.nomesClaudeLocais({ claudeJson, mcpJson, cwd }),
+    codex: temBin('codex') ? g6CodexConectoresLocais() : null,
+    desligados,
+  });
+  return { grupos: ca.GRUPOS, itens, desligados };
+});
+/* Religar os chats do Codex com a escolha nova: o app-server é UM processo para todos os chats
+   dele e só lê os conectores ao abrir a conversa. Só com nenhum turno do Codex no meio. */
+ipcMain.handle('conectores:religar-codex', async (_e) => {
+  if (codex.paneTurn && codex.paneTurn.size) return { error: 'Tem chat do Codex trabalhando. Os do Codex religam quando todos estiverem parados.' };
+  for (const a of pendingApprovals.values()) if (a && a.destino === 'local') return { error: 'Tem chat do Codex esperando você responder. Responda antes de religar.' };
+  if (!HANDLERS['codex:reiniciar']) return { error: 'Não sei religar o Codex nesta versão.' };
+  return HANDLERS['codex:reiniciar'](_e);
+});
+
+/* ---------------------------------------------------------------- 3b. diagnóstico do conector
+   Abre cada conector de verdade (mcp-diagnostico.js) e diz por que ele não sobe. A tela manda só
+   o NOME do motor e do conector: o comando sai da configuração lida aqui, na hora. */
+const G6_MOTORES_MCP = ['claude', 'codex', 'gemini'];
+let g6CodexMcpCache = { quando: 0, texto: null };
+function g6PastaDoDiagnostico(paneId, cwd) {
+  const c = (paneId != null && claudeCwd.get(paneId)) || cwd;
+  if (typeof c !== 'string' || !path.isAbsolute(c) || ehRemoto(c)) return HOME;
+  try { if (fs.statSync(c).isDirectory()) return c; } catch {}
+  return HOME;
+}
+async function g6ConfigsMcp(motor, cwd) {
+  const diag = g6Mod('mcp-diagnostico');
+  const ambiente = buildEnv();
+  if (motor === 'claude') return diag.lerClaude({ HOME, cwd, ler: g6LerTexto, ambiente });
+  if (motor === 'gemini') {
+    const r = diag.lerGemini({ HOME, cwd, ler: g6LerTexto, ambiente });
+    if (!r.achou) r.avisos.push(temBin('gemini') ? 'Nenhum conector configurado no Gemini (~/.gemini/settings.json).' : 'O Gemini não está instalado neste Mac.');
+    return r;
+  }
+  if (motor === 'codex') {
+    if (!g6CodexMcpCache.texto || Date.now() - g6CodexMcpCache.quando > 10000) {
+      if (!temBin('codex')) return { itens: [], avisos: ['O Codex não está instalado neste Mac.'] };
+      const r = await rodar('codex', ['mcp', 'list', '--json'], 30000);
+      if (r.err) return { itens: [], avisos: ['O Codex não devolveu a lista de conectores.'] };
+      g6CodexMcpCache = { quando: Date.now(), texto: r.out };
+    }
+    return diag.lerCodexJson(g6CodexMcpCache.texto, ambiente);
+  }
+  return { itens: [], avisos: [] };
+}
+// pedido de controle ao Claude aberto no painel; a resposta volta como control_response
+const g6ControlePend = new Map();
+let g6ControleSeq = 0;
+function g6ControleClaude(paneId, request, prazoMs = 15000) {
+  return new Promise((resolve, reject) => {
+    const id = 'g6diag-' + (++g6ControleSeq) + '-' + Date.now();
+    const st = claudePanes.get(paneId);
+    // sem processo vivo só recusa (nunca o engine-down falso que o escreverClaude soltaria)
+    if (!st || !st.proc || !st.proc.stdin || st.proc.stdin.destroyed || !st.proc.stdin.writable) { reject(new Error('O Claude deste painel não está aberto.')); return; }
+    const timer = setTimeout(() => { g6ControlePend.delete(id); reject(new Error('O Claude deste painel não respondeu a tempo.')); }, prazoMs);
+    g6ControlePend.set(id, { paneId, resolve: (v) => { clearTimeout(timer); resolve(v); }, reject: (e) => { clearTimeout(timer); reject(e); } });
+    try { st.proc.stdin.write(JSON.stringify({ type: 'control_request', request_id: id, request }) + '\n'); }
+    catch (e) { g6ControlePend.delete(id); clearTimeout(timer); reject(new Error('O Claude deste painel não está aberto.')); }
+  });
+}
+function g6RespostaDeControle(paneId, m) {
+  const r = (m && m.response) || {};
+  const p = g6ControlePend.get(r.request_id);
+  if (!p || p.paneId !== paneId) return false;
+  g6ControlePend.delete(r.request_id);
+  if (r.subtype === 'error') p.reject(new Error(String(r.error || 'erro do Claude').slice(0, 200)));
+  else p.resolve(r.response || {});
+  return true;
+}
+function g6ResumoMcpDoPainel(s) {
+  const diag = g6Mod('mcp-diagnostico');
+  const lista = s && Array.isArray(s.mcpServers) ? s.mcpServers : [];
+  return lista.map((x) => ({ nome: String(x.name || ''), status: String(x.status || ''),
+    ferramentas: Array.isArray(x.tools) ? x.tools.length : null, erro: x.error ? diag.mascarar(String(x.error), []).slice(0, 200) : '' }));
+}
+ipcMain.handle('mcp:diagnostico', async (_e, o = {}) => {
+  const diag = g6Mod('mcp-diagnostico');
+  const op = o && typeof o === 'object' ? o : {};
+  if (typeof op.cwd === 'string' && ehRemoto(op.cwd)) return { error: 'Este chat roda no servidor remoto: os conectores dele se conferem pelo terminal de lá.' };
+  const cwd = g6PastaDoDiagnostico(op.paneId, op.cwd);
+  const acao = op.acao || 'lista';
+  if (acao === 'lista') {
+    const motores = await Promise.all(G6_MOTORES_MCP.map(async (m) => {
+      try { const r = await g6ConfigsMcp(m, cwd); return { motor: m, itens: r.itens.map(diag.resumoParaTela), avisos: r.avisos || [] }; }
+      catch (err) { return { motor: m, itens: [], avisos: ['Não consegui ler a configuração: ' + g6Erro(err).slice(0, 120)] }; }
+    }));
+    return { pasta: cwd, motores };
+  }
+  if (acao === 'testar') {
+    const motor = String(op.motor || ''), nome = String(op.nome || '');
+    if (!G6_MOTORES_MCP.includes(motor)) return { error: 'Motor desconhecido.' };
+    const r = await g6ConfigsMcp(motor, cwd);
+    const e = r.itens.find((x) => x.nome === nome);
+    if (!e) return { motor, nome, estado: 'falha', motivo: 'Este conector não está mais na configuração.', fazer: 'Atualize a lista.' };
+    try { return { motor, nome, ...(await diag.testar(e, { ambiente: buildEnv(), cwd })) }; }
+    catch (err) { return { motor, nome, estado: 'falha', motivo: 'O teste quebrou: ' + diag.mascarar(g6Erro(err), diag.coletarSegredos(e)).slice(0, 160) }; }
+  }
+  if (acao === 'cli') {
+    const r = await rodar(CLAUDE_BIN, ['mcp', 'list'], 60000, { cwd });
+    const itens = diag.lerClaudeMcpList(r.out + '\n' + r.errout).map((x) => ({ ...x,
+      alvo: /^https?:\/\//i.test(x.alvo) ? diag.urlSegura(x.alvo) : diag.alvoSeguro({ command: '', args: x.alvo.split(/\s+/) }),
+      detalhe: diag.mascarar(x.detalhe, []).slice(0, 200) }));
+    if (!itens.length && r.err) return { error: r.err.code === 'ETIMEDOUT' ? 'A verificação do Claude passou de 60 s.' : 'O Claude não devolveu a lista dele.' };
+    return { itens };
+  }
+  if (acao === 'painel') {
+    if (!claudePanes.get(op.paneId) || ehRemoto(claudeCwd.get(op.paneId))) return { itens: null };
+    try { return { itens: g6ResumoMcpDoPainel(await g6ControleClaude(op.paneId, { subtype: 'mcp_status' }, 10000)) }; }
+    catch (err) { return { itens: null, error: g6Erro(err).slice(0, 160) }; }
+  }
+  return { error: 'Ação desconhecida.' };
+});
+/* Recarregar sem perder a conversa: Codex relê a configuração (um processo para todos); Claude
+   religa (mcp_reconnect) só o conector que caiu neste painel. */
+ipcMain.handle('mcp:recarregar', async (_e, o = {}) => {
+  const diag = g6Mod('mcp-diagnostico');
+  const { engine, paneId } = o && typeof o === 'object' ? o : {};
+  if (engine === 'codex') {
+    if ((codexPaneDest.get(paneId) || 'local') !== 'local') return { error: 'Este chat roda no servidor remoto: reabra o painel para ele ler os conectores de lá.' };
+    const c = codexConns.get('local');
+    g6CodexMcpCache.quando = 0;
+    if (!c || !c.proc) return { ok: true, aviso: 'O Codex não está aberto agora. A próxima conversa já lê a configuração nova.' };
+    if (codex.paneTurn && codex.paneTurn.size) return { error: 'Espere os chats do Codex terminarem: os conectores dele são os mesmos para todos os painéis.' };
+    try { await codexReq('local', 'config/mcpServer/reload', null, 30000); return { ok: true, aviso: 'O Codex releu os conectores. Vale a partir da próxima mensagem, sem perder a conversa.' }; }
+    catch (err) { return { error: 'O Codex não confirmou a recarga: ' + g6Erro(err).slice(0, 160) }; }
+  }
+  if (engine === 'claude') {
+    const st = claudePanes.get(paneId);
+    if (!st) return { ok: true, aviso: 'Este painel ainda não abriu o Claude. A próxima mensagem já abre com a configuração nova.' };
+    if (ehRemoto(claudeCwd.get(paneId))) return { error: 'Este chat roda no servidor remoto: reabra o painel para ele ler os conectores de lá.' };
+    if (st.rodando) return { error: 'Espere o Claude terminar a resposta para religar os conectores.' };
+    let antes;
+    try { antes = g6ResumoMcpDoPainel(await g6ControleClaude(paneId, { subtype: 'mcp_status' }, 10000)); }
+    catch (err) { return { error: g6Erro(err).slice(0, 160) }; }
+    const caidos = antes.filter((x) => x.status === 'failed');
+    const religados = [], falharam = [];
+    for (const x of caidos) {
+      try { await g6ControleClaude(paneId, { subtype: 'mcp_reconnect', serverName: x.nome }, 30000); religados.push(x.nome); }
+      catch (err) { falharam.push({ nome: x.nome, erro: diag.mascarar(g6Erro(err), []).slice(0, 160) }); }
+    }
+    let depois = antes;
+    if (caidos.length) { try { depois = g6ResumoMcpDoPainel(await g6ControleClaude(paneId, { subtype: 'mcp_status' }, 10000)); } catch {} }
+    return { ok: true, religados, falharam, painel: depois,
+      aviso: (caidos.length ? 'Religuei ' + religados.length + ' de ' + caidos.length + ' conector(es) que tinham caído neste painel.' : 'Nenhum conector caído neste painel.')
+        + ' Conector novo ou removido na configuração só entra quando o painel reabrir.' };
+  }
+  return { error: 'Esta IA abre os conectores a cada conversa: a próxima já usa a configuração nova.' };
+});
+
+/* ---------------------------------------------------------------- 4. Continuar no Terminal
+   Abre o Terminal.app na pasta do chat retomando a MESMA conversa (continuar-terminal.js monta a
+   linha; o osascript recebe a linha só como ARGUMENTO). A tela para o motor do chat antes. */
+const g6TerminalSimulado = () => process.env.COCKPIT_TERMINAL_SIMULADO === '1';
+const g6TerminalSimulados = [];
+function g6ExtrasDoTerminal(cwd) {
+  const ca = g6Mod('conectores-aba');
+  const desl = g6DesligadosDaPasta(cwd);
+  return ({ engine, modo }) => {
+    if (engine === 'claude') {
+      const negar = ca.settingsClaude(desl);
+      if (modo === 'bypass') return negar ? ['--settings', JSON.stringify(negar)] : [];
+      const sf = claudeSettingsSemBypass();
+      if (sf && negar) {
+        try {
+          const arq = path.join(app.getPath('userData'), 'claude-settings-terminal.json');
+          fs.writeFileSync(arq, JSON.stringify(ca.juntarSettings(JSON.parse(fs.readFileSync(sf, 'utf8')), negar)));
+          return ['--setting-sources', 'project,local', '--settings', arq];
+        } catch {}
+      }
+      if (sf) return ['--setting-sources', 'project,local', '--settings', sf];
+      return negar ? ['--settings', JSON.stringify(negar)] : [];
+    }
+    if (engine === 'codex') {
+      const cfgCodex = ca.configCodex(desl, g6CodexConectoresLocais().nomes);
+      return Object.entries(cfgCodex).flatMap(([k, v]) => ['-c', k + '=' + (typeof v === 'string' ? JSON.stringify(v) : String(v))]);
+    }
+    return [];
+  };
+}
+function g6AbrirNoTerminal(linha) {
+  const ct = g6Mod('continuar-terminal');
+  const args = ct.argsOsascript(linha);
+  if (g6TerminalSimulado()) { g6TerminalSimulados.push({ args }); return Promise.resolve(); }
+  return new Promise((ok, falha) => {
+    require('child_process').execFile('/usr/bin/osascript', args, { timeout: 15000 }, (err, _out, stderr) => {
+      if (!err) return ok();
+      falha(new Error(ct.motivoDaFalha({ stderr: String(stderr || ''), message: err.message })));
+    });
+  });
+}
+ipcMain.handle('terminal:continuar', async (_e, o) => {
+  if (process.platform !== 'darwin') return { ok: false, error: 'Continuar no Terminal só existe no Mac.' };
+  const p = o && typeof o === 'object' ? o : {};
+  if (ehProvedor(p.engine)) return { ok: false, error: 'Chat de IA por chave abre só no Cockpit.' };
+  const ct = g6Mod('continuar-terminal');
+  const m = ct.montar(p, {
+    windows: false, ehRemoto,
+    ehPasta: (c) => { try { return fs.statSync(c).isDirectory(); } catch { return false; } },
+    extras: g6ExtrasDoTerminal(typeof p.cwd === 'string' ? p.cwd : ''),
+  });
+  if (m.erro) return { ok: false, error: m.erro };
+  // a conversa está aberta em OUTRO chat (do celular ou desta tela): dois escrevendo estragariam o histórico
+  if (p.sessaoId) {
+    const dono = outroDonoDoFio(String(p.sessaoId), p.paneId);
+    if (dono) return { ok: false, error: 'Esta conversa está aberta em outro chat. Pare lá antes de levar ao Terminal.' };
+  }
+  if (p.engine === 'codex' && p.sessaoId) {
+    try { await Promise.race([codexReq('local', 'thread/unsubscribe', { threadId: String(p.sessaoId) }, 3000), new Promise((r) => setTimeout(r, 1500))]); } catch {}
+  }
+  try { await g6AbrirNoTerminal(m.linha); } catch (e) { return { ok: false, error: g6Erro(e) }; }
+  anota('continuar no Terminal:', p.engine, m.pasta);
+  return { ok: true, pasta: m.pasta, nota: m.nota, comando: m.argv.join(' ') };
+});
+/* "Trazer de volta": a conversa ainda está aberta num claude/codex do Terminal? */
+ipcMain.handle('terminal:aberto', async (_e, o) => {
+  const id = String((o && o.sessaoId) || '');
+  if (!id || process.platform !== 'darwin') return { aberto: false };
+  return new Promise((ok) => {
+    try {
+      require('child_process').execFile('/bin/ps', ['-axo', 'pid=,command='], { timeout: 5000, maxBuffer: 8 * 1024 * 1024 }, (err, out) => {
+        ok({ aberto: !err && g6Mod('continuar-terminal').aindaNoTerminal(String(out || ''), id) });
+      });
+    } catch { ok({ aberto: false }); }
+  });
+});
+
+/* ---------------------------------------------------------------- 5. cockpit:// e pasta no Dock
+   cockpit://nova?pasta=…&texto=…&motor=…  abre um chat naquela pasta e ESCREVE o texto (nunca envia).
+   cockpit://abrir?pasta=…                 só traz a aba daquela pasta.
+   Pasta solta no ícone do Dock = chat novo nela. Tudo é conferido em link-cockpit.js; o que não
+   passa vira recado. O menu do Dock (Nova janela) não é tocado. */
+const g6FilaDeFora = g6Mod('link-cockpit').criarFila(5);
+let g6TelaOuveDeFora = false;
+const g6EhPastaLocal = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
+function g6TrazerJanela() {
+  try {
+    if (!janelaViva(win)) return false;
+    if (win.isMinimized()) win.restore();
+    win.show(); win.focus();
+    return true;
+  } catch { return false; }
+}
+function g6LevarParaTela(acao) {
+  if (!g6TelaOuveDeFora || !janelaViva(win) || win.webContents.isLoading()) { g6FilaDeFora.guardar(acao); return; }
+  g6TrazerJanela();
+  win.webContents.send('deFora:acao', acao);
+}
+function g6ReceberDeFora(r, origem) {
+  anota(origem + ':', r.ok ? r.acao + ' em ' + r.pasta + (r.motor ? ' (' + r.motor + ')' : '') + (r.texto ? ' com texto de ' + r.texto.length + ' caracteres' : '') : 'recusado: ' + r.erro);
+  g6LevarParaTela(r.ok ? { tipo: r.acao === 'abrir' ? 'abrirPasta' : 'novaEm', pasta: r.pasta, texto: r.texto, motor: r.motor } : { tipo: 'recado', texto: r.erro });
+}
+app.on('open-url', (ev, url) => {
+  try { ev.preventDefault(); } catch {}
+  g6ReceberDeFora(g6Mod('link-cockpit').lerLinkCockpit(url, { home: HOME, ehPasta: g6EhPastaLocal, windows: false }), 'link cockpit://');
+});
+app.on('open-file', (ev, caminho) => {
+  try { ev.preventDefault(); } catch {}
+  g6ReceberDeFora(g6Mod('link-cockpit').lerArquivoAberto(caminho, { home: HOME, ehPasta: g6EhPastaLocal, windows: false }), 'pasta no Dock');
+});
+// a tela desta carga avisa que já ouve: o que chegou antes (o link que abriu o app) sai agora
+ipcMain.handle('deFora:pronto', (e) => {
+  if (!janelaViva(win) || !e || e.sender !== win.webContents) return { ok: false };
+  g6TelaOuveDeFora = true;
+  for (const a of g6FilaDeFora.tirarTudo()) win.webContents.send('deFora:acao', a);
+  return { ok: true };
+});
+/* O registro de verdade é o Info.plist (build.protocols no package.json). Isto só garante que o
+   Cockpit INSTALADO em /Applications é o dono do cockpit://, nunca uma cópia de teste. */
+if (app && typeof app.whenReady === 'function') {
+  try {
+    app.whenReady().then(() => {
+      try {
+        if (!app.isPackaged || typeof app.setAsDefaultProtocolClient !== 'function') return;
+        if (!String(app.getPath('exe') || '').startsWith('/Applications/')) return;
+        if (!app.isDefaultProtocolClient || !app.isDefaultProtocolClient('cockpit')) app.setAsDefaultProtocolClient('cockpit');
+      } catch (e) { anota('protocolo cockpit://:', g6Erro(e)); }
+    });
+  } catch {}
+}
+
+/* ---------------------------------------------------------------- 1. rotinas criadas pelo Cockpit
+   "Nova rotina": .plist com.cockpit.rotina.<slug> em ~/Library/LaunchAgents e a pasta
+   ~/.cockpit/rotinas/<Nome>/ com o robô. NASCE DESLIGADA: o .plist é gravado e o launchctl
+   `disable` impede que ele suba sozinho (nem no próximo login). Só liga se ele marcar "Ligar
+   agora" no formulário, ou depois, pelo botão Ligar. COCKPIT_ROTINAS_SIMULADO=1 não toca no launchd. */
+const PASTA_ROTINAS_COCKPIT = () => path.join(HOME, '.cockpit', 'rotinas');
+const G6_PASTA_AGENTS = () => path.join(HOME, 'Library', 'LaunchAgents');
+const g6RotinasSimulado = () => process.env.COCKPIT_ROTINAS_SIMULADO === '1';
+const g6RotinasSimuladas = [];
+function g6Launchctl(args) {
+  if (g6RotinasSimulado()) { g6RotinasSimuladas.push(args.slice()); return Promise.resolve({ err: null, out: '', errout: '' }); }
+  return rodar('/bin/launchctl', args, 30000);
+}
+function g6DepsRotinas() {
+  const rc = g6Mod('rotinas-cockpit');
+  let PATH = '';
+  try { PATH = String(buildEnv().PATH || ''); } catch {}
+  const claude = [CLAUDE_FIXO, path.join(HOME, '.local/bin/claude'), CLAUDE_BIN].find((c) => { try { return fs.statSync(c).isFile(); } catch { return false; } }) || '';
+  const simulado = g6RotinasSimulado();
+  return {
+    fs, home: HOME, uid: ROT_UID(),
+    pastaAgents: G6_PASTA_AGENTS(), pastaRotinas: PASTA_ROTINAS_COCKPIT(), pastaRevisao: path.join(HOME, '.cockpit', 'revisao'),
+    runnerFonte: path.join(__dirname, 'rotina-robo.js'),
+    node: rc.acharNode({ fs, home: HOME, path: PATH, windows: false }), claude,
+    launchctl: g6Launchctl,
+    lint: simulado ? null : (f) => rodar('/usr/bin/plutil', ['-lint', f], 15000),
+    lixeira: simulado || !shell.trashItem ? null : (c) => shell.trashItem(c),
+    windows: false,
+  };
+}
+const g6RotinaMudou = () => { cacheRotinas.quando = 0; };
+// criou e o launchd recusou: os arquivos que acabaram de nascer saem (nada fica pela metade)
+function g6DesfazerRotina(r) {
+  try { fs.unlinkSync(r.plist); } catch {}
+  try { if (r.dir && r.dir.startsWith(PASTA_ROTINAS_COCKPIT() + '/')) fs.rmSync(r.dir, { recursive: true, force: true }); } catch {}
+}
+const g6ErroLaunchctl = (r, padrao) => { const s = (String((r && r.out) || '') + ' ' + String((r && r.errout) || '')).trim(); return s ? s.slice(0, 160) : padrao; };
+ipcMain.handle('rotinas:criar', async (_e, pedido) => {
+  if (process.platform !== 'darwin') return { error: 'As rotinas do launchd só existem no Mac.' };
+  const rc = g6Mod('rotinas-cockpit');
+  try {
+    const deps = g6DepsRotinas();
+    // carregar:false = o criar() só grava os arquivos; ligar ou não é decidido aqui
+    const r = await rc.criar(pedido, { ...deps, carregar: false });
+    if (!r || !r.ok) return r;
+    const alvo = 'gui/' + deps.uid + '/' + r.label;
+    const ligarAgora = !!(pedido && pedido.ligar === true);
+    if (ligarAgora) {
+      try { await deps.launchctl(['enable', alvo]); } catch {}
+      const b = await deps.launchctl(['bootstrap', 'gui/' + deps.uid, r.plist]);
+      if (b && b.err) { g6DesfazerRotina(r); return { error: 'O launchd não aceitou a rotina: ' + g6ErroLaunchctl(b, 'sem detalhe') }; }
+    } else {
+      const d = await deps.launchctl(['disable', alvo]);
+      if (d && d.err) {
+        // sem o disable ela subiria sozinha no próximo login: desfaz em vez de deixar ligada
+        g6DesfazerRotina(r);
+        return { error: 'Não consegui deixar a rotina desligada (o launchd recusou): nada foi criado.' };
+      }
+    }
+    anota('rotina criada:', r.label, '(' + r.quando + ')', ligarAgora ? 'ligada' : 'desligada');
+    g6RotinaMudou();
+    return { ...r, ligada: ligarAgora };
+  } catch (e) { return { error: g6Erro(e) }; }
+});
+ipcMain.handle('rotinas:apagar', async (_e, o) => {
+  if (process.platform !== 'darwin') return { error: 'As rotinas do launchd só existem no Mac.' };
+  const label = String((o && o.nome) || '');
+  try {
+    const r = await g6Mod('rotinas-cockpit').apagar(label, g6DepsRotinas());
+    if (r && r.ok) { anota('rotina apagada:', label); g6RotinaMudou(); }
+    return r;
+  } catch (e) { return { error: g6Erro(e) }; }
+});
+// o que o formulário precisa: pasta de partida, modelos, o modelo pronto e as pastas protegidas
+ipcMain.handle('rotinas:modelos', async () => {
+  const rc = g6Mod('rotinas-cockpit');
+  const deps = g6DepsRotinas();
+  return { pastaPadrao: HOME, modelos: rc.MODELOS, resumoDaManha: rc.modeloResumoDaManha({ home: HOME, logCockpit: LOG(), windows: false }),
+    temNode: !!deps.node, node: deps.node || '', pastasProtegidas: rc.pastasProtegidas(HOME, false) };
+});
+/* A lista das rotinas que o Cockpit criou (o registro em ~/.cockpit/rotinas) com o último
+   resultado. Só leitura, mas leva caminhos: fica no Mac (o celular recebe vazio pelo web.js). */
+ipcMain.handle('rotinas:doCockpit', async () => {
+  const rc = g6Mod('rotinas-cockpit');
+  const out = [];
+  let reg;
+  try { reg = rc.lerRegistro({ fs, pastaRotinas: PASTA_ROTINAS_COCKPIT() }); } catch { reg = new Map(); }
+  for (const [label, r] of reg) {
+    let ultimo = null;
+    try {
+      const pasta = path.join(r.dir, 'Resultados');
+      const nomes = fs.readdirSync(pasta).filter((n) => /\.md$/.test(n)).sort();
+      const n = nomes[nomes.length - 1];
+      if (n) {
+        const f = path.join(pasta, n);
+        const txt = fs.readFileSync(f, 'utf8');
+        ultimo = { quando: new Date(fs.statSync(f).mtimeMs).toISOString(), ok: !/^Não terminou:/m.test(txt.split('\n').slice(0, 4).join('\n')),
+          texto: txt.split('\n').slice(2).join('\n').split('\n---\n')[0].trim().slice(0, 600), arquivo: f };
+      }
+    } catch {}
+    out.push({ label, nome: r.nome, quando: r.gatilho ? rc.descreverGatilho(r.gatilho, (c) => String(c).replace(HOME, '~')) : '', modelo: r.modelo, pasta: r.pasta, dir: r.dir, ultimo });
+  }
+  return { itens: out };
+});
+// a rotina da lista do launchd (lida pelo rotinas:listar de sempre), só as DELE e da pasta dele
+async function g6RotinaDoLaunchd(nome) {
+  const label = String(nome || '');
+  if (!ROT_LABEL_OK.test(label)) return { erro: 'nome de rotina inválido' };
+  if (!cacheRotinas.itens.length || Date.now() - cacheRotinas.quando > 15000) { try { await HANDLERS['rotinas:listar'](null); } catch {} }
+  const t = cacheRotinas.itens.find((x) => x.nome === label);
+  if (!t) return { erro: 'não achei essa rotina: atualize a lista e tente de novo' };
+  return { t, label };
+}
+/* Ligar/desligar: desligar NÃO apaga nada (disable + bootout); ligar é enable + bootstrap. Só
+   rotina DELE, com o .plist direto na pasta LaunchAgents dele, fora da lista-negra. */
+ipcMain.handle('rotinas:ligar', async (_e, { nome, ligar } = {}) => {
+  if (process.platform !== 'darwin') return { error: 'As rotinas do launchd só existem no Mac.' };
+  if (typeof ligar !== 'boolean') return { error: 'pedido inválido (ligar ou desligar?)' };
+  const a = await g6RotinaDoLaunchd(nome);
+  if (a.erro) return { error: a.erro };
+  const { t, label } = a;
+  if (ROT_NAO_DISPARAR.some((re) => re.test(label))) return { error: 'esta rotina não pode ser ligada nem desligada daqui: ela segura algo que está em uso agora' };
+  const pasta = G6_PASTA_AGENTS() + '/';
+  const arq = String(t.caminho || '');
+  if (!t.dele || !arq.startsWith(pasta) || arq.slice(pasta.length).includes('/') || !arq.endsWith('.plist')) {
+    return { error: 'só as suas rotinas (as da sua pasta LaunchAgents) podem ser ligadas ou desligadas daqui' };
+  }
+  const alvo = 'gui/' + ROT_UID() + '/' + label;
+  try {
+    if (ligar) {
+      const rc = g6Mod('rotinas-cockpit');
+      // a "ao ligar o Mac" do Cockpit: o bootstrap dispara o RunAtLoad na hora; o robô pula essa vez
+      if (rc.ehDoCockpit(label)) { try { rc.adiarAoReligar(label, { fs, pastaRotinas: PASTA_ROTINAS_COCKPIT() }); } catch {} }
+      const r1 = await g6Launchctl(['enable', alvo]);
+      if (r1.err) return { error: g6ErroLaunchctl(r1, 'o launchd não confirmou que ligou') };
+      const r2 = await g6Launchctl(['bootstrap', 'gui/' + ROT_UID(), arq]);
+      if (r2.err) {
+        const r3 = await g6Launchctl(['print', alvo]);   // já estava carregada: o bootstrap reclama, mas ela está de pé
+        if (r3.err) return { error: g6ErroLaunchctl(r2, 'o launchd não confirmou que ligou') };
+      }
+    } else {
+      const r1 = await g6Launchctl(['disable', alvo]);
+      if (r1.err) return { error: g6ErroLaunchctl(r1, 'o launchd não confirmou que desligou') };
+      const r2 = await g6Launchctl(['bootout', alvo]);
+      const saida = String(r2.out || '') + ' ' + String(r2.errout || '');
+      if (r2.err && !/No such process|not find|Could not find|not loaded|Boot-out failed: 3|Input\/output error/i.test(saida)) return { error: g6ErroLaunchctl(r2, 'o launchd não confirmou que desligou') };
+    }
+    g6RotinaMudou();
+    anota('rotina', ligar ? 'ligada:' : 'desligada:', label);
+    return { ok: true };
+  } catch (e) { return { error: g6Erro(e) }; }
+});
+// as últimas linhas do log (o fim do arquivo, até 32 KB) que o .plist declara
+function g6FimDoArquivo(f, bytes = 32768, linhas = 80) {
+  const st = fs.statSync(f);
+  if (st.isDirectory()) throw Object.assign(new Error('é uma pasta'), { code: 'EISDIR' });
+  const ini = Math.max(0, st.size - bytes);
+  const fd = fs.openSync(f, 'r');
+  try {
+    const buf = Buffer.alloc(st.size - ini);
+    fs.readSync(fd, buf, 0, buf.length, ini);
+    let txt = buf.toString('utf8').replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').replace(/\r(?!\n)/g, '\n').replace(/\r/g, '');
+    if (ini > 0) txt = txt.slice(txt.indexOf('\n') + 1);
+    const ls = txt.split('\n');
+    if (ls.length && ls[ls.length - 1] === '') ls.pop();
+    return { texto: ls.slice(-linhas).join('\n'), tamanho: st.size, quando: new Date(st.mtimeMs).toISOString(), cortado: ini > 0 || ls.length > linhas };
+  } finally { try { fs.closeSync(fd); } catch {} }
+}
+ipcMain.handle('rotinas:log', async (_e, { nome } = {}) => {
+  const a = await g6RotinaDoLaunchd(nome);
+  if (a.erro) return { error: a.erro };
+  if (!a.t.caminho) return { arquivos: [], error: 'esta rotina não tem .plist na pasta dela' };
+  let p = null;
+  try { const r = await rodar('/usr/bin/plutil', ['-convert', 'json', '-o', '-', '--', a.t.caminho], 15000); p = JSON.parse(r.out); } catch {}
+  const logs = [...new Set([p && p.StandardOutPath, p && p.StandardErrorPath].filter((x) => typeof x === 'string' && x.startsWith('/')))];
+  if (!logs.length) return { arquivos: [], error: 'esta rotina não grava log (o .plist não tem StandardOutPath nem StandardErrorPath)' };
+  return { arquivos: logs.slice(0, 2).map((f) => {
+    try { return { caminho: f, ...g6FimDoArquivo(f) }; } catch (e) {
+      const c = e && e.code;
+      return { caminho: f, erro: c === 'ENOENT' ? 'o arquivo ainda não existe (ela nunca escreveu nada)' : (c === 'EACCES' || c === 'EPERM') ? 'sem permissão para ler este arquivo' : 'não consegui ler este arquivo' };
+    }
+  }) };
+});
+ipcMain.handle('rotinas:finder', async (_e, { nome } = {}) => {
+  const a = await g6RotinaDoLaunchd(nome);
+  if (a.erro) return { error: a.erro };
+  const alvo = [a.t.caminho].find((f) => typeof f === 'string' && f.startsWith('/') && fs.existsSync(f));
+  if (!alvo) return { error: 'o arquivo desta rotina não está mais no disco' };
+  try { shell.showItemInFolder(alvo); return { ok: true }; } catch (e) { return { error: g6Erro(e) }; }
+});
+// a pasta da rotina criada pelo Cockpit (Resultados, saida.log, rotina.json)
+ipcMain.handle('rotinas:abrirPasta', async (_e, { nome } = {}) => {
+  const rc = g6Mod('rotinas-cockpit');
+  const reg = rc.lerRegistro({ fs, pastaRotinas: PASTA_ROTINAS_COCKPIT() }).get(String(nome || ''));
+  if (!reg || !reg.dir) return { error: 'não achei a pasta desta rotina' };
+  try { const erro = await shell.openPath(reg.dir); return erro ? { error: String(erro) } : { ok: true }; } catch (e) { return { error: g6Erro(e) }; }
+});
+ipcMain.handle('rotinas:itensDeInicio', async () => {
+  if (process.platform !== 'darwin') return { error: 'Só existe no Mac.' };
+  try { await shell.openExternal('x-apple.systempreferences:com.apple.LoginItems-Settings.extension'); return { ok: true }; }
+  catch (e) { return { error: g6Erro(e) }; }
+});
+
+/* ---------------------------------------------------------------- 1b. funcionários
+   Agentes que contam ao Cockpit o que fizeram pelo contrato <marca>-funcionario/1 (a ficha em
+   ~/.cockpit/funcionarios/<Nome>.json). listar e resolvi vão também ao celular (sem caminho);
+   abrir e link mandam ESTE Mac abrir alguma coisa: ipcMain direto. */
+let g6Funcionarios = null;
+const g6Fun = () => (g6Funcionarios || (g6Funcionarios = g6Mod('funcionarios').criar({ fs, path, home: HOME })));
+handle('funcionarios:listar', async () => {
+  try { return await g6Fun().listar(); } catch (e) { return { itens: [], error: g6Erro(e) }; }
+});
+handle('funcionarios:resolvi', async (_e, o) => {
+  const p = o && typeof o === 'object' ? o : {};
+  try { return await g6Fun().resolver({ nome: p.nome, id: p.id }); } catch (e) { return { erro: g6Erro(e) }; }
+});
+{
+  // o celular recebe a lista SEM caminho nenhum (o Wi-Fi serve o HANDLERS; a janela do Mac usa o ipcMain)
+  const listarNoMac = HANDLERS['funcionarios:listar'];
+  HANDLERS['funcionarios:listar'] = async (e, o) => {
+    const r = await listarNoMac(e, o);
+    if (!r || !Array.isArray(r.itens)) return r;
+    return { itens: r.itens.map((f) => ({ ...f, pendentes: (f.pendentes || []).map(({ caminho, ...resto }) => resto) })), ...(r.error ? { error: r.error } : {}) };
+  };
+}
+async function g6AbrirNoMac(p) {
+  const { decidirAbertura, ehOfficeAntigoOuMacro } = g6Mod('abrir-seguro');
+  const s = String(p || '');
+  if (!s || !path.isAbsolute(s)) return { error: 'Caminho inválido.' };
+  let real, st;
+  try { real = fs.realpathSync(s); st = fs.statSync(real); } catch { return { error: 'Não achei este arquivo no Mac.' }; }
+  const pasta = st.isDirectory();
+  let pacote = false;
+  if (pasta) { try { pacote = fs.existsSync(path.join(real, 'Contents', 'MacOS')) || fs.existsSync(path.join(real, 'Contents', 'Info.plist')); } catch { pacote = true; } }
+  const executavel = !pasta && !!((st.mode || 0) & 0o111);
+  // programa, script e atalho nunca rodam: só aparecem selecionados na pasta
+  if (decidirAbertura(real, { pasta, pacote, executavel }) === 'revelar') {
+    try { shell.showItemInFolder(s); } catch (e) { return { error: g6Erro(e) }; }
+    return { ok: true, revelado: true, ...(!pasta && ehOfficeAntigoOuMacro(real) ? { office: true } : {}) };
+  }
+  try { const erro = await shell.openPath(real); return erro ? { error: String(erro) } : { ok: true }; } catch (e) { return { error: g6Erro(e) }; }
+}
+ipcMain.handle('funcionarios:abrir', async (_e, o) => {
+  const p = o && typeof o === 'object' ? o : {};
+  const a = await g6Fun().alvo({ nome: p.nome, id: p.id, como: p.como });
+  if (a.erro) return { error: a.erro };
+  if (a.revelar) { try { shell.showItemInFolder(a.caminho); return { ok: true, revelado: true }; } catch (e) { return { error: g6Erro(e) }; } }
+  return g6AbrirNoMac(a.caminho);
+});
+ipcMain.handle('funcionarios:link', async (_e, o) => {
+  const p = o && typeof o === 'object' ? o : {};
+  const l = await g6Fun().link({ nome: p.nome, id: p.id });
+  if (l.erro) return { error: l.erro };
+  try { await shell.openExternal(l.url); return { ok: true }; } catch (e) { return { error: g6Erro(e) }; }
+});
+
+/* ---------------------------------------------------------------- 6. contas guardadas cifradas
+   OPÇÃO que ele liga nos Ajustes (cfg.contasCifradas === true). Desligada, os canais de sempre
+   (contas:listar/salvar/trocar/esquecer) respondem exatamente como antes: o embrulho só passa
+   adiante. Ligada, as cópias vão cifradas pelo Chaveiro do Mac (safeStorage); uma cópia antiga
+   em texto puro só é convertida quando ele usar a lista com a opção ligada, e só é apagada
+   depois de a versão cifrada ler de volta igual (contas-guardadas.js). Nada migra sozinho. */
+let g6Cofre = null;
+function g6CofreContas() {
+  if (g6Cofre) return g6Cofre;
+  let safeStorage = null;
+  try { safeStorage = require('electron').safeStorage || null; } catch {}
+  g6Cofre = g6Mod('contas-guardadas').criarContasGuardadas({ pasta: PASTA_CONTAS, safeStorage, valida: credencialValida, log: (c, d) => anota(c, d) });
+  return g6Cofre;
+}
+const g6CifraLigada = () => { try { return loadConfig().contasCifradas === true; } catch { return false; } };
+function g6Embrulhar(nome, novo) {
+  const original = HANDLERS[nome];
+  if (typeof original !== 'function') return;
+  const f = async (e, a) => (g6CifraLigada() && process.platform === 'darwin' ? novo(e, a || {}, original) : original(e, a));
+  HANDLERS[nome] = f;
+  try { if (typeof ipcMain.removeHandler === 'function') { ipcMain.removeHandler(nome); ipcMain.handle(nome, f); } } catch (err) { anota('contas cifradas:', g6Erro(err)); }
+}
+g6Embrulhar('contas:listar', (_e, engine) => {
+  if (souRemoto(_e) || contaSemArquivo(engine)) return [];
+  const atualTxt = lerCredencial(engine);
+  try { return g6CofreContas().listar(engine).map((c) => ({ apelido: c.apelido, atual: atualTxt !== null && c.texto === atualTxt })).sort((a, b) => a.apelido.localeCompare(b.apelido)); }
+  catch { return []; }
+});
+g6Embrulhar('contas:salvar', (_e, { engine, apelido } = {}) => {
+  if (souRemoto(_e)) return SO_NO_MAC;
+  const motivo = contaSemArquivo(engine);
+  if (motivo) return { error: motivo };
+  const txt = lerCredencial(engine);
+  if (!txt || !credencialValida(txt)) return { error: 'Não achei uma conta logada para guardar.' };
+  const nome = String(apelido || '').trim().slice(0, 40);
+  if (!nome) return { error: 'Dê um apelido para esta conta.' };
+  try { g6CofreContas().gravar(engine, nome, txt); return { ok: true }; } catch (e) { return { error: g6Erro(e) }; }
+});
+g6Embrulhar('contas:trocar', (_e, { engine, apelido } = {}) => {
+  if (souRemoto(_e)) return SO_NO_MAC;
+  const motivo = contaSemArquivo(engine);
+  if (motivo) return { error: motivo };
+  const destino = arqCred(engine);
+  if (!destino) return { error: 'Não sei onde fica a credencial deste motor.' };
+  try {
+    const cofre = g6CofreContas();
+    if (!cofre.existe(engine, String(apelido || ''))) return { error: 'Essa conta não está mais guardada.' };
+    const txt = cofre.ler(engine, String(apelido || ''));
+    if (txt === null) return { error: 'Não consegui abrir a cópia guardada desta conta (o Chaveiro do Mac não liberou). Nada foi trocado.' };
+    if (!credencialValida(txt)) return { error: 'O arquivo desta conta está corrompido — não vou trocar.' };
+    fs.mkdirSync(path.dirname(destino), { recursive: true });
+    const tmp = destino + '.tmp';
+    fs.writeFileSync(tmp, txt, { mode: 0o600 });
+    try { fs.renameSync(tmp, destino); } catch (e) { try { fs.unlinkSync(tmp); } catch {} return { error: 'Não consegui trocar a credencial agora (' + String((e && e.code) || e) + '). Tente de novo.' }; }
+    let aplicado = null;
+    try { aplicado = fs.readFileSync(destino, 'utf8'); } catch {}
+    if (aplicado !== txt) return { error: 'Não consegui confirmar a troca: a credencial ativa mudou durante a operação. Tente de novo.' };
+    esquecerUso(engine);
+    return { ok: true };
+  } catch (e) { return { error: g6Erro(e) }; }
+});
+g6Embrulhar('contas:esquecer', (_e, { engine, apelido } = {}) => {
+  if (souRemoto(_e)) return SO_NO_MAC;
+  const motivo = contaSemArquivo(engine);
+  if (motivo) return { error: motivo };
+  try { g6CofreContas().esquecer(engine, String(apelido || '')); return { ok: true }; } catch (e) { return { error: g6Erro(e) }; }
+});
+// o Ajuste mostra se o Chaveiro está disponível para cifrar (só leitura, sem segredo)
+ipcMain.handle('contas:cifraDisponivel', () => { try { return { ok: g6CofreContas().cifraDisponivel() }; } catch { return { ok: false }; } });
+/* ===================== fim do g6-automacao ===================== */

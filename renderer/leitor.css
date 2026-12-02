@@ -1,0 +1,167 @@
+/* ============================================================================
+   Leva 17 (29/10/2026): o Leitor em tela cheia (renderer/leitor.js).
+
+   - O .p-leitor mora DENTRO do .pane dono (como o visor) e sai dele com position:fixed, no retângulo do #panes que o
+     leitor.js mede (--lt-x/-y/-w/-h). A faixa de avisos e a barra do topo ficam fora: à vista.
+   - z-index 370: acima dos chats; abaixo do visor e das janelinhas do pane (380), da Nova aba (400), do pop-up do
+     estudo e da pílula (450), de tudo que é global e da barrinha da seleção (9500). Link ou arquivo aberto de dentro
+     do Leitor sobe POR CIMA dele, no visor.
+   - Nada de transform/filter/contain no .p-leitor (viraria bloco de contenção de quem é fixed dentro dele).
+   - Sem animação: abre e fecha seco; a barra de progresso só muda de largura com a rolagem (sem transition).
+   - Cores só dos tokens (cockpit-tokens.css): claro e escuro vêm sozinhos.
+   ============================================================================ */
+
+.p-leitor{position:fixed;z-index:370;left:var(--lt-x,52px);top:var(--lt-y,40px);
+  width:var(--lt-w,calc(100vw - 52px));height:var(--lt-h,calc(100vh - 40px));
+  display:flex;flex-direction:column;box-sizing:border-box;overflow:hidden;
+  background:var(--bg-content);color:var(--label-1);--lt-letra:17px}
+
+/* a barra fina de progresso, no topo do Leitor */
+.lt-progresso{position:absolute;left:0;right:0;top:0;height:2px;z-index:3;pointer-events:none}
+.lt-progresso-barra{display:block;height:100%;width:0;background:var(--accent)}
+
+/* cabeçalho mínimo: ícone, título + tempo, ações e fechar */
+.lt-cab{flex:none;position:relative;z-index:2;display:flex;align-items:center;gap:10px;height:50px;box-sizing:border-box;
+  padding:0 10px 0 18px;border-bottom:1px solid var(--separator);background:var(--bg-content)}
+.lt-ic{flex:none;display:inline-grid;place-items:center;width:18px;height:18px;color:var(--label-2)}
+.lt-ic .ic{width:16px;height:16px}
+.lt-tit-cx{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:1px}
+.lt-tit{font:600 14px/18px var(--font-sans);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lt-meta{font:400 11.5px/15px var(--font-sans);color:var(--label-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lt-aviso{flex:0 1 auto;min-width:0;font:400 12px/16px var(--font-sans);color:var(--label-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lt-aviso:empty{display:none}
+.lt-acoes{flex:none;display:flex;align-items:center;gap:2px}
+.lt-letra{display:inline-flex;align-items:center;gap:0;margin:0 4px;padding:0 2px;border-radius:8px;background:var(--fill-3)}
+.lt-bt{height:28px;min-width:28px;padding:0 8px;border:0;border-radius:7px;display:inline-flex;align-items:center;justify-content:center;gap:5px;
+  background:transparent;color:var(--label-2);font:500 12.5px/16px var(--font-sans);cursor:pointer}
+.lt-bt[hidden]{display:none}
+.lt-bt:hover{background:var(--fill-3);color:var(--label-1)}
+.lt-bt:active{background:var(--fill-2)}
+.lt-bt:disabled{opacity:.4;cursor:default;background:transparent}
+.lt-bt:focus-visible{outline:none;box-shadow:var(--anel-foco)}
+.lt-bt .ic{width:14px;height:14px}
+.lt-bt[aria-pressed="true"]{color:var(--label-1);background:var(--fill-2)}
+.lt-letra .lt-bt{min-width:30px;padding:0 6px;font-weight:600}
+.lt-mais{font-size:14px}
+.lt-bt.copiou{color:var(--status-ok)}
+.lt-fechar{margin-left:4px}
+
+/* ⌘F: a busca no documento, no cabeçalho; os achados pela Highlight API, na cor de achado da busca da conversa */
+.lt-busca{flex:0 1 300px;min-width:170px;display:flex;align-items:center;gap:2px;height:30px;padding:0 2px 0 10px;box-sizing:border-box;
+  border-radius:8px;background:var(--fill-3)}
+.lt-busca[hidden]{display:none}
+.lt-bu-in{flex:1 1 auto;min-width:0;height:26px;padding:0;border:0;outline:none;background:transparent;color:var(--label-1);font:400 13px/18px var(--font-sans);user-select:text;-webkit-user-select:text}
+.lt-bu-n{flex:none;font:400 11.5px/15px var(--font-sans);color:var(--label-3);white-space:nowrap}
+.lt-busca .lt-bt{min-width:24px;height:24px;padding:0 4px}
+.lt-busca .lt-bt .ic{width:12px;height:12px}
+::highlight(leitor-busca){background-color:var(--highlight)}
+::highlight(leitor-busca-atual){background-color:var(--status-wait);color:#000}
+
+/* a área que rola e a coluna de leitura: 35em dá ~65–72 caracteres por linha na letra do sistema (PLANO.md, seção 4; o
+   teste mede as linhas de verdade). Em "em", a coluna cresce junto com o A+ e o número de letras por linha fica igual. */
+.lt-rolo{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;outline:none;scroll-padding-top:16px}
+.p-leitor .lt-texto{box-sizing:content-box;max-width:35em;margin:0 auto;padding:44px 32px 140px;
+  font:400 var(--lt-letra)/1.65 var(--font-sans);color:var(--label-1);overflow-wrap:break-word;text-wrap:pretty;
+  user-select:text;-webkit-user-select:text}   /* o body é user-select:none (style.css); sem isto não se seleciona nem se estuda */
+.p-leitor .lt-texto > :not(:first-child){margin-top:.9em}
+.p-leitor .lt-texto :is(h1,h2,h3,h4,h5,h6){color:var(--label-1);text-wrap:balance;scroll-margin-top:16px}
+.p-leitor .lt-texto h1{font:700 1.75em/1.22 var(--font-sans);letter-spacing:-.01em}
+.p-leitor .lt-texto h2{font:650 1.38em/1.28 var(--font-sans)}
+.p-leitor .lt-texto h3{font:600 1.14em/1.35 var(--font-sans)}
+.p-leitor .lt-texto :is(h4,h5,h6){font:600 1em/1.45 var(--font-sans)}
+/* o título pertence ao texto de baixo: mais espaço em cima que embaixo */
+.p-leitor .lt-texto > :is(h1,h2):not(:first-child){margin-top:1.9em}
+.p-leitor .lt-texto > :is(h3,h4,h5,h6):not(:first-child){margin-top:1.5em}
+.p-leitor .lt-texto > :is(h1,h2,h3,h4,h5,h6) + *{margin-top:.55em}
+.p-leitor .lt-texto li + li{margin-top:.35em}
+.p-leitor .lt-texto li{padding-left:1.6em}
+.p-leitor .lt-texto li::before{left:.2em;width:1em}
+.p-leitor .lt-texto :is(li,blockquote) > p + p{margin-top:.6em}
+.p-leitor .lt-texto blockquote{padding-left:1em;border-left-width:2px}
+.p-leitor .lt-texto code{font-size:.84em}
+.p-leitor .lt-texto pre code{font-size:13px;line-height:1.55}
+.p-leitor .lt-texto :is(th,td){font-size:.88em;line-height:1.5}
+.p-leitor .lt-texto a.arquivo{font-size:.84em}
+.p-leitor .lt-texto hr{margin:2em 0}
+
+/* o índice: flutua no canto de cima à direita, recolhível; nunca empurra a coluna */
+.lt-indice{position:absolute;z-index:2;top:62px;right:16px;width:250px;max-height:calc(100% - 90px);display:flex;flex-direction:column;
+  border-radius:12px;background:var(--bg-elevated);box-shadow:var(--shadow-float);overflow:hidden}
+.lt-indice[hidden]{display:none}
+.lt-indice.recolhido{width:auto;max-height:none}
+.lt-ind-cab{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;height:32px;padding:0 10px 0 12px;
+  border:0;background:transparent;color:var(--label-2);font:600 11.5px/14px var(--font-sans);text-transform:uppercase;letter-spacing:.04em;cursor:pointer}
+.lt-ind-cab .ic{width:12px;height:12px}
+.lt-indice.recolhido .lt-ind-cab .ic{transform:rotate(-90deg)}
+.lt-ind-cab:focus-visible{outline:none;box-shadow:var(--anel-foco)}
+.lt-ind-lista{list-style:none;margin:0;padding:0 6px 8px;overflow-y:auto}
+.lt-indice.recolhido .lt-ind-lista{display:none}
+.lt-ind-lista li{margin:0}
+.lt-ind-lista button{display:block;width:100%;padding:4px 8px;border:0;border-radius:6px;background:transparent;text-align:left;cursor:pointer;
+  color:var(--label-2);font:400 12.5px/17px var(--font-sans);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lt-ind-lista button:hover{background:var(--fill-3);color:var(--label-1)}
+.lt-ind-lista .lt-ind-h3 button{padding-left:20px;font-size:12px}
+.lt-ind-lista li.on button{color:var(--label-1);font-weight:600}
+
+/* o menu "Estudos deste texto" (dentro do Leitor: o menu do chat mora embaixo dele) */
+.lt-menu{position:absolute;z-index:4;min-width:260px;max-width:340px;max-height:60%;overflow-y:auto;padding:6px;box-sizing:border-box;
+  border-radius:12px;background:var(--bg-elevated);box-shadow:var(--shadow-float)}
+.lt-menu[hidden]{display:none}
+.lt-menu-cab{padding:6px 8px 4px;font:600 11.5px/14px var(--font-sans);color:var(--label-3)}
+.lt-menu-vazio{padding:6px 8px;font:400 12.5px/17px var(--font-sans);color:var(--label-2)}
+.lt-menu-it{display:flex;flex-direction:column;align-items:flex-start;gap:1px;width:100%;padding:6px 8px;border:0;border-radius:6px;
+  background:transparent;text-align:left;cursor:pointer;color:var(--label-1)}
+.lt-menu-it:hover,.lt-menu-it:focus-visible{outline:none;background:var(--accent);color:var(--on-accent)}
+.lt-mi-nome{font:500 13px/17px var(--font-sans);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lt-mi-quando{font:400 11px/14px var(--font-sans);opacity:.7}
+
+/* ---- as portas ---- */
+/* o cartão "Documento" no fim da resposta longa: discreto, uma linha. O chat já tem o recuo e o vão de 22 entre os
+   blocos (mensagens.css); o -8 aproxima o cartão da fala de que ele é. */
+.lt-cartao{display:flex;align-items:center;gap:8px;max-width:520px;margin:-8px 0 0;padding:6px 6px 6px 12px;box-sizing:border-box;
+  border:1px solid var(--separator);border-radius:12px;background:var(--fill-4);color:var(--label-2);font:400 12.5px/16px var(--font-sans)}
+.ltc-ic{flex:none;display:inline-grid;place-items:center;width:16px;height:16px;color:var(--label-2)}
+.ltc-ic .ic{width:15px;height:15px}
+.ltc-txt{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ltc-nome{font-weight:600;color:var(--label-1)}
+.ltc-ler{flex:none;display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border:0;border-radius:7px;cursor:pointer;
+  background:var(--fill-2);color:var(--label-1);font:500 12.5px/16px var(--font-sans)}
+.ltc-ler:hover{background:var(--fill-1)}
+.ltc-ler:focus-visible{outline:none;box-shadow:var(--anel-foco)}
+.ltc-ler .ic{width:13px;height:13px}
+/* o botão do visor (arquivo .md) segue o "Abrir no Mac" */
+.visor-leitor{width:auto;height:26px;padding:0 10px;border:0;border-radius:7px;flex:none;display:inline-flex;align-items:center;gap:6px;cursor:pointer;
+  background:var(--fill-2);color:var(--label-1);font:500 13px/16px var(--font-sans)}
+.visor-leitor:hover{background:var(--fill-1)}
+.visor-leitor .ic{width:14px;height:14px}
+/* o botãozinho depois do link de .md na conversa */
+.lt-ler-md{display:inline-grid;place-items:center;width:20px;height:18px;margin-left:3px;padding:0;border:0;border-radius:5px;vertical-align:-3px;
+  background:transparent;color:var(--label-3);cursor:pointer}
+.lt-ler-md:hover{background:var(--fill-3);color:var(--label-1)}
+.lt-ler-md .ic{width:12px;height:12px}
+
+/* ---- janela estreita ---- */
+@media (max-width: 760px){
+  .p-leitor .lt-texto{padding:28px 18px 120px}
+  .lt-bt-indice span,.lt-pdf span{display:none}
+  .lt-indice{right:10px;width:min(250px,calc(100% - 20px))}
+}
+
+/* com a busca aberta em tela estreita, o cabeçalho é só a busca: título e ações saem e o ✕ dela fecha */
+@media (max-width: 760px), (pointer: coarse) and (max-width: 1100px) {
+  .lt-cab:has(.lt-busca:not([hidden])) :is(.lt-ic,.lt-tit-cx,.lt-aviso,.lt-acoes){display:none}
+  .lt-cab:has(.lt-busca:not([hidden])) .lt-busca{flex:1 1 auto;min-width:0}
+}
+
+/* ---- celular (a mesma condição do celular.css, e só na tela do celular, a que carrega o celular.css; no Mac uma janela
+   estreita continua com o Leitor na área dos chats): o Leitor é a tela inteira do aparelho ---- */
+@media (max-width: 820px), (pointer: coarse) and (max-width: 1100px) {
+  :root:has(> head > link[href="celular.css"]) .p-leitor{left:0;top:0;width:100%;height:100%;padding:var(--sat,0px) var(--sar,0px) 0 var(--sal,0px)}
+  :root:has(> head > link[href="celular.css"]) .lt-cab{height:52px;padding:0 6px 0 12px;gap:6px}
+  :root:has(> head > link[href="celular.css"]) .lt-meta{display:none}
+  :root:has(> head > link[href="celular.css"]) .lt-letra{margin:0 2px}
+  :root:has(> head > link[href="celular.css"]) .lt-bt{min-width:34px;height:34px}
+  :root:has(> head > link[href="celular.css"]) .lt-copiar{display:none}
+  :root:has(> head > link[href="celular.css"]) .p-leitor .lt-texto{padding:22px 16px calc(120px + var(--sab,0px))}
+  :root:has(> head > link[href="celular.css"]) .lt-indice{top:calc(60px + var(--sat,0px))}
+}

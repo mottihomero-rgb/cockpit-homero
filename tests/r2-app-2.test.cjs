@@ -94,7 +94,7 @@ test('R2-027: comando falado "manda" usa o texto que ele acabou de corrigir à m
 
 /* ================= R2-003 — erro no envio direto tem de soltar P.started ================= */
 test('R2-003: paneSend rejeitando (não só ok:false) solta P.started para o próximo Enviar religar', async () => {
-  const names = ['send', 'painelAindaAtual', 'invalidarConversa', 'juntarNaFila', 'agendarFila'];
+  const names = ['send', 'painelAindaAtual', 'invalidarConversa', 'porNaFila', 'pausarFila', 'agendarFila'];   // 22/11: juntarNaFila virou porNaFila (cada mensagem é um pedido na fila)
   const noop = () => {};
   const c = {
     console, Map, Set, Date, Event, queueMicrotask, timers: [], panes: new Map(),

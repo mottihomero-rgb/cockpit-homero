@@ -214,3 +214,30 @@ body.sem-mac::after{content:"reconectando ao Mac…";position:fixed;left:0;right
 .pane.espelho > .pane-perm:not([data-esp]),
 .pane.espelho > .p-uso:not([data-esp]),
 .pane.espelho > .pane-perguntas:not([data-esp]) { display: none !important; }
+
+/* nome do chat no meio da linha dos ícones das IAs (19/11). Centro da TELA, não do vão:
+   absoluto entre as duas pontas, e sem pegar toque (os botões de baixo continuam tocáveis). */
+:root:has(.so-celular) .pane-hd{position:relative}
+:root:has(.so-celular) .pane-hd .hd-nome{position:absolute;left:104px;right:104px;top:50%;transform:translateY(-50%);
+  pointer-events:none;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  font-size:14px;font-weight:600;color:var(--fg)}
+
+/* 30/11/2026: ouvir com a voz clonada no celular. A barrinha da resposta fica sempre à vista (no
+   toque não existe "passar o mouse") e o alto-falante ganha área de dedo. */
+.msg.bot .msg-acoes{opacity:1}
+.msg-acoes button.bt-ouvir{width:40px;height:34px;border-radius:9px}
+.msg-acoes button.bt-ouvir .ic{width:18px;height:18px}
+
+/* 30/11/2026 (pedido dele): aba de pasta de fora = só a inicial da pasta, numa bolinha; a aba aberta
+   continua com o nome inteiro. O número de chats saiu do topo no celular. */
+.aba .aba-tit{display:none}
+.aba:not(.ativa)[data-ini]{flex:none;min-width:0;padding:0 2px;gap:0}
+.aba:not(.ativa)[data-ini] .aba-proj{display:none}
+.aba:not(.ativa)[data-ini] .aba-ic{display:none}
+/* o sinal (trabalhando, esperando, resposta nova) vira um selinho no canto da bolinha */
+.aba:not(.ativa)[data-ini] .aba-dot{position:absolute;top:-3px;right:-2px;z-index:1;transform:scale(.8)}
+.aba:not(.ativa)[data-ini]::after{content:attr(data-ini);display:inline-grid;place-items:center;min-width:26px;height:26px;
+  padding:0 4px;box-sizing:border-box;border-radius:13px;background:var(--fill-3);color:var(--label-2);
+  font:600 13px/1 var(--font-sans);letter-spacing:0}
+/* a pasta aberta vem sempre primeiro, com o nome inteiro; as outras ficam ao lado, em bolinhas */
+.aba.ativa{order:-1}

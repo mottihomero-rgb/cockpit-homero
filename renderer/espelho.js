@@ -657,6 +657,12 @@
       const raiz = raizEspelhada(t, P); if (!raiz) return;
       if (t.closest('a[href]')) return;                        // link: o celular abre do jeito dele
       const alvo = interativo(t, raiz.el); if (!alvo) return;
+      // ouvir (30/11): toca NESTE aparelho, com a voz clonada; sem ela, segue indo pro Mac como antes
+      if (alvo.matches('.bt-ouvir') && typeof window.ouvirNoCelular === 'function' && window.VOZ_CELULAR) {
+        para();
+        try { window.ouvirNoCelular(alvo, P); } catch {}
+        return;
+      }
       if (alvo.matches('.bt-copiar')) {
         // copiar e do celular: o texto vai para a area de copiar DESTE aparelho
         para();

@@ -1,0 +1,102 @@
+/* g3-debate — debate entre Codex e Claude (renderer/debate.js) e Comparar do concurso
+   (renderer/concurso.js). Trazido do Cockpit de clientes (1.4.22), seção 12 e "concurso" do
+   sheets.css de lá. Só peças que já existem aqui (.mo-*, .cf-seg, .chave, .msg); este arquivo
+   só arruma o arranjo. As larguras da janela valem só no Mac (mesma condição do sheets.css). */
+@media (min-width:821px) and (not ((pointer:coarse) and (max-width:1100px))){
+  .p-modal:not(.como-menu) > .modal-cx.cx-debate{width:720px}
+  .p-modal:not(.como-menu) > .modal-cx.cx-debate.db-com-conversa{height:calc(100% - 40px)}
+  .modal.global > .modal-cx.cx-concurso{width:928px}
+}
+.p-modal:not(.como-menu) > .modal-cx.cx-debate{display:flex;flex-direction:column;overflow:hidden;width:min(720px,calc(100% - 24px))}
+.cx-debate > .mo-top{flex:none;gap:8px}
+.cx-debate .db-escopo{flex:0 1 auto;min-width:0;max-width:260px;font:400 11px/16px var(--font-sans);
+  color:var(--label-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cx-debate .db-escopo.aviso{color:var(--status-wait-text)}
+.cx-debate .db-corpo{flex:1 1 auto;min-height:0;overflow:auto;margin:8px -4px 0;padding:0 4px}
+.cx-debate > .mo-rodape{flex:none;flex-wrap:wrap}
+.cx-debate .db-preparo > .mo-sub{margin:0 0 4px}
+/* os dois campos de texto: o mesmo campo das janelinhas (fill-2, raio 7, 13/18) */
+.cx-debate :is(.db-tema,.db-recado){display:block;width:100%;margin:0;padding:6px 10px;border:0;border-radius:7px;
+  box-sizing:border-box;resize:vertical;min-height:52px;background:var(--fill-2);color:var(--label-1);
+  font:400 13px/18px var(--font-sans);outline:none}
+.cx-debate :is(.db-tema,.db-recado):focus{box-shadow:var(--anel-foco)}
+.cx-debate :is(.db-tema,.db-recado)::placeholder{color:var(--label-3)}
+/* participantes: cartão | ⇄ | cartão. O cartão é o mesmo da Nova aba (fill-4 + contorno 1px) */
+.cx-debate .db-motores{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:8px}
+.cx-debate .db-motor{padding:10px;border-radius:10px;background:var(--fill-4);box-shadow:inset 0 0 0 1px var(--separator)}
+.cx-debate .db-motor-cab{display:flex;align-items:center;gap:6px;margin:0 0 8px;font:600 13px/16px var(--font-sans);color:var(--label-1)}
+.cx-debate .db-selo{margin-left:auto;font:400 11px/14px var(--font-sans);color:var(--label-2)}
+.cx-debate .db-motor .mo-form{gap:6px}
+.cx-debate .db-inverter .ic{width:14px;height:14px}
+.cx-debate .db-rodadas{margin:0 0 4px}
+.cx-debate .db-opcoes{display:flex;flex-direction:column;gap:6px}
+.cx-debate .db-opcoes .chave{margin:0;font:400 13px/16px var(--font-sans);color:var(--label-1)}
+.cx-debate .db-opcoes .chave[hidden]{display:none}
+.cx-debate .db-limites{margin:12px 0 0}
+/* a conversa: estado + passos no alto, as falas rolando, o recado embaixo */
+.cx-debate .db-conversa{display:flex;flex-direction:column;gap:10px}
+.cx-debate .db-conversa[hidden]{display:none}
+.cx-debate .db-status{display:flex;align-items:center;gap:8px;min-height:20px;font:500 12px/16px var(--font-sans);color:var(--label-2)}
+.cx-debate .db-status .rd-anel[hidden]{display:none}
+.cx-debate .db-passos{display:flex;gap:3px}
+.cx-debate .db-passo{width:14px;height:4px;border-radius:2px;background:var(--fill-2)}
+.cx-debate .db-passo.completed{background:var(--status-ok)}
+.cx-debate .db-passo.running{background:var(--accent)}
+.cx-debate .db-passo:is(.failed,.interrupted){background:var(--status-error)}
+.cx-debate .db-tema-lido{margin:0;font:600 13px/18px var(--font-sans);color:var(--label-1)}
+.cx-debate .db-falas{display:flex;flex-direction:column;gap:18px;min-height:120px}
+/* toda fala diz quem falou: a regra das mensagens que tira o rótulo da resposta que abre com
+   título (o relatório do chat) não vale aqui — a última fala do debate abre com "## Consenso" */
+.cx-debate .db-falas .msg.bot[data-motor] > .msg-role{position:static;flex-wrap:wrap;height:auto;min-height:16px;margin:0 0 8px;gap:6px;
+  font:600 12px/16px var(--font-sans);color:var(--label-2)}
+.cx-debate .db-falas .msg.bot[data-motor] > .msg-role .av{display:flex}
+/* a conversa ocupa a janela: as falas crescem e o recado fica no pé, junto do rodapé */
+.cx-debate.db-com-conversa .db-corpo{display:flex;flex-direction:column}
+.cx-debate.db-com-conversa .db-conversa{flex:1 0 auto}
+.cx-debate .db-falas{flex:1 0 auto}
+.cx-debate .db-meta{font:400 11px/16px var(--font-sans);color:var(--label-3)}
+.cx-debate :is(.db-leu,.db-aviso,.db-estado){margin:6px 0 0;font:400 11px/15px var(--font-sans);color:var(--label-3)}
+.cx-debate .db-leu{font-family:var(--font-mono);overflow-wrap:anywhere}
+.cx-debate .db-aviso{color:var(--status-wait-text)}
+.cx-debate :is(.db-leu,.db-aviso,.db-estado)[hidden]{display:none}
+.cx-debate .db-recado[hidden]{display:none}
+.cx-debate .db-nota{margin:8px 0 0}
+/* debates salvos: o select das janelinhas, à esquerda do rodapé */
+.cx-debate .db-salvos{flex:1 1 180px;min-width:0;max-width:280px;margin-right:auto}
+.cx-debate .db-salvos[hidden]{display:none}
+.cx-debate .mo-rodape .mo-btn[hidden]{display:none}
+/* janela estreita: os cartões empilham e o ⇄ fica no meio, entre os dois */
+@media (max-width:620px){
+  .cx-debate .db-motores{grid-template-columns:minmax(0,1fr)}
+  .cx-debate .db-inverter{justify-self:center}
+}
+
+
+/* ---------- Comparar do concurso ----------
+   Duas colunas iguais (Claude | Codex), cada uma: logo + nome + branch em mono, a lista dos
+   arquivos mudados (letra do estado, caminho em mono 12, +/− à direita), a resposta final num
+   quadro de leitura com rolagem e o "Ficar com este" embaixo. Só peças que já existem: .mo-sec,
+   .mo-dica, .mo-btn.destaque, --fill-3 e as cores de status. */
+.cx-concurso .cc-grade{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:12px}
+.cx-concurso .cc-col{display:flex;flex-direction:column;min-width:0;padding:12px;border-radius:10px;background:var(--fill-4);
+  box-shadow:inset 0 0 0 1px var(--separator)}
+.cx-concurso .cc-cab{display:flex;align-items:center;gap:8px;min-width:0}
+.cx-concurso .cc-logo{flex:none;width:16px;height:16px;display:flex}
+.cx-concurso .cc-logo svg{width:16px;height:16px}
+.cx-concurso .cc-nome{flex:none;font:600 13px/16px var(--font-sans);color:var(--label-1)}
+.cx-concurso .cc-branch{min-width:0;margin-left:auto;font:400 11px/14px var(--font-mono);color:var(--label-3);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cx-concurso .cc-arquivos{max-height:180px;overflow:auto;display:flex;flex-direction:column;gap:2px}
+.cx-concurso .cc-arq{display:flex;align-items:center;gap:8px;min-width:0;height:22px}
+.cx-concurso .cc-est{flex:none;width:14px;font:600 11px/14px var(--font-mono);color:var(--label-2);text-align:center}
+.cx-concurso .cc-est[data-estado="A"]{color:var(--status-ok)}
+.cx-concurso .cc-est[data-estado="D"]{color:var(--status-error)}
+.cx-concurso .cc-nome-arq{flex:1;min-width:0;font:400 12px/16px var(--font-mono);color:var(--label-1);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cx-concurso .cc-num{flex:none;font:400 11px/14px var(--font-sans);color:var(--label-3);font-variant-numeric:tabular-nums}
+.cx-concurso .cc-vazio{font-weight:400}
+.cx-concurso .cc-resposta{max-height:260px;overflow:auto;padding:10px 12px;border-radius:8px;background:var(--fill-3);
+  font:400 13px/19px var(--font-sans);color:var(--label-1);white-space:pre-wrap;overflow-wrap:anywhere}
+.cx-concurso .mo-rodape{margin-top:12px}
+.cx-concurso .cc-logo[data-motor="claude"]{color:var(--logo-claude)}
+.cx-concurso .cc-logo[data-motor="codex"]{color:var(--logo-codex)}

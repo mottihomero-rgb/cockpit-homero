@@ -66,6 +66,7 @@ function montarFoco() {
     function agendarDestaque() {}
     ${pegar('pintarPonto')}
     ${pegar('marcarRespostaNova')}
+    ${pegar('nomeNoCabecalho')}   // auxiliar nova do setFocus (nome no cabeçalho, só no celular)
     ${pegar('setFocus')}
     this.pintarPonto = pintarPonto; this.marcarRespostaNova = marcarRespostaNova; this.setFocus = setFocus;
     this.panes = panes; this.foco = () => focusPane;`, ctx);

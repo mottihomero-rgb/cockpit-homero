@@ -13,7 +13,10 @@ test('fim de turno: o Continuar espera 1,5 s de silêncio', () => {
   const r = pegar('receberEventoPane');
   const fim = r.slice(r.indexOf("case 'turn-end':"), r.indexOf("case 'engine-down':"));
   assert.doesNotMatch(fim, /^\s*mostrarContinuar\(P\);/m, 'não pode mais nascer na hora');
-  assert.match(fim, /P\.contTimer = setTimeout\(\(\) => \{ P\.contTimer = 0; if \(panes\.get\(P\.id\) === P && !P\.busy && !P\.queued\) mostrarContinuar\(P\); \}, 1500\);/);
+  /* 22/11 (fila de pedidos): com a fila pausada por erro ou plano esperando o OK, o Continuar
+     aparece mesmo com pedido na fila ("Continua quando você responder ou tocar em Continuar").
+     Fila andando normal continua escondendo o botão. */
+  assert.match(fim, /P\.contTimer = setTimeout\(\(\) => \{ P\.contTimer = 0; if \(panes\.get\(P\.id\) === P && !P\.busy && \(!P\.queued \|\| P\.filaPausada\)\) mostrarContinuar\(P\); \}, 1500\);/);
 });
 
 test('qualquer coisa nova do motor tira o Continuar; no Claude o chat volta a trabalhando', () => {

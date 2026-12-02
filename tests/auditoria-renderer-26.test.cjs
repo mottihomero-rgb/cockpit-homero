@@ -164,8 +164,8 @@ test('R-F05: erro parcial deixa aviso persistente com releitura e identifica con
   const c = vm.createContext({ nomeDoMotor: e => e, marcaTroca: noop,
     document: { createElement: el }, relerPartesDoPainel: noop,
     renderizarHistorico: (P, m) => P.hist.push(m) });
-  vm.runInContext(func('avisarPartesIndisponiveis') + '\n' + func('desenharPartes'), c);
-  const P = { engine: 'codex', hist: [], chat: el() };
+  vm.runInContext(func('avisarPartesIndisponiveis') + '\n' + func('horaDasRespostas') + '\n' + func('desenharPartes'), c);
+  const P = { engine: 'codex', hist: [], chat: { ...el(), querySelectorAll: () => [] } };   // horaDasRespostas lê as falas do chat
   const lidas = [
     { parte: { engine: 'claude' }, msgs: [], erro: new Error('SSH offline') },
     { parte: { engine: 'codex' }, msgs: [{ role: 'bot', text: 'Parte nova.' }] },
@@ -234,13 +234,15 @@ for (const ocupado of [false, true]) test('R-F08: send real preserva rascunho, c
     envioComAnexos: (P, text, attachments) => ({ text, displayText: text, attachments }),
     painelAindaAtual: () => true, userMsg(P, text, anexos) { P.hist.push({ texto: text, anexos }); return {}; },
   });
-  vm.runInContext(['send', 'enviarComoEle', 'juntarNaFila'].map(func).join('\n'), c);
+  // 22/11: juntarNaFila virou porNaFila (P.queued é a lista de pedidos, um pacote por mensagem)
+  vm.runInContext(['send', 'enviarComoEle', 'porNaFila', 'pausarFila'].map(func).join('\n'), c);
   await c.enviarComoEle(P, 'Plano aprovado. Pode executar.');
   assert.equal(input.value, 'Restrição ainda não enviada');
   assert.equal(input.style.height, '88px');
   assert.equal(P.anexos, anx); assert.equal(P.quadroColado, quadro);
   assert.equal(P.citacao, 'Seleção ainda não enviada');
-  const pacote = ocupado ? P.queued : enviados[0];
+  if (ocupado) assert.equal(P.queued.length, 1, 'um pedido só na fila');
+  const pacote = ocupado ? P.queued[0] : enviados[0];
   assert.equal(pacote.text, 'Plano aprovado. Pode executar.');
   assert.equal(pacote.attachments.length, 0);
 });
@@ -306,12 +308,12 @@ for (const abriuUltima of [true, false]) test('R-F04: restaura cadeia com costur
     montarEnvio: text => text, savePanes: noop, lateralAberta: () => false, clearTimeout: noop,
     renderizarHistorico: (P, m) => P.hist.push({ quem: m.role === 'user' ? 'Você' : P.engine, texto: m.text }),
     novaAbaProjeto: cwd => { const a = { id: 'aba', cwd, ordem: [] }; abas.set(a.id, a); return a; },
-    newPane: o => { const P = { id: 'p', engine: o.engine, cwd: o.cwd, hist: [], partesAnteriores: [], chat: {}, el: {} };
+    newPane: o => { const P = { id: 'p', engine: o.engine, cwd: o.cwd, hist: [], partesAnteriores: [], chat: { querySelectorAll: () => [] }, el: {} };   // horaDasRespostas lê as falas do chat
       panes.set(P.id, P); o.aba.ordem.push(P.id); return P; },
     window: { api: { sessionHistory: async o => { lidos.push(o.id); return historicos[o.id]; }, ligacoesGravar: async () => ({ ok: true }) } },
   });
   vm.runInContext(['ligacaoDe', 'partesDaCadeia', 'lerHistoricoDaParte', 'lerPartes', 'avisarPartesIndisponiveis',
-    'desenharPartes', 'montarContexto', 'restaurarAbasCorpo', 'ligarParteAnterior'].map(func).join('\n'), c);
+    'horaDasRespostas', 'desenharPartes', 'montarContexto', 'restaurarAbasCorpo', 'ligarParteAnterior'].map(func).join('\n'), c);
   const pendentes = abriuUltima ? [{ nova: B, anterior: A }, { nova: C, anterior: B }] : [{ nova: B, anterior: A }];
   await c.restaurarAbasCorpo([{ cwd: '/p', chats: [{ engine: C.engine, cwd: '/p', sessao: abriuUltima ? 'C' : '',
     arquivo: abriuUltima ? '/C.jsonl' : '', parteAnterior: B, ligacoesPendentes: pendentes }] }]);

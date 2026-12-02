@@ -1,0 +1,233 @@
+/* g6-automacao — telas novas: Robôs (rotinas criadas pelo Cockpit + funcionários), Conectores da aba,
+   Diagnóstico dos conectores e a faixa "Continuando no Terminal". Só classes novas: nada do que já existe muda. */
+/* ---- painel Robôs (ficha, log, formulário) ---- */
+.rot-item:focus-visible{outline:none;box-shadow:var(--anel-foco)}
+.rot-item.aberta{background:var(--fill-3);border-radius:6px 6px 0 0}
+.ri-ficha{display:flex;flex-direction:column;gap:8px;margin:-2px 0 6px;padding:2px 8px 10px;
+  border-radius:0 0 6px 6px;background:var(--fill-3);font:var(--f-sub);color:var(--label-2)}
+.ri-dados{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:10px;row-gap:3px;margin:0}
+.ri-dados dt{color:var(--label-3)}
+.ri-dados dd{margin:0;min-width:0;color:var(--label-1);overflow-wrap:anywhere}
+.ri-acoes{display:flex;flex-wrap:wrap;gap:6px}
+.ri-acoes .rd-bt{height:24px;padding:0 10px;font:var(--f-callout)}
+.ri-nota{font:var(--f-sub);color:var(--label-3)}
+.ri-log{display:flex;flex-direction:column;gap:4px;min-width:0}
+.ri-log-cab{font:var(--f-sub);color:var(--label-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ri-log-txt{margin:0;max-height:220px;overflow:auto;padding:8px 10px;border-radius:8px;
+  background:var(--code-bg);box-shadow:inset 0 0 0 1px var(--separator);
+  font:var(--f-mono);color:var(--label-1);white-space:pre-wrap;overflow-wrap:anywhere}
+
+.rot-nova{display:flex;flex-direction:column;gap:10px;margin:0 0 12px;padding:12px;border-radius:10px;
+  background:var(--fill-4);box-shadow:inset 0 0 0 1px var(--separator);font:var(--f-sub);color:var(--label-2)}
+.rot-nova.hidden{display:none}
+.rn-cab{display:flex;align-items:center;gap:6px}
+.rn-tit{font:var(--f-headline);color:var(--label-1);flex:1}
+.rn-fechar{width:24px;height:24px;padding:0}
+.rot-nova .rd-bt{height:26px;padding:0 10px;font:var(--f-callout)}
+.rn-modelo{align-self:flex-start;color:var(--accent-text)}
+.rn-campo{display:flex;flex-direction:column;gap:4px;min-width:0}
+.rn-rot{font:var(--f-sub);color:var(--label-3)}
+.rn-in{width:100%;box-sizing:border-box;margin:0;border:0;border-radius:7px;outline:none;background:var(--fill-2);
+  color:var(--label-1);font:400 13px/18px var(--font-sans);padding:5px 9px;min-height:28px}
+.rn-in:focus{box-shadow:var(--anel-foco)}
+.rn-prompt{min-height:90px;max-height:260px;resize:vertical}
+.rn-pasta{display:flex;align-items:center;gap:8px;min-width:0}
+.rn-pasta-txt{flex:1;min-width:0;color:var(--label-1);overflow-wrap:anywhere}
+.rn-quando{display:flex;flex-wrap:wrap;gap:6px}
+.rn-tipo.ativo{background:var(--accent);color:var(--on-accent)}
+.rn-horario{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.rn-hora{width:auto;min-width:96px}
+.rn-dias{display:flex;gap:4px}
+.rot-nova .rd-bt.rn-dia{width:26px;height:26px;padding:0;border-radius:50%}
+.rn-dia.ativo{background:var(--accent);color:var(--on-accent)}
+.rn-dica{font:var(--f-sub);color:var(--label-3)}
+.rn-check{display:flex;align-items:center;gap:7px;color:var(--label-1);cursor:pointer}
+.rn-erro{font:var(--f-sub);color:var(--status-error)}
+.rn-erro.rn-protegida{color:var(--status-wait-text)}   /* auditoria leva 12 (3): aviso, não erro */
+.rn-acoes{display:flex;flex-wrap:wrap;gap:6px}
+/* ---- Precisa de você (funcionários) ---- */
+.rev-item{display:flex;flex-direction:column;gap:6px;padding:10px 12px 12px;border-radius:10px;
+  background:var(--fill-4);box-shadow:inset 0 0 0 1px var(--separator);min-width:0}
+.rev-cab{display:flex;align-items:center;gap:6px;min-width:0;font:var(--f-sub);color:var(--label-3)}
+.rev-alerta{flex:none;display:flex;color:var(--status-error)}
+.rev-alerta .ic{width:12px;height:12px}
+.rev-origem{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--label-2)}
+.rev-quando{flex:none;margin-left:auto;font-variant-numeric:tabular-nums}
+.rev-tit{font:600 13px/17px var(--font-sans);color:var(--label-1);overflow-wrap:anywhere}
+.rev-item.falha .rev-tit{color:var(--status-error)}
+.rev-resumo{font:var(--f-sub);color:var(--label-2);white-space:pre-wrap;overflow-wrap:anywhere}
+.rev-resumo.cortado{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.rev-acoes{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:2px}
+.rev-acoes .rd-bt{height:24px;padding:0 10px;font:var(--f-callout)}
+.rev-acoes .rd-bt .rd-anel{width:10px;height:10px}
+.rev-fim{display:flex;align-items:center;gap:6px}
+.rev-fim .rd-bt{height:24px;padding:0 10px;font:var(--f-callout)}
+.rev-fim .rd-sem-moldura{margin-left:-2px}
+.fun-ref{font:var(--f-sub);color:var(--label-3);overflow-wrap:anywhere}
+.fun-fazer{font:var(--f-body);color:var(--label-1);overflow-wrap:anywhere}
+.fun-item .rev-acoes .rd-bt{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fun-item .rev-acoes .rd-bt.fun-desligado{cursor:default}
+/* a linha de números: embaixo da linha da rotina (ou do funcionário), com o recuo do texto dela */
+.fun-numeros{margin:-4px 0 4px;padding:0 8px 0 30px;font:var(--f-sub);color:var(--label-3);
+  font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.rot-item.fun-linha + .fun-numeros{padding-left:30px}
+.fun-mais{margin:6px 2px 2px;font-size:12px;opacity:.75}
+/* ---- diagnóstico e conectores da aba ---- */
+.cx-diag .dg-sec{align-items:center}
+.cx-diag .dg-sec .mo-sec-d{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cx-diag .co.dg{cursor:default}
+.cx-diag .dg-ic{flex:none;width:16px;height:16px;display:grid;place-items:center;color:var(--label-3)}
+.cx-diag .dg-ic .ic{width:14px;height:14px}
+.cx-diag .dg-ic[data-estado="testando"]{border-radius:50%;box-sizing:border-box;border:2px solid var(--fill-1);
+  border-top-color:var(--accent);animation:ck-spin .9s linear infinite}
+.cx-diag .dg-ic[data-estado="ok"]{color:var(--status-ok)}
+.cx-diag .dg-ic[data-estado="auth"]{color:var(--status-wait)}
+.cx-diag .dg-ic[data-estado="falha"]{color:var(--status-error)}
+.cx-diag .dg-det{margin:0 8px 6px 34px;font:400 12px/16px var(--font-sans);color:var(--label-2)}
+.cx-diag .dg-det p{margin:2px 0;overflow-wrap:anywhere}
+.cx-diag .dg-det .dg-motivo,.cx-diag .dg-det .dg-fazer{color:var(--label-1)}
+.cx-diag .dg-err{margin:6px 0 0;padding:6px 8px;border-radius:6px;background:var(--fill-3);color:var(--label-2);
+  font:400 11px/15px var(--font-mono);white-space:pre-wrap;overflow-wrap:anywhere;max-height:120px;overflow:auto}
+.p-modal:not(.como-menu) > .modal-cx.cx-diag{padding-bottom:0}
+.cx-diag .dg-pe{position:sticky;bottom:0;margin:12px -20px 0;padding:12px 20px 20px;
+  background:var(--bg-elevated);box-shadow:0 -1px 0 var(--separator)}
+.cx-diag .dg-pe > .mo-dica,.cx-diag .dg-pe > .mo-erro{margin:0 0 10px;font-weight:400}
+:is(.p-modal:not(.como-menu),.modal.global) .cx-diag .dg-pe .mo-rodape{margin:0}
+@media (prefers-reduced-motion:reduce){ .cx-diag .dg-ic[data-estado="testando"]{animation:none} }
+.modal.global > .modal-cx.cx-conectores{padding-bottom:0}
+.cx-conectores .cn-ic{flex:none;display:grid;place-items:center;width:24px;height:24px;border-radius:6px;
+  background:var(--fill-3);color:var(--label-2)}
+.cx-conectores .cn-ic .ic{width:14px;height:14px}
+.cx-conectores .co .co-txt{flex:1;min-width:0}
+.cx-conectores .co .chave{flex:none;margin:0 0 0 auto;min-height:0}
+.cx-conectores .co .chave span{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.cx-conectores .cn-off .co-n{color:var(--label-3)}
+.cx-conectores .cn-off .cn-ic{opacity:.55}
+.cx-conectores .cn-pe{position:sticky;bottom:0;margin:12px -20px 0;padding:12px 20px 20px;
+  background:var(--bg-elevated);box-shadow:0 -1px 0 var(--separator)}
+.cx-conectores .cn-pe > .mo-dica{margin:0 0 10px;font-weight:400;line-height:17px}
+.cx-conectores .cn-pe > .mo-dica.hidden{display:none}
+:is(.modal.global) .cx-conectores .cn-pe .mo-rodape,.modal.global > .cx-conectores .cn-pe .mo-rodape{margin:0}
+.cx-conectores .mo-link{padding:0;border:0;background:none;color:var(--accent-text, var(--accent));font:600 12px/17px var(--font-sans);cursor:pointer}
+.cx-conectores .mo-link:hover{text-decoration:underline}
+.cx-conectores .mo-link:disabled{opacity:.5;cursor:default;text-decoration:none}
+/* ---- o painel Robôs: cabeçalho, grupos e rodapé ---- */
+.side-view[data-view="robos"]{display:flex;flex-direction:column;min-height:0}
+.side-view[data-view="robos"].hidden{display:none}
+.g6-rolagem{flex:1;min-height:0;overflow:auto;padding:4px 10px 12px;display:flex;flex-direction:column;gap:6px}
+.g6-head-acoes{margin-left:auto;display:flex;gap:4px}
+.g6-grupo{padding:8px 2px 2px;font:var(--f-sub);color:var(--label-3);text-transform:uppercase;letter-spacing:.04em}
+.g6-vazio{padding:10px 4px;font:var(--f-sub);color:var(--label-3)}
+.g6-rodape{display:flex;flex-wrap:wrap;gap:6px;padding:8px 2px}
+.g6-rodape .rd-bt{height:24px;padding:0 10px;font:var(--f-callout)}
+.g6-fun{display:flex;flex-direction:column;gap:6px}
+.g6-fun.hidden{display:none}
+.g6-fun-tit{display:flex;align-items:center;gap:6px;font:var(--f-sub);color:var(--label-2);font-weight:600}
+.g6-fun-tit span:last-child{margin-left:auto;font-weight:400;color:var(--label-3)}
+.rot-item.g6-rot{cursor:pointer}
+.rot-item.g6-robo{cursor:default}
+.g6-grupo-conta{display:flex;justify-content:space-between;gap:8px}
+/* um cartão por robô, com as medidas dos Ajustes (redesign/ajustes.css): grupo 13/700, nome 12/600,
+   detalhe 11/400; 20 entre grupos, 7 do título ao cartão, mesma superfície e mesmo fio em volta. */
+.side-view[data-view="robos"]{
+  & .side-head > span:first-child{font:700 17px/22px var(--font-sans);letter-spacing:-.2px}
+  & .g6-rolagem{padding:0;gap:0}
+  & #funBloco{flex:none;padding:8px 10px 0 12px}
+  & .g6-lista{gap:6px;padding:8px 4px 28px 12px}
+  & .g6-grupo{flex:none;padding:14px 12px 1px;font:700 13px/16px var(--font-sans);color:var(--label-1);text-transform:none;letter-spacing:0}
+  & .g6-grupo:first-child{padding-top:0}
+  & .g6-grupo-conta > span:last-child{font-weight:400;color:var(--label-2);font-variant-numeric:tabular-nums}
+  & .rot-item:is(.g6-robo,.g6-rot){flex:none;box-sizing:border-box;padding:10px 12px;border-radius:var(--r-panel);
+    background:var(--fill-3);box-shadow:inset 0 0 0 1px var(--separator)}
+  & .rot-item.g6-rot:hover{background:var(--fill-2)}
+  & .g6-rot .ri-tit{font:600 12px/16px var(--font-sans)}
+  & .g6-rot :is(.ri-est,.ri-quando){font:400 11px/15px var(--font-sans);color:var(--label-2)}
+  & .g6-rot.espera .ri-est{color:var(--status-error)}
+
+  /* ponto e nome em cima, estado à direita; horário e motivo embaixo do nome */
+  & .rot-item.g6-robo{display:grid;grid-template-columns:7px minmax(0,1fr) auto;align-items:start;gap:2px 8px}
+  & .g6-robo .ri-pt{grid-column:1;grid-row:1;margin-top:5px}
+  & .g6-robo .ri-txt{display:contents}
+  & .g6-robo .ri-tit{grid-column:2;grid-row:1;font:600 12px/16px var(--font-sans);color:var(--label-1);white-space:normal;overflow-wrap:anywhere}
+  & .g6-robo .ri-est{grid-column:3;grid-row:1;font:400 11px/16px var(--font-sans);color:var(--label-2);white-space:nowrap}
+  & .g6-robo :is(.ri-quando,.ri-motivo){grid-column:2/4;font:400 11px/15px var(--font-sans);color:var(--label-2);white-space:normal;overflow-wrap:anywhere}
+  & .g6-robo.espera :is(.ri-est,.ri-motivo){color:var(--status-error)}
+  & .g6-robo.fora .ri-tit{color:var(--label-2)}
+  /* quem parou: o cartão inteiro avermelha e ganha o botão */
+  & .rot-item.g6-robo.espera{background:color-mix(in srgb,var(--status-error) 11%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--status-error) 48%,transparent)}
+  & .g6-robo.espera .ri-motivo{color:var(--label-1)}
+  & .g6-robo .ri-rodar{grid-column:2/4;justify-self:start;height:24px;margin-top:6px;padding:0 10px;border:0;border-radius:var(--r-mini);
+    background:var(--fill-2);color:var(--label-1);font:600 11px/14px var(--font-sans)}
+  & .g6-robo .ri-rodar:hover{background:color-mix(in srgb,var(--status-error) 22%,transparent)}
+  & .g6-robo .ri-rodar:disabled{opacity:.6}
+  /* o que um robô mandou para ele decidir (era o "Para revisar") */
+  & #revBloco{flex:none;max-height:45%;overflow:auto;scrollbar-gutter:stable;padding:8px 4px 6px 12px;display:flex;flex-direction:column;gap:7px}
+  & #revBloco .g6-grupo{padding-top:0}
+  & #revBloco.hidden{display:none}
+}
+@media (max-width: 820px), (pointer: coarse) and (max-width: 1100px) {
+  body:has(#btnGaveta) .side-view[data-view="robos"] .rot-item:is(.g6-robo,.g6-rot){min-height:48px}
+}
+.rot-item.g6-rot .ri-pt{margin-top:6px}
+.ri-ultimo{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--label-1);max-height:140px;overflow:auto}
+/* ---- a faixa "Continuando no Terminal" (em cima da caixa de escrever) ---- */
+.g6-terminal{display:flex;align-items:center;gap:10px;margin:6px 10px;padding:8px 10px;border-radius:9px;
+  background:var(--fill-3);box-shadow:inset 0 0 0 1px var(--separator);font:var(--f-sub);color:var(--label-2)}
+.g6-terminal .ic{width:14px;height:14px;flex:none;color:var(--label-2)}
+.g6-terminal b{display:block;color:var(--label-1);font-weight:600}
+.g6-terminal .g6t-txt{flex:1;min-width:0}
+.g6-terminal .rd-bt{height:24px;padding:0 10px;font:var(--f-callout)}
+/* os dois botões do cabeçalho do Robôs ficam sempre à vista, lado a lado (o "+" é a porta de entrada) */
+.side-view[data-view="robos"] .side-head .mini{position:static;opacity:1;margin:0}
+.side-view[data-view="robos"] .g6-head-acoes{display:flex;align-items:center;gap:2px}
+
+/* 22/11: janelinha "Entender" do robô vermelho (mesmo visual do Mais detalhes) */
+#roboAjuda{position:fixed;z-index:8800;display:flex;flex-direction:column;border-radius:16px;overflow:hidden;
+  background:var(--bg-content);box-shadow:var(--shadow-float),inset 0 0 0 1px var(--glass-edge);color:var(--label-1);
+  animation:menu-abre var(--dur-fast) ease-out}
+#roboAjuda .md-top{flex:none;display:flex;align-items:center;gap:6px;height:42px;padding:0 8px 0 14px;border-bottom:1px solid var(--separator)}
+#roboAjuda .md-tit{flex:1;font:600 13px/18px var(--font-sans)}
+#roboAjuda .md-levar{flex:none;height:26px;display:flex;align-items:center;gap:5px;padding:0 9px;border:0;border-radius:6px;
+  background:transparent;color:var(--label-2);font:500 12px/15px var(--font-sans)}
+#roboAjuda .md-levar .ic{width:13px;height:13px}
+#roboAjuda .md-levar:hover{background:var(--fill-3);color:var(--label-1)}
+#roboAjuda .md-x{flex:none;width:26px;height:26px;display:grid;place-items:center;padding:0;border:0;border-radius:6px;background:transparent;color:var(--label-3)}
+#roboAjuda .md-x:hover{background:var(--fill-3);color:var(--label-1)}
+#roboAjuda .md-x .ic{width:12px;height:12px}
+#roboAjuda .md-corpo{flex:1;min-height:0;overflow:auto;padding:14px 16px;display:flex;flex-direction:column;gap:12px;
+  font:400 14px/21px var(--font-sans)}
+#roboAjuda .md-trecho{padding:6px 10px;border-radius:8px;background:var(--fill-3);box-shadow:inset 2px 0 0 var(--label-3);
+  color:var(--label-2);font:400 12px/17px var(--font-sans);display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
+#roboAjuda .md-eu{align-self:flex-end;max-width:85%;padding:7px 11px;border-radius:12px;background:var(--fill-2);white-space:pre-wrap}
+#roboAjuda .md-ia > :first-child{margin-top:0}
+#roboAjuda .md-ia > :last-child{margin-bottom:0}
+#roboAjuda .md-ia p{margin:0 0 8px}
+#roboAjuda .md-ia code{font:400 12.5px/18px var(--font-mono);padding:1px 4px;border-radius:4px;background:var(--fill-3)}
+#roboAjuda .md-pensando{display:flex;align-items:center;gap:8px;color:var(--label-2);font-size:13px}
+#roboAjuda .md-erro{color:var(--status-error)}
+#roboAjuda .md-pe{flex:none;display:flex;align-items:flex-end;gap:8px;margin:0 10px 10px;padding:8px 8px 8px 12px;border-radius:14px;
+  background:var(--fill-3);box-shadow:inset 0 0 0 1px var(--separator)}
+#roboAjuda .md-in{flex:1;min-height:20px;max-height:120px;resize:none;border:0;outline:0;background:transparent;color:var(--label-1);
+  font:400 14px/20px var(--font-sans);padding:3px 0}
+#roboAjuda .md-in::placeholder{color:var(--label-3)}
+#roboAjuda .md-ir{flex:none;width:28px;height:28px;display:grid;place-items:center;padding:0;border:0;border-radius:50%;
+  background:var(--accent);color:var(--on-accent)}
+#roboAjuda .md-ir .ic{width:14px;height:14px}
+#roboAjuda.ocupado .md-ir{opacity:.4}
+#roboAjuda .ra-fazer{flex:none;height:28px;padding:0 12px;border:0;border-radius:14px;background:var(--fill-2);color:var(--label-1);font:600 12px/15px var(--font-sans)}
+#roboAjuda .ra-fazer:hover{background:var(--fill-1,var(--fill-2));box-shadow:inset 0 0 0 1px var(--separator)}
+#roboAjuda.ocupado .ra-fazer{opacity:.5}
+#roboAjuda .md-trecho{color:var(--status-error)}
+.side-view[data-view="robos"] .g6-robo .ri-botoes{grid-column:2/4;display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.side-view[data-view="robos"] .g6-robo .ri-botoes .ri-rodar{margin-top:0}
+.side-view[data-view="robos"] .g6-robo .ri-entender{display:flex;align-items:center;gap:4px;height:24px;padding:0 9px;border:0;border-radius:var(--r-mini);
+  background:var(--fill-2);color:var(--label-1);font:600 11px/14px var(--font-sans)}
+.side-view[data-view="robos"] .g6-robo .ri-entender .ic{width:12px;height:12px}
+.side-view[data-view="robos"] .g6-robo .ri-entender:hover{background:var(--fill-1,var(--fill-3))}
+
+#roboAjuda .md-ia :is(ol,ul){margin:0 0 8px;padding-left:20px}
+#roboAjuda .md-ia li{margin:0 0 4px}
+
+/* botão de recarregar dos Robôs gira enquanto relê */
+#g6Recarregar.g6-girando svg{animation:ck-spin .7s linear infinite;transform-origin:50% 50%}
+#g6Recarregar.g6-girando{cursor:default;opacity:1}

@@ -146,7 +146,34 @@ contextBridge.exposeInMainWorld('api', {
   /* leva 11: rotinas do launchd. Listar é LEITURA; disparar roda o robô de verdade e o main o
      mantém fora do mapa servido pelo Wi-Fi (R1). */
   rotinasListar: () => ipcRenderer.invoke('rotinas:listar'),
+  robosOutros: () => ipcRenderer.invoke('robos:outros'),
+  robosRodar: (o) => ipcRenderer.invoke('robos:rodar', o),
   rotinasDisparar: (o) => ipcRenderer.invoke('rotinas:disparar', o),
+  /* g6-automacao: rotinas criadas pelo Cockpit, funcionários, conectores por aba, diagnóstico,
+     Continuar no Terminal, cockpit:// e contas cifradas. Todos fora do Wi-Fi no main, menos
+     funcionarios:listar e funcionarios:resolvi (só leitura e "Já resolvi"). */
+  rotinasCriar: (o) => ipcRenderer.invoke('rotinas:criar', o),
+  rotinasApagar: (o) => ipcRenderer.invoke('rotinas:apagar', o),
+  rotinasLigar: (o) => ipcRenderer.invoke('rotinas:ligar', o),
+  rotinasLog: (o) => ipcRenderer.invoke('rotinas:log', o),
+  rotinasModelos: () => ipcRenderer.invoke('rotinas:modelos'),
+  rotinasFinder: (o) => ipcRenderer.invoke('rotinas:finder', o),
+  rotinasItensDeInicio: () => ipcRenderer.invoke('rotinas:itensDeInicio'),
+  rotinasDoCockpit: () => ipcRenderer.invoke('rotinas:doCockpit'),
+  rotinasAbrirPasta: (o) => ipcRenderer.invoke('rotinas:abrirPasta', o),
+  funcionariosListar: () => ipcRenderer.invoke('funcionarios:listar'),
+  funcionariosAbrir: (o) => ipcRenderer.invoke('funcionarios:abrir', o),
+  funcionariosLink: (o) => ipcRenderer.invoke('funcionarios:link', o),
+  funcionariosResolvi: (o) => ipcRenderer.invoke('funcionarios:resolvi', o),
+  mcpDiagnostico: (o) => ipcRenderer.invoke('mcp:diagnostico', o),
+  mcpRecarregar: (o) => ipcRenderer.invoke('mcp:recarregar', o),
+  conectoresLista: (o) => ipcRenderer.invoke('conectores:lista', o),
+  conectoresReligarCodex: () => ipcRenderer.invoke('conectores:religar-codex'),
+  terminalContinuar: (o) => ipcRenderer.invoke('terminal:continuar', o),
+  terminalAberto: (o) => ipcRenderer.invoke('terminal:aberto', o),
+  onDeFora: (cb) => ipcRenderer.on('deFora:acao', (_e, a) => cb(a)),
+  deForaPronto: () => ipcRenderer.invoke('deFora:pronto'),
+  contasCifraDisponivel: () => ipcRenderer.invoke('contas:cifraDisponivel'),
   mcpList: (e) => ipcRenderer.invoke('mcp:list', e),
   mcpAcao: (o) => ipcRenderer.invoke('mcp:acao', o),
   avisarPronto: (o) => ipcRenderer.invoke('aviso:pronto', o),
@@ -177,7 +204,39 @@ contextBridge.exposeInMainWorld('api', {
   termResize: (o) => ipcRenderer.invoke('term:resize', o),
   onTermEvent: (cb) => ipcRenderer.on('term:event', (_e, p) => cb(p)),
 
+  /* g2-estudar: o Estudar. Registro dos estudos, "Salvar no caderno" (arquivo .md) e baralho de cartões de
+     revisão. Apagar e salvar no caderno só no Mac (ipcMain.handle direto no main). */
+  estudoListar: (o) => ipcRenderer.invoke('estudo:listar', o),
+  estudoGravar: (o) => ipcRenderer.invoke('estudo:gravar', o),
+  estudoApagar: (o) => ipcRenderer.invoke('estudo:apagar', o),
+  estudoSalvarNota: (o) => ipcRenderer.invoke('estudo:salvarNota', o),
+  cartoesListar: () => ipcRenderer.invoke('cartoes:listar'),
+  cartoesGuardar: (o) => ipcRenderer.invoke('cartoes:guardar', o),
+  cartoesResponder: (o) => ipcRenderer.invoke('cartoes:responder', o),
+  cartoesApagar: (o) => ipcRenderer.invoke('cartoes:apagar', o),
   onPaneEvent: (cb) => ipcRenderer.on('pane:event', (_e, p) => cb(p)),
+  /* g4-seguranca: trava de segurança, caixa de revisão, aprovar de longe e "Planejar primeiro" */
+  segurancaLer: () => ipcRenderer.invoke('seguranca:ler'),
+  segurancaGravar: (o) => ipcRenderer.invoke('seguranca:gravar', o),
+  travaAbrirLista: () => ipcRenderer.invoke('trava:abrirLista'),
+  travaConferir: (o) => ipcRenderer.invoke('trava:conferir', o),
+  onSegurancaRecado: (cb) => ipcRenderer.on('seguranca:recado', (_e, p) => cb(p)),
+  revisaoListar: () => ipcRenderer.invoke('revisao:listar'),
+  revisaoAcao: (o) => ipcRenderer.invoke('revisao:acao', o),         // { chave, indice, texto?, confirmado?, assinatura, permitirSempre? }
+  revisaoConcluir: (o) => ipcRenderer.invoke('revisao:concluir', o), // { chave, como: 'concluido'|'descartado' }
+  revisaoMiniatura: (o) => ipcRenderer.invoke('revisao:miniatura', o),
+  revisaoImagem: (o) => ipcRenderer.invoke('revisao:imagem', o),
+  revisaoAbrir: (o) => ipcRenderer.invoke('revisao:abrir', o),
+  revisaoLink: (o) => ipcRenderer.invoke('revisao:link', o),
+  revisaoAbrirPasta: () => ipcRenderer.invoke('revisao:abrirPasta'),
+  onRevisaoMudou: (cb) => ipcRenderer.on('revisao:mudou', () => cb()),
+  longeRetrato: (r) => ipcRenderer.invoke('longe:retrato', r).catch(() => false),
+  longeVer: (o) => ipcRenderer.invoke('longe:ver', o),
+  longeResponder: (o) => ipcRenderer.invoke('longe:responder', o),
+  imessageTeste: () => ipcRenderer.invoke('imessage:teste'),
+  telegramTeste: () => ipcRenderer.invoke('telegram:teste'),
+  telegramEstado: () => ipcRenderer.invoke('telegram:estado'),
+  planoGuardar: (o) => ipcRenderer.invoke('plano:guardar', o),
   // espelho Mac <-> celular (16/11): a janela principal manda o retrato dos chats e recebe os
   // pedidos que o celular faz (enviar, parar, clique repassado, rascunho)
   espelhoMac: (lote) => ipcRenderer.invoke('espelho:mac', lote).catch(() => false),
@@ -187,4 +246,40 @@ contextBridge.exposeInMainWorld('api', {
   onMenu: (cb) => ipcRenderer.on('menu', (_e, action) => cb(action)),
   // erro interno do processo principal: em vez de o app sumir da tela, aparece um aviso
   onErroApp: (cb) => ipcRenderer.on('app:erro', (_e, p) => cb(p)),
+
+  /* g3-debate — debate entre motores (Codex e Claude discutem lendo o projeto, só leitura) e
+     concurso de agentes (worktree do Claude e do Codex). Rodam IA de verdade e mexem no git:
+     canais diretos, só a janela do Mac (no celular o web.js responde que só funciona no Mac). */
+  debateStart: (o) => ipcRenderer.invoke('debate:start', o),
+  debateGet: (id) => ipcRenderer.invoke('debate:get', id),
+  debateList: () => ipcRenderer.invoke('debate:list'),
+  debateLeitura: (o) => ipcRenderer.invoke('debate:leitura', o),
+  debateContinue: (o) => ipcRenderer.invoke('debate:continue', o),
+  debateStop: (id) => ipcRenderer.invoke('debate:stop', id),
+  debateReview: (o) => ipcRenderer.invoke('debate:review', o),
+  onDebateEvent: (cb) => ipcRenderer.on('debate:event', (_e, p) => cb(p)),
+  concursoCriar: (o) => ipcRenderer.invoke('concurso:criar', o),
+  concursoResumo: (o) => ipcRenderer.invoke('concurso:resumo', o),
+  concursoDescartar: (o) => ipcRenderer.invoke('concurso:descartar', o),
+  concursoFecharLado: (o) => ipcRenderer.invoke('concurso:fecharLado', o),
+  concursoLimparOrfaos: (o) => ipcRenderer.invoke('concurso:limparOrfaos', o),
+  concursoEscolhido: (o) => ipcRenderer.invoke('concurso:escolhido', o),
+  /* g5-tela — só a janela do Mac (canais fora do HANDLERS): "Ver como ficou" (print da
+     página local), recorte de tela que vira anexo e a chave do player de áudio/vídeo do Mac */
+  printPagina: (o) => ipcRenderer.invoke('print:pagina', o),
+  recorteTirar: () => ipcRenderer.invoke('recorte:tirar'),
+  recorteAjustes: () => ipcRenderer.invoke('recorte:ajustes'),
+  chaveMidia: () => ipcRenderer.invoke('midia:chave'),
+  /* g1-conversa — recursos da conversa. Todos ipcMain.handle direto no main (fora do mapa do celular):
+     fazem o Mac falar, gastam cota, gravam arquivo ou rodam a página da IA. */
+  ouvirFalar: (o) => ipcRenderer.invoke('ouvir:falar', o),       // { id, texto, auto }
+  ouvirParar: () => ipcRenderer.invoke('ouvir:parar'),
+  ouvirVozes: () => ipcRenderer.invoke('ouvir:vozes'),
+  onOuvirFim: (cb) => ipcRenderer.on('ouvir:fim', (_e, p) => cb(p)),
+  proximoSugerir: (o) => ipcRenderer.invoke('proximo:sugerir', o),   // { paneId, pedido, resposta }
+  proximoCancelar: (o) => ipcRenderer.invoke('proximo:cancelar', o),
+  copiarTabela: (o) => ipcRenderer.invoke('clipboard:copiarTabela', o),   // { texto (TSV), html }
+  exportarResposta: (o) => ipcRenderer.invoke('resposta:exportar', o),
+  miniPedido: (acao, paneId, dados) => ipcRenderer.invoke('mini:pedido', acao, paneId, dados),
+  onMini: (cb) => ipcRenderer.on('mini:evento', (_e, p) => cb(p)),
 });

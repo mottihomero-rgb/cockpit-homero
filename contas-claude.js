@@ -81,11 +81,46 @@ function criarContasClaude({ HOME, pastaDados, EH_WIN = process.platform === 'wi
     };
   }
   let cfg = lerCfg();
+  // pasta de conta com login que ficou fora do registro (26/11): volta para a lista. "Tirar conta" apaga a pasta,
+  // então pasta viva com e-mail é conta que o registro perdeu, não conta tirada de propósito.
+  function adotarOrfas() {
+    if (EH_WIN) return;
+    let nomes = [];
+    try { nomes = fs.readdirSync(RAIZ); } catch { return; }
+    const conhecidas = new Set(cfg.extras.map(e => path.basename(e.dir)));
+    let mudou = false;
+    for (const nome of nomes) {
+      if (conhecidas.has(nome) || !/^c[0-9a-f]{6,}$/.test(nome)) continue;
+      let dir = path.join(RAIZ, nome);
+      try { dir = path.join(fs.realpathSync(RAIZ), nome); } catch {}
+      const email = String(((lerJson(path.join(dir, '.claude.json'), {}).oauthAccount) || {}).emailAddress || '').trim();
+      if (!email) continue;
+      let criadaEm = 0; try { criadaEm = fs.statSync(dir).birthtimeMs || 0; } catch {}
+      cfg.extras.push({ id: nome, dir, pendente: false, criadaEm, email });
+      mudou = true;
+    }
+    if (mudou) salvarCfgCedo();
+  }
+  function salvarCfgCedo() { try { gravarJson(ARQ(), cfg); } catch {} }
+  adotarOrfas();
   const salvarCfg = () => { try { gravarJson(ARQ(), cfg); } catch (e) { anota('contas-claude: não salvei o registro:', e && e.message); } };
 
   const extrasConfirmadas = () => cfg.extras.filter(e => !e.pendente);
   const principal = () => ({ id: PRINCIPAL, dir: null, principal: true });
-  const todas = () => EH_WIN ? [principal()] : [principal(), ...extrasConfirmadas().map(e => ({ ...e, principal: false }))];
+  // a mesma conta logada em duas pastas (ex.: a principal foi trocada para uma conta que já era extra) aparece uma vez só:
+  // a principal ganha; entre extras, a primeira. Repetida não é lida nem entra na troca (só gastaria consulta).
+  const todas = () => {
+    if (EH_WIN) return [principal()];
+    const vistos = new Set([emailDe(principal()).toLowerCase()].filter(Boolean));
+    const lista = [principal()];
+    for (const e of extrasConfirmadas()) {
+      const em = String(emailDe(e) || e.email || '').toLowerCase();
+      if (em && vistos.has(em)) continue;
+      if (em) vistos.add(em);
+      lista.push({ ...e, principal: false });
+    }
+    return lista;
+  };
   const achar = (id) => todas().find(c => c.id === id) || null;
   function contaAtiva() { return achar(cfg.ativa) || principal(); }
   const idAtiva = () => contaAtiva().id;
@@ -146,10 +181,16 @@ function criarContasClaude({ HOME, pastaDados, EH_WIN = process.platform === 'wi
   }
 
   /* ---------- quem é cada conta ---------- */
+  const cacheEmail = new Map();   // arquivo -> { mtime, email }: o .claude.json passa de 150 KB e todas() roda toda hora
   function emailDe(c) {
     const arq = c.dir ? path.join(c.dir, '.claude.json') : path.join(HOME, '.claude.json');
+    let mt = 0; try { mt = fs.statSync(arq).mtimeMs; } catch { return ''; }
+    const g = cacheEmail.get(arq);
+    if (g && g.mtime === mt) return g.email;
     const o = lerJson(arq, {}).oauthAccount || {};
-    return String(o.emailAddress || '').trim();
+    const email = String(o.emailAddress || '').trim();
+    cacheEmail.set(arq, { mtime: mt, email });
+    return email;
   }
   async function emailPorStatus(c) {
     if (!rodarCli) return '';
@@ -182,7 +223,14 @@ function criarContasClaude({ HOME, pastaDados, EH_WIN = process.platform === 'wi
   /* ---------- uso de cada conta ---------- */
   const usos = new Map();       // id -> { dados, quando, pausaAte, pausa, voando, erro, renovadoEm }
   const esgotadas = new Map();  // id -> até quando vale "bateu o limite"
-  const usoDe = (id) => { let u = usos.get(id); if (!u) { u = { dados: null, quando: 0, pausaAte: 0, pausa: 0, voando: null, erro: '', renovadoEm: 0 }; usos.set(id, u); } return u; };
+  const ARQ_USO = () => path.join(pastaDados(), 'ultimo-uso-claude.json');
+  // o último número bom de cada conta fica no disco: abrir o app com a consulta segurada (429) não deixa o anel em "—"
+  function ultimoUso(id) { const r = lerJson(ARQ_USO(), {})[id]; return r && r.dados && r.quando ? r : null; }
+  function guardarUso(id, dados, quando) {
+    try { const t = lerJson(ARQ_USO(), {}); t[id] = { dados: { five_hour: dados.five_hour, seven_day: dados.seven_day }, quando }; gravarJson(ARQ_USO(), t); }
+    catch (e) { anota('contas-claude: não guardei o último uso:', e && e.message); }
+  }
+  const usoDe = (id) => { let u = usos.get(id); if (!u) { u = { dados: null, quando: 0, pausaAte: 0, pausa: 0, voando: null, erro: '', renovadoEm: 0 }; const g = ultimoUso(id); if (g) { u.dados = g.dados; u.quando = g.quando; u.erro = 'leitura-antiga'; } usos.set(id, u); } return u; };
 
   async function renovarLogin(c) {
     // um processo curto do próprio CLI renova o login (e grava no Chaveiro). No máximo 1 vez a cada 30 min.
@@ -195,22 +243,28 @@ function criarContasClaude({ HOME, pastaDados, EH_WIN = process.platform === 'wi
       await rodarCli(['-p', 'ok', '--model', 'haiku', '--max-turns', '1', '--output-format', 'json', '--no-session-persistence',
         '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--disable-slash-commands', '--setting-sources', 'project,local'],
       { env: envDaConta(c, buildEnv ? buildEnv() : process.env), timeout: 120000, cwd });
-      return true;
-    } catch (e) { anota('contas-claude: não consegui renovar o login de', c.id, e && e.message); return false; }
+    } catch (e) { anota('contas-claude: não consegui renovar o login de', c.id, e && e.message); }
+    // o login do Claude tem prazo máximo: passado dele, o CLI responde "reached its time limit and cannot be renewed"
+    // e só entrar de novo resolve. Sem esta marca o topo seguia mostrando o último número como se fosse de hoje.
+    const cred = await lerCredencial(c).catch(() => null);
+    if (cred && !(cred.expiresAt && cred.expiresAt - agora() < 60000)) return true;
+    if (c.dir) { u.erro = 'precisa-entrar'; anota('contas-claude: login de', c.id, 'venceu de vez, precisa entrar de novo'); }
+    return false;
   }
 
   async function lerUsoDaConta(c, forcar) {
     const u = usoDe(c.id), t = agora();
-    if (!forcar && u.dados && t - u.quando < LEITURA_VALE_MS) return u;
+    if (!forcar && u.dados && !u.erro && t - u.quando < LEITURA_VALE_MS) return u;
     if (t < u.pausaAte) return u;
     if (u.voando) return u.voando;
     u.voando = (async () => {
       try {
         let cred = await lerCredencial(c);
-        if (!cred) { u.erro = 'sem-login'; return u; }
-        if (cred.expiresAt && cred.expiresAt - agora() < 60000) { u.erro = 'vencido'; return u; }
+        if (!cred) { u.erro = c.dir ? 'precisa-entrar' : 'sem-login'; return u; }
+        // 'precisa-entrar' fica até um login novo: o CLI já disse que este não renova mais
+        if (cred.expiresAt && cred.expiresAt - agora() < 60000) { u.erro = u.erro === 'precisa-entrar' ? 'precisa-entrar' : 'vencido'; return u; }
         let r = await buscar(USO_URL, { headers: { Authorization: 'Bearer ' + cred.accessToken, 'anthropic-beta': 'oauth-2025-04-20' } });
-        if (r.status === 401 || r.status === 403) { u.erro = 'vencido'; return u; }
+        if (r.status === 401 || r.status === 403) { u.erro = u.erro === 'precisa-entrar' ? 'precisa-entrar' : 'vencido'; return u; }
         if (r.status === 429) {
           const pediu = Number(r.headers && r.headers.get && r.headers.get('retry-after')) * 1000;
           u.pausa = Math.min(15 * 60000, Math.max(60000, pediu > 0 ? pediu : (u.pausa * 2 || 120000)));
@@ -219,6 +273,7 @@ function criarContasClaude({ HOME, pastaDados, EH_WIN = process.platform === 'wi
         }
         if (!r.ok) { u.erro = 'http-' + r.status; return u; }
         u.dados = await r.json(); u.quando = agora(); u.erro = ''; u.pausa = 0; u.pausaAte = 0;
+        guardarUso(c.id, u.dados, u.quando);
         return u;
       } catch (e) { u.erro = 'falhou'; return u; }
       finally { u.voando = null; }
@@ -296,6 +351,11 @@ function criarContasClaude({ HOME, pastaDados, EH_WIN = process.platform === 'wi
   }
 
   /* ---------- rodada de leitura ---------- */
+  function receberDaAtiva(id, d) {
+    const u = usoDe(id);
+    u.dados = d; u.quando = d.velho || agora(); u.erro = d.velho ? 'muita-consulta' : '';
+    if (!d.velho) guardarUso(id, d, u.quando);
+  }
   let usoDaAtivaFn = null, timer = null, primeiro = null;
   async function rodada() {
     const lista = todas();
@@ -304,7 +364,7 @@ function criarContasClaude({ HOME, pastaDados, EH_WIN = process.platform === 'wi
         if (c.id === idAtiva() && usoDaAtivaFn) {
           // a conta em uso é lida pelo mesmo caminho da faixa de uso do app (uma leitura só)
           const d = await usoDaAtivaFn();
-          if (d && !d.limitado) { const u = usoDe(c.id); u.dados = d; u.quando = agora(); u.erro = ''; }
+          if (d && !d.limitado) receberDaAtiva(c.id, d);
         } else await lerUsoDaConta(c, false);
       } catch (e) { anota('contas-claude: leitura falhou:', e && e.message); }
     }
@@ -314,6 +374,11 @@ function criarContasClaude({ HOME, pastaDados, EH_WIN = process.platform === 'wi
       for (const c of lista) if (c.id !== idAtiva() && usoDe(c.id).erro === 'vencido') await renovarLogin(c);
     }
     await avaliar();
+    // o topo mostra o limite de cada conta: extra parada com login vencido renova (no máx. 1 vez a cada
+    // 30 min). Vem por último para não atrasar a troca de quem está perto do limite.
+    for (const c of lista) {
+      if (c.dir && c.id !== idAtiva() && usoDe(c.id).erro === 'vencido' && await renovarLogin(c)) await lerUsoDaConta(c, true);
+    }
   }
   function iniciar({ usoDaAtiva, aoTrocar } = {}) {
     usoDaAtivaFn = usoDaAtiva || null;
@@ -361,14 +426,23 @@ function criarContasClaude({ HOME, pastaDados, EH_WIN = process.platform === 'wi
     if (!email) email = await emailPorStatus(e);
     if (!email) email = await emailPorPerfil(e);
     if (!email) { return { error: 'O login não terminou. Tente de novo.' }; }
-    const dono = todas().find(c => c.id !== id && emailDe(c).toLowerCase() === email.toLowerCase());
-    const doPrincipal = emailDe(principal()).toLowerCase() === email.toLowerCase();
-    if (dono || doPrincipal) {
+    const mesmo = (x) => String(x || '').toLowerCase() === email.toLowerCase();
+    if (mesmo(emailDe(principal()))) {
       cancelar(id);
-      return { error: 'A conta ' + email + ' já está na lista.' };
+      return { error: 'O navegador entrou com ' + email + ', que já é a conta principal. No claude.ai, saia dessa conta (ou abra o link numa janela anônima), entre com a outra e vincule de novo.' };
     }
-    e.pendente = false; e.email = email; salvarCfg();
-    return { ok: true, id, email };
+    // a mesma conta já era extra: é "entrar de novo" (login vencido). A pasta nova assume o lugar da velha.
+    const velhas = cfg.extras.filter(x => x.id !== id && !x.pendente && (mesmo(emailDe(x)) || mesmo(x.email)));
+    const eraAtiva = velhas.some(x => x.id === cfg.ativa);
+    for (const v of velhas) {
+      try { await new Promise((res) => execFile('security', ['delete-generic-password', '-s', servicoDe(v), '-a', usuario], () => res())); } catch {}
+      cfg.extras = cfg.extras.filter(x => x.id !== v.id);
+      apagarDir(v.dir); usos.delete(v.id); esgotadas.delete(v.id);
+    }
+    e.pendente = false; e.email = email;
+    if (eraAtiva) cfg.ativa = id;
+    salvarCfg();
+    return { ok: true, id, email, deNovo: velhas.length > 0 };
   }
   function cancelar(id) {
     const e = cfg.extras.find(x => x.id === id);
@@ -408,15 +482,16 @@ function criarContasClaude({ HOME, pastaDados, EH_WIN = process.platform === 'wi
       auto: cfg.auto, limite: cfg.limite, ativa: idAtiva(), mac: !EH_WIN,
       contas: todas().map(c => {
         const r = resumoDe(c.id);
-        return { id: c.id, principal: !!c.principal, email: c.principal ? emailDe(c) : (c.email || emailDe(c)),
-          ativa: c.id === idAtiva(), sessao: r.sessao, semana: r.semana, quando: r.quando, erro: r.erro,
+        const pe = !c.principal && (usos.get(c.id) || {}).erro === 'precisa-entrar';
+        return { id: c.id, principal: !!c.principal, email: c.principal ? emailDe(c) : (emailDe(c) || c.email),
+          ativa: c.id === idAtiva(), sessao: pe ? null : r.sessao, semana: pe ? null : r.semana, quando: r.quando, erro: r.erro, precisaEntrar: pe,
           cheia: (esgotadas.get(c.id) || 0) > agora() };
       }),
     };
   }
   async function atualizarTudo() {
     for (const c of todas()) {
-      if (c.id === idAtiva() && usoDaAtivaFn) { try { const d = await usoDaAtivaFn(); if (d && !d.limitado) { const u = usoDe(c.id); u.dados = d; u.quando = agora(); u.erro = ''; } } catch {} }
+      if (c.id === idAtiva() && usoDaAtivaFn) { try { const d = await usoDaAtivaFn(); if (d && !d.limitado) receberDaAtiva(c.id, d); } catch {} }
       else await lerUsoDaConta(c, false);
     }
     return estado();
@@ -433,6 +508,7 @@ function criarContasClaude({ HOME, pastaDados, EH_WIN = process.platform === 'wi
   return {
     PRINCIPAL, LIMITE_BATIDO,
     contaAtiva, achar, todas, envDaConta, prepararDir, servicoDe, estado, atualizarTudo, tokenDaAtiva,
+    ultimoUso,
     nova, confirmar, cancelar, remover, usar, ligarAuto, avaliar, limiteBateu, iniciar, parar, rodada,
     emailDaConta: (id) => { const c = achar(id); return c ? (c.principal ? emailDe(c) : (c.email || emailDe(c))) : ''; },
     ehLimite: (texto) => LIMITE_BATIDO.test(String(texto || '')),

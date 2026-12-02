@@ -30,8 +30,25 @@
 <link rel="stylesheet" href="redesign/lateral.css">
 <link rel="stylesheet" href="redesign/menus.css">
 <link rel="stylesheet" href="redesign/sheets.css">
+<link rel="stylesheet" href="debate-concurso.css">
 <link rel="stylesheet" href="revisar-arquivo.css">
 <link rel="stylesheet" href="movimento.css">
+<!-- g5-tela: "Ver como ficou", marcar em cima do print e o player de áudio/vídeo -->
+<link rel="stylesheet" href="revisar-print.css">
+<link rel="stylesheet" href="recursos-tela.css">
+<!-- g1-conversa — respostas que desenham (gráfico, diagrama, mini página), tabelas vivas, exportar, Leitor e ouvir -->
+<link rel="stylesheet" href="visual-blocos.css">
+<link rel="stylesheet" href="mini-pagina.css">
+<link rel="stylesheet" href="leitor.css">
+<link rel="stylesheet" href="ouvir-resposta.css">
+<!-- g2-estudar: o Estudar no celular (o -celular muda regras dos outros dois, por isso vem depois) -->
+<link rel="stylesheet" href="redesign/estudar.css">
+<link rel="stylesheet" href="redesign/estudo-revisar.css">
+<link rel="stylesheet" href="redesign/estudar-cartoes.css">
+<link rel="stylesheet" href="redesign/estudar-celular.css">
+<link rel="stylesheet" href="caixa-revisao.css">  <!-- g4-seguranca -->
+<link rel="stylesheet" href="seguranca.css">  <!-- g4-seguranca -->
+<link rel="stylesheet" href="automacao.css">
 <!-- Capa de abertura: a caixa #abrindo, a primeira coisa do corpo da pagina. Este estilo vem
      DEPOIS dos .css de proposito, para nenhuma regra de fora mexer nela. Cor so por variavel. -->
 <style>
@@ -48,6 +65,7 @@
 @keyframes ab-anda{from{transform:translateX(-110%)}to{transform:translateX(300%)}}
 @media (prefers-reduced-motion:reduce){#abrindo .ab-risco::after{animation:none;width:100%}}
 </style>
+<link rel="stylesheet" href="redesign/ajustes.css">
 </head>
 <body>
 
@@ -137,6 +155,10 @@
     <button class="act" data-view="settings" title="Ajustes">
       <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M2.5 5h5.5M12 5h1.5M2.5 11h1.5M8 11h5.5"></path><circle cx="10" cy="5" r="1.75"></circle><circle cx="6" cy="11" r="1.75"></circle></g></svg>
     </button>
+    <!-- g6-automacao: Robôs (rotinas que o Cockpit cria + funcionários), renderer/automacao.js -->
+    <button class="act" data-view="robos" title="Robôs">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="10" height="8.5" rx="2.2"></rect><path d="M8 5V2.8M1.2 8.2v2.2M14.8 8.2v2.2M6.2 11.2h3.6"></path><circle cx="8" cy="2" r="0.9" fill="currentColor" stroke="none"></circle><circle cx="6" cy="8.4" r="1" fill="currentColor" stroke="none"></circle><circle cx="10" cy="8.4" r="1" fill="currentColor" stroke="none"></circle></svg>
+    <span class="act-selo hidden"></span></button>
   </nav>
 
   <aside id="sidebar">
@@ -148,6 +170,12 @@
       <!-- 26/09 (pedido dele): a Torre mora no topo das Conversas, num cartão próprio (pintarTorre):
            Esperando você, Prontas para ler e Trabalhando. Some quando não há nada disso. -->
       <section class="torre-bloco hidden" id="torreBloco" aria-label="Torre"><div class="torre" id="torre"></div></section>
+      <!-- g2-estudar: o baralho do Estudar. "N para revisar hoje", o total e o botão Revisar; some com o
+           baralho vazio. Desenhado por pintarEstudosLateral (estudo-revisar.js). -->
+      <section class="estudos-bloco hidden" id="estudosBloco" aria-label="Estudos">
+        <div class="side-head"><span>Estudos</span><span class="sh-conta" id="estConta"></span><button class="est-revisar" id="btnEstudosRevisar" type="button" title="Revisar os cartões de hoje">Revisar</button></div>
+        <div class="est-linhas"><span class="est-hoje" id="estHoje"></span><span class="est-total" id="estTotal"></span></div>
+      </section>
       <div class="side-head"><span>Conversas</span><button class="mini" data-reload="todas" title="Atualizar agora"><svg viewBox="0 0 16 16" class="ic" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5v3h-3"></path></g></svg></button></div>
       <!-- uso do plano: um bloco curto por IA que tem numero (pintarUsoLateral) -->
       <div class="cv-uso" id="cvUso"></div>
@@ -165,6 +193,7 @@
       <div class="cv-erros" id="cvErros"></div>
       <div class="hist" id="histTodas"></div>
     </div>
+    <!-- g4-seguranca: a coluna "Para revisar" (renderer/caixa-revisao.js desenha os itens) -->
     <div class="side-view hidden" data-view="settings">
       <div class="side-head"><span>Ajustes</span></div>
       <!-- Grupos em cartão (redesenho 25/09): cada linha é título + (i) + controle, 36 de
@@ -204,6 +233,24 @@
               <!-- o caminho mora DENTRO do botão: é um pop-up (mostra a pasta, clica e troca) -->
               <button class="aj-pop" id="btnDefCwd" title="Trocar pasta"><span class="path-box" id="defCwd">—</span><span class="aj-seta"><svg viewBox="0 0 16 16" class="ic" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6L8 3.5 10.5 6M5.5 10L8 12.5 10.5 10"></path></g></svg></span></button>
             </section>
+            <!-- g1-conversa — ler a resposta em voz alta (voz do Mac), avisar as IAs do que a tela desenha e sugerir o próximo passo.
+                 Os três são do Mac: no celular o app.js esconde os blocos. -->
+            <section class="aj" id="ouvirBloco">
+              <div class="aj-tit">Ler respostas em voz alta<button class="info" type="button" aria-label="Como funciona" data-dica="Ligado, quando um chat termina a resposta final é lida pela voz do Mac, de graça. Só com você no Mac (tela destravada e mexendo nos últimos 3 minutos). O alto-falante em cada resposta lê na hora; clique de novo para parar. Trocar de chat ou mandar mensagem também para. Código, tabelas e links compridos ficam de fora."></button></div>
+              <label class="chave"><input type="checkbox" id="chkLerRespostas"><span>Ler respostas em voz alta</span></label>
+              <div class="aj-voz" id="vozCampos">
+                <select class="aj-voz-campo" id="vozResposta" aria-label="Voz que lê as respostas"></select>
+                <button class="aj-pop" id="btnVozTeste" type="button" data-rotulo="Testar">Testar</button>
+              </div>
+            </section>
+            <section class="aj" id="visuaisBloco">
+              <div class="aj-tit">Respostas visuais<button class="info" type="button" aria-label="Como funciona" data-dica="Ligado, todo chat novo ou reaberto do Claude e do Codex fica sabendo que esta tela desenha gráficos, diagramas e mini páginas, e quando usar cada um (números, processos, ferramenta que você pediu). Resposta simples continua em texto. Desligado, a IA não recebe o aviso, mas o que vier desenhado continua aparecendo."></button></div>
+              <label class="chave"><input type="checkbox" id="chkRespostasVisuais"><span>Respostas visuais (gráficos, diagramas, mini páginas)</span></label>
+            </section>
+            <section class="aj" id="sugProximoBloco">
+              <div class="aj-tit">Sugerir o próximo passo<button class="info" type="button" aria-label="Como funciona" data-dica="Ligado, quando um chat termina aparecem até 2 botões curtos com o que você provavelmente quer pedir em seguida. Clicar só preenche a caixa de texto: você confere e manda. Gasta um pouco da cota do Claude (o modelo Haiku) a cada resposta."></button></div>
+              <label class="chave"><input type="checkbox" id="chkSugestoesProximo"><span>Sugerir o próximo passo</span></label>
+            </section>
           </div>
         </div>
         <div class="aj-grupo">
@@ -227,6 +274,27 @@
             </section>
           </div>
         </div>
+      </div>
+    </div>
+    <!-- g6-automacao: o painel Robôs. "Precisa de você" (funcionarios.js) em cima, o formulário
+         da nova rotina (#g6Nova, fora da lista para a repintura não apagar o que ele digita) e a lista. -->
+    <div class="side-view hidden" data-view="robos">
+      <div class="side-head"><span>Robôs</span><span class="g6-head-acoes">
+        <button class="mini" id="g6NovaRotina" title="Nova rotina"><svg viewBox="0 0 16 16" class="ic" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button>
+        <button class="mini" id="g6Recarregar" title="Atualizar agora"><svg viewBox="0 0 16 16" class="ic" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5v3h-3"></path></svg></button>
+      </span></div>
+      <div class="g6-rolagem">
+        <section class="g6-fun hidden" id="funBloco" aria-label="Precisa de você">
+          <div class="g6-fun-tit"><span>Precisa de você</span><span id="funConta"></span></div>
+          <div id="funPendentes" class="g6-fun"></div>
+        </section>
+        <!-- 22/11: o "Para revisar" mora aqui: um lugar só. Some quando nenhum robô espera resposta -->
+        <section class="rev-bloco hidden" id="revBloco" aria-label="Esperando você">
+          <div class="g6-grupo">Esperando você</div>
+          <div class="rev" id="revisao"></div>
+        </section>
+        <div class="rot-nova hidden" id="g6Nova"></div>
+        <div class="rot g6-lista" id="g6Rotinas"></div>
       </div>
     </div>
   </aside>
@@ -420,9 +488,41 @@
 <script defer src="quadro.js"></script>
 <script defer src="layout-hugo.js"></script>
 <script defer src="revisar-arquivo.js"></script>
+<!-- g5-tela: peças puras do "Ver como ficou" e a camada de marcar o print -->
+<script defer src="revisar-print.js"></script>
+<script defer src="marcar-print.js"></script>
+<!-- g1-conversa — carregam antes do app.js e só definem funções (o app.js chama com typeof) -->
+<script defer src="ouvir-resposta.js"></script>
+<script defer src="sugestao-proximo.js"></script>
+<script defer src="instrucao-visual.js"></script>
+<script defer src="visual-blocos.js"></script>
+<script defer src="mini-pagina.js"></script>
+<script defer src="tabelas-vivas.js"></script>
+<script defer src="exportar-resposta.js"></script>
+<script defer src="leitor.js"></script>
+<!-- g2-estudar: o Estudar (antes do app.js) -->
+<script defer src="instrucao-estudo.js"></script>
+<script defer src="estudar-ponte.js"></script>
+<script defer src="estudar.js"></script>
+<script defer src="estudar-didatica.js"></script>
+<script defer src="estudo-revisar.js"></script>
+<script defer src="estudar-marcas.js"></script>
+<script defer src="estudar-cartoes.js"></script>
+<script defer src="automacao.js"></script>
 <script defer src="app.js"></script>
 <script defer src="mobile.js"></script>
 <script defer src="espelho.js"></script>
+<script defer src="audio-zap.js"></script>
 <script defer src="movimento.js"></script>
+<!-- g3-debate: debate e concurso (no celular ficam escondidos: rodam só no Mac) -->
+<script defer src="debate.js"></script>
+<script defer src="concurso.js"></script>
+<!-- g4-seguranca: caixa de revisão (só ver), aprovar de longe e "Planejar primeiro" -->
+<script defer src="plano-primeiro.js"></script>
+<script defer src="aprovar-longe.js"></script>
+<script defer src="caixa-revisao.js"></script>
+<script defer src="seguranca.js"></script>
+<script defer src="longe-celular.js"></script>
+<script defer src="funcionarios.js"></script>
 </body>
 </html>

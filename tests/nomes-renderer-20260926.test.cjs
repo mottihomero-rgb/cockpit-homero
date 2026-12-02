@@ -59,7 +59,7 @@ test('isMeta/is_meta nunca contam como pedidos; fala longa conserva a demanda no
  const m=h.c.materialDoNome(P);assert.equal(m.total,2);assert.equal(m.mensagens.length,2);assert.match(m.mensagens[1],/Crie criativos do Manual Claude para Meta$/);assert.ok(m.mensagens[1].length<=3000);
 });
 test('restaurar histórico preserva flag meta para nomeação sem alterar texto da bolha',()=>{
- const h=harness(),P=h.panel(0);h.c.userMsg=(p,t)=>p.hist.push({quem:'Você',texto:t});vm.runInContext(func('renderizarHistorico'),h.c);
+ const h=harness(),P=h.panel(0);h.c.userMsg=(p,t)=>p.hist.push({quem:'Você',texto:t});vm.runInContext(func('horaDasRespostas')+'\n'+func('renderizarHistorico'),h.c);// horaDasRespostas: auxiliar nova chamada antes da fala dele (sem P.chat ela não faz nada)
  h.c.renderizarHistorico(P,{role:'user',text:'SKILL',isMeta:true});h.c.renderizarHistorico(P,{role:'user',text:'PEDIDO'});
  assert.equal(P.hist.at(-2).texto,'SKILL');assert.equal(h.c.mensagensDele(P).length,1);assert.equal(h.c.mensagensDele(P)[0],'PEDIDO');
 });

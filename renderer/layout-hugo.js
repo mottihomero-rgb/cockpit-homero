@@ -264,10 +264,12 @@ function desenharPlano(P, itens) {
 function limparPlano(P) { P.plano = []; const cx = $('.pane-plano', P.el); if (cx) { P.tamanhoObserver?.unobserve(cx); cx.remove(); } }
 function limparSugestoes(P) { P.sugestoesPendentes = null; $('.p-sugs', P.el)?.remove(); }
 function mostrarSugestoes(P, itens) {
+  if (cfg.sugestoes === false) { limparSugestoes(P); return; }
+  // com o "próximo passo" ligado só fica frase curta, e uma longa que chega tarde não apaga as curtas
+  const soCurtas = cfg.sugestoesProximo === true && typeof sugestaoProximoDisponivel === 'function' && sugestaoProximoDisponivel();
+  const lista = [...new Set((Array.isArray(itens) ? itens : []).filter(t => typeof t === 'string' && t.trim()).map(t => t.trim().slice(0, 4000)).filter(t => !soCurtas || t.length <= SUG_LETRAS))].slice(0, 2);
+  if (!lista.length) { if (!soCurtas) limparSugestoes(P); return; }
   limparSugestoes(P);
-  if (cfg.sugestoes === false) return;
-  const lista = [...new Set((Array.isArray(itens) ? itens : []).filter(t => typeof t === 'string' && t.trim()).map(t => t.trim().slice(0, 4000)))].slice(0, 2);
-  if (!lista.length) return;
   if (P.busy) { P.sugestoesPendentes = lista; return; }
   const box = document.createElement('div'); box.className = 'p-sugs';
   box.setAttribute('aria-label', 'Sugestões de próxima mensagem');

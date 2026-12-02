@@ -1,0 +1,86 @@
+/* ============================================================================
+   Leva 15 (E1, 27/10/2026): o Estudar no CELULAR (só a tela do celular carrega este arquivo: index-web.html).
+
+   Mora aqui, e não no celular.css, porque as regras que ele muda (a barrinha da seleção em caixa.css, o pop-up e a
+   pílula em estudar.css, o painel Revisar em estudo-revisar.css) vêm do redesenho, que carrega DEPOIS do celular.css
+   e ganharia de qualquer regra de mesma força escrita lá. Este arquivo vem depois de todos eles.
+
+   Tudo vale só no layout de telefone (a MESMA condição do celular.css) e só com tokens: claro, escuro e contraste
+   aumentado seguem sozinhos. O JS (estudar.js) só acrescenta o "voltar" e tira a alça com SEM_ELECTRON.
+
+   Áreas seguras do iPhone: --sat, --sab, --sal e --sar (topo, base, esquerda e direita) são o env(safe-area-inset-*) que o
+   celular.css já define em :root (com 0px onde não há recorte); aqui só se usam, nunca se redefinem.
+   ============================================================================ */
+@media (max-width: 820px), (pointer: coarse) and (max-width: 1100px) {
+  /* a barrinha da seleção: dedo, não mouse. Quatro botões não cabem numa linha de 390: ficam dois por linha (com três,
+     como dentro do pop-up do estudo, o último ocupa a linha toda). Ela só fica ABAIXO da seleção por conta do JS (app.js). */
+  .bt-responder.sel-barra{display:flex;flex-wrap:wrap;gap:3px;height:auto;padding:3px;box-sizing:border-box;
+    width:calc(100vw - 16px - var(--sal) - var(--sar));max-width:420px;border-radius:14px}
+  .sel-barra .sb-op{flex:1 1 calc(50% - 3px);min-width:0;height:40px;padding:0 6px;border-radius:11px;
+    background:var(--fill-3);font-size:13.5px;overflow:hidden;text-overflow:ellipsis}
+  .sel-barra .sb-op + .sb-op::before{display:none}
+  .sel-barra .sb-op:active{background:var(--fill-1)}
+
+  /* o pop-up do estudo vira FOLHA: a tela toda, sem arrastar nem alça. Os números que o JS põe no style (left, top, width,
+     height) ficam para o Mac e para o iPad largo: aqui o !important manda. 100dvh é a tela de verdade; o --altura-app
+     (mobile.js) é o que o teclado deixa à vista, então a caixa de escrever nunca fica atrás dele. As áreas seguras do
+     iPhone (a ilha de cima, a barra de gestos de baixo e as laterais com o aparelho deitado) entram no cabeçalho e na
+     caixa (que já tem o recuo dela). */
+  #estudoPop{left:0 !important;top:0 !important;width:100% !important;
+    height:100vh !important;height:100dvh !important;height:var(--altura-app,100dvh) !important;
+    border-radius:0;box-shadow:none}
+  #estudoPop > .pane{width:100% !important;min-width:0 !important}
+  #estudoPop .ep-top{height:auto;min-height:calc(52px + var(--sat));gap:2px;cursor:default;box-sizing:border-box;
+    padding:var(--sat) calc(4px + var(--sar)) 0 calc(4px + var(--sal))}
+  #estudoPop .ep-tit{font-size:15px}
+  #estudoPop .ep-voltar{display:grid;flex:none;place-items:center;width:44px;height:44px;padding:0;border:0;border-radius:22px;
+    background:transparent;color:var(--accent)}
+  #estudoPop .ep-voltar .ic{width:22px;height:22px}
+  #estudoPop .ep-voltar:active,#estudoPop .ep-x:active,#estudoPop .ep-bt:active:not(:disabled){background:var(--fill-2)}
+  #estudoPop .ep-min{display:none}
+  #estudoPop .ep-x,#estudoPop .ep-bt{width:44px;height:44px;border-radius:22px}
+  #estudoPop .ep-x .ic{width:16px;height:16px}
+  #estudoPop .ep-bt .ic{width:19px;height:19px}
+  #estudoPop .ep-motor,#estudoPop .ep-motor.parado{height:44px;min-width:36px;margin-left:0;padding:0 6px;justify-content:center;border-radius:22px}
+  #estudoPop .ep-revisar{height:36px;padding:0 12px;border-radius:18px;font-size:13px}
+  #estudoPop .ep-ctx{min-height:40px;padding:4px 14px;font-size:13px}
+
+  /* a linha de botões de estudo rola de lado com o dedo; cada botão é do tamanho do toque */
+  #estudoPop .ep-acoes{margin:2px 8px 8px;gap:8px;-webkit-overflow-scrolling:touch;touch-action:pan-x}
+  #estudoPop .ep-acao{height:38px;padding:0 14px;font-size:14px}
+  #estudoPop .ep-conf{gap:6px 8px;margin-bottom:8px}
+  #estudoPop .ep-conf-n{width:40px;height:36px;font-size:14px;border-radius:9px}
+  #estudoPop .ep-conf-x{width:36px;height:36px}
+
+  /* minimizado: a pílula do estudo. O JS (estudar.js, estudoPosicionarPilula) mede a caixa de escrever do chat de origem e
+     põe o bottom dela logo acima; este bottom é só o palpite de antes da primeira medida. Com a gaveta aberta ela some. */
+  #estudoPilula{right:calc(12px + var(--sar));bottom:calc(88px + var(--sab));height:44px;border-radius:22px;
+    padding:0 18px 0 14px;font-size:14px;max-width:calc(100vw - 24px - var(--sal) - var(--sar))}
+  body.gaveta #estudoPilula{display:none}
+
+  /* "Estudos (n)" no cabeçalho do chat de origem e a lixeira de cada estudo no menu: alvo de dedo. A palavra "Estudos" sai
+     (sobra o livro e o número, como no painel estreito do Mac): o cabeçalho do celular já é apertado e o ramo do git sumia.
+     (A regra @container do estudar.css não vale aqui: no celular o .pane não é container, ver celular.css.) */
+  .hd-dir .p-estudos{position:relative;height:32px;padding:0 8px;font-size:12px;border-radius:8px}
+  .hd-dir .p-estudos::after{content:"";position:absolute;inset:-6px}
+  .hd-dir .p-estudos .pes-nome{display:none}
+  /* o menu "Estudos deste chat" e o "Trocar de IA" do pop-up põem a largura no style (320 e 220): no celular sobem de borda a borda, como os outros menus */
+  #estudoPop .modal.p-modal.como-menu > .modal-cx{width:100% !important}
+  .modal.p-modal.como-menu > .modal-cx:has(.mi[data-estudo]){width:100% !important}   /* (em regra à parte: um navegador sem :has() descartaria a lista inteira) */
+  .mi .mi-apagar{width:40px;height:40px;opacity:1;border-radius:20px}
+  .mi .mi-apagar .ic{width:15px;height:15px}
+
+  /* a seção "Estudos" da gaveta (o baralho) e a folha "Revisar cartões" */
+  .estudos-bloco .side-head .est-revisar{height:36px;padding:0 18px;border-radius:18px;font-size:14px}
+  #revCartoes{padding-bottom:calc(10px + var(--sab))}
+  .rc-cx{padding:18px 16px}
+  .rc-x{width:44px;height:44px;margin:-10px -12px -10px 0;border-radius:22px}
+  .rc-cx button.rc-errei,.rc-cx button.rc-dificil,.rc-cx button.rc-facil,.rc-cx button.rc-primario{height:44px;border-radius:22px;font-size:15px}
+  .rc-cx button.rc-nota{height:auto;min-height:56px;border-radius:14px}
+  .rc-cx button.rc-apagar,.rc-cx button.rc-apagar-nao,.rc-cx button.rc-apagar-sim{height:40px;padding:0 12px;font-size:14px}
+}
+/* celular deitado ou iPad: sobra largura, a barrinha da seleção volta a ser uma linha só */
+@media (min-width: 521px) and (max-width: 820px), (pointer: coarse) and (min-width: 521px) and (max-width: 1100px) {
+  .bt-responder.sel-barra{flex-wrap:nowrap;width:auto;max-width:none}
+  .sel-barra .sb-op{flex:0 0 auto;padding:0 14px}
+}

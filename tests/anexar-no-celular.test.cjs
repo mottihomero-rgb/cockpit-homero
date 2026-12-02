@@ -40,7 +40,14 @@ test('o + tem só Anexar arquivo e Fotografar, com ícone, no Mac e no telefone'
     assert.equal(l.map(i => i.nome).join('|'), 'Anexar arquivo|Fotografar');
     assert.equal(l.map(i => i.ic).join('|'), 'clip|camera');
   }
-  assert.doesNotMatch(src, /Recortar a tela'|recortarTela\(/, 'o recorte de tela saiu do app');
+  /* g5-tela: o recorte de tela voltou, mas fora do +. O próprio app.js diz: "O + de anexo
+     continua só com Anexar arquivo e Fotografar (regra de 26/09): o recorte fica no atalho e no
+     menu" (⌘⇧R, menu Painel › Recortar a tela). A lista acima já prova que o + não o tem;
+     aqui trava que ele mora no atalho e não dentro do menuAnexo. */
+  const m = src.indexOf('function menuAnexo(P) {');
+  const corpoMenu = src.slice(m, src.indexOf('\n}\n', m));
+  assert.doesNotMatch(corpoMenu, /Recortar a tela|recortarTela\(|recorte/i, 'o recorte não pode voltar para o +');
+  assert.match(src, /if \(a === 'recorte'\) return typeof recortarTela === 'function'/, 'o recorte fica no atalho ⌘⇧R');
 });
 
 test('Anexar arquivo pede ao Mac uma janela que aceita arquivo E pasta, vários de uma vez', () => {

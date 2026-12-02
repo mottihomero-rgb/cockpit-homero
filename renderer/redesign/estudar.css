@@ -1,0 +1,220 @@
+/* ============================================================================
+   Leva 14 (25/10/2026): o pop-up do Estudar (renderer/estudar.js).
+
+   Um pane de verdade dentro de uma janelinha flutuante: cabeçalho próprio (logo da IA, título,
+   minimizar, fechar), o pane embaixo e uma alça no canto. Vidro, raio 16 e --shadow-float, como o
+   "Mais detalhes". Claro e escuro vêm dos tokens (cockpit-tokens.css): nenhuma cor escrita aqui.
+
+   Regras que não podem quebrar:
+   - NADA de transform, filter, contain ou will-change no #estudoPop: qualquer um vira bloco de
+     contenção para descendente position:fixed e desloca o que mora dentro do pane (o comentário do
+     painel.css sobre a Torre diz o mesmo). A animação de entrada é só de opacidade.
+   - z-index 450: acima do visor (380) e da tela de nova aba (400), abaixo do quadro e do painel de
+     agentes (500+), das janelas globais (600) e do "Mais detalhes" (8800).
+   ============================================================================ */
+
+#estudoPop{position:fixed;z-index:450;display:flex;flex-direction:column;box-sizing:border-box;
+  border-radius:16px;overflow:hidden;background:var(--bg-content);color:var(--label-1);
+  box-shadow:var(--shadow-float);animation:estudo-abre var(--dur-fast,140ms) ease-out}
+@keyframes estudo-abre{from{opacity:0}to{opacity:1}}
+@media (prefers-reduced-motion: reduce){#estudoPop{animation:none}}
+#estudoPop.arrastando{user-select:none;-webkit-user-select:none}
+
+/* cabeçalho: logo + título + estado + minimizar + fechar. A faixa toda é a alça de arrastar. */
+#estudoPop .ep-top{flex:none;display:flex;align-items:center;gap:8px;height:42px;padding:0 8px 0 14px;
+  border-bottom:1px solid var(--separator);cursor:grab;user-select:none;-webkit-user-select:none}
+#estudoPop.arrastando .ep-top{cursor:grabbing}
+.ep-logo{flex:none;display:inline-grid;place-items:center;width:16px;height:16px;color:var(--label-1)}
+.ep-logo svg{width:16px;height:16px}
+#estudoPop .ep-tit{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  font:600 13px/18px var(--font-sans)}
+#estudoPop .ep-min,#estudoPop .ep-x{flex:none;width:26px;height:26px;display:grid;place-items:center;padding:0;
+  border:0;border-radius:6px;background:transparent;color:var(--label-3);cursor:default}
+#estudoPop .ep-min:hover,#estudoPop .ep-x:hover{background:var(--fill-3);color:var(--label-1)}
+#estudoPop .ep-min:active,#estudoPop .ep-x:active{background:var(--fill-2)}
+#estudoPop .ep-min .ic,#estudoPop .ep-x .ic{width:12px;height:12px}
+/* leva 15 (E1): o "voltar" só existe no celular (estudar.js o cria com SEM_ELECTRON) e só aparece na folha de tela cheia (estudar-celular.css) */
+#estudoPop .ep-voltar{display:none}
+
+/* o corpo é o pane de verdade: ocupa o que sobra, sem a borda da faixa. O cabeçalho e o nome do
+   pane (o da faixa) não aparecem aqui: o cabeçalho é o de cima. */
+#estudoPop > .pane{flex:1 1 0;min-height:0;min-width:0;border-left:0}
+#estudoPop > .pane > .pane-hd,#estudoPop > .pane > .pane-nome{display:none}
+
+/* o visor (arquivo, site, mini página) e as janelinhas do pane saem do "fixed da janela" e ficam
+   DENTRO do pop-up, por cima só do pane */
+#estudoPop .modal.p-visor{position:absolute;inset:0;z-index:90;display:block;padding:8px}
+#estudoPop .p-modal:not(.como-menu){position:absolute;inset:0;z-index:90;display:block;padding:0 12px}
+#estudoPop .p-modal:not(.como-menu)::before{display:none}
+#estudoPop .p-modal.hidden,#estudoPop .modal.p-visor.hidden{display:none}
+
+/* alça do canto de baixo à direita: 12 de lado, para não encostar no botão de enviar (que fica a 14) */
+#estudoPop .ep-alca{position:absolute;right:0;bottom:0;z-index:100;width:12px;height:12px;cursor:nwse-resize;
+  background:linear-gradient(135deg,transparent 0 55%,var(--label-3) 55% 62%,transparent 62% 76%,var(--label-3) 76% 83%,transparent 83%);
+  opacity:.55}
+#estudoPop .ep-alca:hover{opacity:1}
+
+/* o sinal do estado (o mesmo desenho da Torre): trabalhando gira, precisa de você é âmbar, pronto é um ponto azul */
+.ep-sinal{flex:none}
+.ep-sinal.rd-anel{width:10px;height:10px}
+.ep-sinal.rd-nova{width:7px;height:7px}
+.ep-sinal.rd-espera{width:13px;height:13px;font-size:9px}
+
+/* a pílula do minimizado: canto de baixo à direita, com o estado; o clique devolve o pop-up. Fica 100 acima
+   do chão (acima da caixa de escrever do último chat): colada no canto ela cobria o botão de enviar dele */
+#estudoPilula{position:fixed;right:16px;bottom:100px;z-index:450;display:inline-flex;align-items:center;gap:8px;
+  height:34px;max-width:min(320px,calc(100vw - 32px));padding:0 14px 0 12px;border:0;border-radius:17px;
+  background:var(--bg-elevated);color:var(--label-1);box-shadow:var(--shadow-float);
+  font:500 13px/16px var(--font-sans);cursor:pointer;animation:estudo-abre var(--dur-fast,140ms) ease-out}
+#estudoPilula:hover{background:color-mix(in srgb,var(--bg-elevated) 88%,var(--label-1))}
+#estudoPilula:active{background:color-mix(in srgb,var(--bg-elevated) 80%,var(--label-1))}
+#estudoPilula .ep-ptxt{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#estudoPilula.hidden{display:none}
+@media (prefers-reduced-motion: reduce){#estudoPilula{animation:none}}
+
+/* menu ou janelinha aberta dentro do pop-up: o anel da caixa sai (a camada da frente é o menu), como na faixa */
+body:has(#estudoPop:not(.hidden) .p-modal:not(.hidden), #estudoPop:not(.hidden) .p-visor:not(.hidden)) #estudoPop .pane.focus .pane-cmp{box-shadow:var(--shadow-float)}
+
+/* sem foco visível por baixo do cabeçalho: o botão ganha o anel do sistema só no teclado */
+#estudoPop .ep-min:focus-visible,#estudoPop .ep-x:focus-visible,#estudoPilula:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+
+
+/* ============================================================================
+   Leva 14, T3 (25/10/2026): a didática do pop-up (renderer/estudar-didatica.js).
+   Botões de estudo, linha de contexto, logo-menu, caderno/levar pro chat, estado vazio e o bloco
+   Estudar dos Ajustes. Só tokens; nada de transform/filter/contain no #estudoPop.
+   ============================================================================ */
+
+/* o logo do motor é um botão com a setinha: antes da 1ª mensagem abre o menu de IAs, depois fica parado */
+#estudoPop .ep-motor{flex:none;display:inline-flex;align-items:center;gap:2px;height:26px;margin-left:-6px;padding:0 4px 0 6px;
+  border:0;border-radius:6px;background:transparent;color:var(--label-1);cursor:default}
+#estudoPop .ep-motor:hover:not(:disabled){background:var(--fill-3)}
+#estudoPop .ep-motor:active:not(:disabled){background:var(--fill-2)}
+#estudoPop .ep-motor .ep-seta{display:inline-grid;place-items:center;color:var(--label-3)}
+#estudoPop .ep-motor .ep-seta .ic{width:10px;height:10px}
+#estudoPop .ep-motor.parado{margin-left:0;padding:0}
+#estudoPop .ep-motor.parado .ep-seta{display:none}
+#estudoPop .ep-motor:disabled{opacity:1}
+#estudoPop .ep-motor:focus-visible,#estudoPop .ep-bt:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+
+/* caderno e levar pro chat: do tamanho do minimizar e do fechar */
+#estudoPop .ep-bt{flex:none;width:26px;height:26px;display:grid;place-items:center;padding:0;border:0;border-radius:6px;
+  background:transparent;color:var(--label-3);cursor:default}
+#estudoPop .ep-bt:hover:not(:disabled){background:var(--fill-3);color:var(--label-1)}
+#estudoPop .ep-bt:active:not(:disabled){background:var(--fill-2)}
+#estudoPop .ep-bt:disabled{color:var(--label-4,var(--label-3));opacity:.45}
+#estudoPop .ep-bt .ic{width:14px;height:14px}
+
+/* a linha de contexto, logo abaixo do cabeçalho */
+#estudoPop .ep-ctx{flex:none;display:flex;align-items:center;gap:10px;min-height:28px;padding:3px 14px;box-sizing:border-box;
+  border-bottom:1px solid var(--separator);font:400 12px/16px var(--font-sans);color:var(--label-2)}
+#estudoPop .ep-ctx[hidden]{display:none}
+#estudoPop .ep-ctx .ep-chave{margin:0;gap:8px;color:var(--label-2);font:inherit}
+#estudoPop .ep-ctx .ep-chave[hidden],#estudoPop .ep-ctx .ep-prep[hidden],#estudoPop .ep-ctx .ep-rotulo[hidden]{display:none}
+#estudoPop .ep-ctx .ep-chave span{color:var(--label-2)}
+#estudoPop .ep-ctx .ep-prep{color:var(--label-3)}
+
+/* os botões de estudo: uma linha que rola de lado, logo acima da caixa, no tamanho das sugestões */
+#estudoPop .ep-acoes{flex:none;display:flex;gap:6px;margin:0 8px 6px;padding:0;overflow-x:auto;overflow-y:hidden;
+  scrollbar-width:none;overscroll-behavior-x:contain}
+#estudoPop .ep-acoes::-webkit-scrollbar{display:none}
+#estudoPop .ep-acao{flex:none;white-space:nowrap;cursor:default}
+#estudoPop .ep-acao:disabled,#estudoPop .ep-acao:disabled:hover{background:var(--fill-3);color:var(--label-2);opacity:.4}
+/* leva 14 (acabamento): o esmaecido na borda de onde ainda há botões escondidos (as classes vêm do
+   pintarRolagemDasAcoes: rola-dir, rola-esq, as duas; nenhuma quando tudo cabe). Só a máscara: não mexe em clique nem em foco. */
+#estudoPop .ep-acoes.rola-dir{-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 28px),transparent 100%);
+  mask-image:linear-gradient(to right,#000 calc(100% - 28px),transparent 100%)}
+#estudoPop .ep-acoes.rola-esq{-webkit-mask-image:linear-gradient(to left,#000 calc(100% - 28px),transparent 100%);
+  mask-image:linear-gradient(to left,#000 calc(100% - 28px),transparent 100%)}
+#estudoPop .ep-acoes.rola-esq.rola-dir{-webkit-mask-image:linear-gradient(to right,transparent 0,#000 28px,#000 calc(100% - 28px),transparent 100%);
+  mask-image:linear-gradient(to right,transparent 0,#000 28px,#000 calc(100% - 28px),transparent 100%)}
+
+/* leva 15 (E3): a nota de confiança do "Me testa", no alto da caixa (abaixo do trecho citado). Fichas de 22
+   no tom das pílulas de estudo; a escolhida usa o mesmo realce dos botões de IA (--control-selected). */
+#estudoPop .ep-conf{display:flex;align-items:center;flex-wrap:wrap;gap:4px 6px;margin:0 4px 6px;padding:0 0 0 4px;
+  font:400 12px/16px var(--font-sans);color:var(--label-2)}
+#estudoPop .ep-conf[hidden]{display:none}
+#estudoPop .ep-conf-t{margin-right:2px}
+#estudoPop .ep-conf-n{flex:none;width:26px;height:22px;padding:0;border:0;border-radius:6px;background:var(--fill-3);color:var(--label-2);
+  font:500 12px/22px var(--font-sans);font-variant-numeric:tabular-nums;cursor:default;transition:background-color var(--dur-fast) ease-out}
+#estudoPop .ep-conf-n:hover{background:var(--fill-1);color:var(--label-1)}
+#estudoPop .ep-conf-n:focus-visible,#estudoPop .ep-conf-x:focus-visible{outline:none;box-shadow:var(--anel-foco)}
+#estudoPop .ep-conf-n[aria-pressed="true"]{background:var(--control-selected);color:var(--label-1);
+  box-shadow:0 1px 2px rgba(0,0,0,.18),0 0 0 .5px var(--separator-strong)}
+#estudoPop .ep-conf-x{flex:none;width:18px;height:18px;display:grid;place-items:center;margin-left:auto;padding:0;border:0;border-radius:5px;
+  background:transparent;color:var(--label-3);cursor:default}
+#estudoPop .ep-conf-x:hover{background:var(--fill-2);color:var(--label-1)}
+#estudoPop .ep-conf-x .ic{width:10px;height:10px}
+
+/* o estado vazio do estudo: de onde vem o texto e o que fazer agora (o logo grande sai) */
+#estudoPop .pane-chat > .pane-empty{flex-direction:column;gap:6px;padding:0 28px;text-align:center}
+#estudoPop .pane-empty .pe-logo{display:none}
+#estudoPop .pe-estudo{display:flex;flex-direction:column;align-items:center;gap:6px;max-width:380px}
+#estudoPop .pe-et{font:600 14px/20px var(--font-sans);color:var(--label-1);overflow-wrap:anywhere}
+#estudoPop .pe-ed{font:400 12px/16px var(--font-sans);color:var(--label-2)}
+
+/* IA que não existe neste Mac: apagada na lista, como no seletor do pane (o clique explica o porquê) */
+.mi.apagado{opacity:.4}
+
+/* Ajustes › Estudar (leva 18: grupo próprio; as linhas são .aj de sempre, o "Sobre você" é .aj-coluna em lateral.css) */
+.aj-campo.aj-area{height:auto;min-height:58px;padding:5px 8px;resize:vertical;font:400 11px/15px var(--font-sans)}
+/* "Usar a pasta padrão" fica SEMPRE na linha de baixo, à direita, com o respiro do pé da linha (como a voz + Testar).
+   Antes ele descia só quando não cabia: na coluna larga ficava ao lado do pop-up e o margin-bottom de 8 o subia 4.
+   A quebra é um ::after de largura cheia entre o pop-up (ordem 0) e o botão (ordem 2), só com o botão à vista. */
+#estudoBloco .aj:has(> #btnEstudoPastaPadrao:not(.hidden))::after{content:"";flex:0 0 100%;height:0;order:1}
+#estudoBloco #btnEstudoPastaPadrao{order:2;flex:0 0 auto;max-width:none;margin:0 0 8px auto;padding:0 8px}
+
+
+/* ============================================================================
+   Leva 14, T4 (25/10/2026): as marcas dos estudos no texto (renderer/estudar-marcas.js).
+   O marca-texto é a CSS Custom Highlight API (::highlight): fundo suave com a cor de destaque do
+   tema e sublinhado pontilhado, claro e escuro pelo --accent. Sem a API nada disto pinta.
+   ============================================================================ */
+
+::highlight(estudo-trecho){background-color:color-mix(in srgb,var(--accent) 22%,transparent);
+  text-decoration:underline dotted var(--accent)}
+/* sobre a marca: mão (herdada pelo texto de dentro do chat) e a dica "Abrir o estudo deste trecho" */
+.pane-chat.sobre-marca-estudo{cursor:pointer}
+/* leva 16 (tarefa 2): a marca também mora no visor de arquivo e no painel do plano */
+.p-visor .visor-corpo.sobre-marca-estudo,.pane-plano.sobre-marca-estudo{cursor:pointer}
+/* leva 16 (tarefa 2): o texto do plano (painel do plano e cartão do plano do Codex) passa a ser selecionável, para o
+   Estudar (e o Responder) valerem nele. O body é user-select:none; a barra clicável do painel (.pl-cab) continua sem. */
+.pane-plano .pl-txt,.cx-plano-cartao{user-select:text}
+/* auditoria R2 (5): o pontinho do "Estudos (n)" quando um estudo de trás trabalha (anel) ou respondeu (cheio). Parado: sem animação. */
+.p-estudos .pes-sinal{display:inline-block;width:6px;height:6px;margin-left:5px;border-radius:50%;vertical-align:middle;box-sizing:border-box}
+.p-estudos .pes-sinal[hidden]{display:none}
+.p-estudos[data-sinal="nova"] .pes-sinal{background:var(--accent)}
+.p-estudos[data-sinal="trabalhando"] .pes-sinal{border:1.5px solid var(--accent);background:transparent}
+
+/* o botão "Estudos (n)" do cabeçalho do chat de origem, ao lado do branch */
+.hd-dir .p-estudos{flex:none;display:inline-flex;align-items:center;gap:3px;height:22px;padding:0 6px;border:0;border-radius:6px;
+  background:transparent;color:var(--label-3);font:400 11px/22px var(--font-sans);white-space:nowrap;cursor:default;
+  transition:color var(--dur-fast) ease-out}
+.hd-dir .p-estudos[hidden]{display:none}
+.hd-dir .p-estudos:hover{background:var(--fill-3);color:var(--label-1)}
+.hd-dir .p-estudos:focus:not(:focus-visible){outline:none;box-shadow:none}
+.hd-dir .p-estudos:focus-visible{outline:none;box-shadow:var(--anel-foco)}
+.hd-dir .p-estudos .pes-ic{display:inline-grid;place-items:center}
+.hd-dir .p-estudos .pes-ic .ic{width:12px;height:12px}
+.hd-dir .p-estudos .pes-n{font-variant-numeric:tabular-nums}
+/* painel estreito: sobra só o ícone e o número */
+@container (max-width:400px){
+  .pane-hd .p-estudos .pes-nome{display:none}
+}
+
+/* cada estudo do menu: o título, o quando e a lixeira no canto (o clique na linha abre o estudo) */
+.mi .mi-apagar{flex:none;align-self:center;width:22px;height:22px;display:grid;place-items:center;padding:0;border:0;border-radius:5px;
+  background:transparent;color:var(--label-3);opacity:.55;cursor:default}
+.mi:hover .mi-apagar,.mi .mi-apagar:focus-visible{opacity:1}
+.mi .mi-apagar:hover{background:var(--fill-3);color:var(--status-error)}
+.mi .mi-apagar:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.mi .mi-apagar .ic{width:12px;height:12px}
+
+/* "Revisar · n" no cabeçalho do pop-up, junto do caderno */
+#estudoPop .ep-revisar{flex:none;height:26px;padding:0 8px;border:0;border-radius:6px;background:transparent;color:var(--label-2);
+  font:500 12px/26px var(--font-sans);white-space:nowrap;cursor:default}
+#estudoPop .ep-revisar[hidden]{display:none}
+#estudoPop .ep-revisar:hover{background:var(--fill-3);color:var(--label-1)}
+#estudoPop .ep-revisar:active{background:var(--fill-2)}
+#estudoPop .ep-revisar:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+#estudoPop .ep-rev-n{font-variant-numeric:tabular-nums}

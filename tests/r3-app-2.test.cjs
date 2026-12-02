@@ -60,7 +60,7 @@ test('R3-029: editar mensagem ainda esperando na fila zera P.queued e repõe o a
     $: (sel, el) => (el && el.nodes && el.nodes[sel]) || null,
     // reporAnexos real e tirarBolha/tirarDoHist reais precisam destas pontes:
     pintarAnexos() {},
-    send(P) { chamadasSend.push({ queued: P.queued, anexos: P.anexos.slice() }); },
+    send(P) { chamadasSend.push({ queued: P.queued, anexos: P.anexos.slice(), posFila: P.posFila }); },
   });
   vm.runInContext(
     [func('editarMinhaMensagem'), func('tirarBolha'), func('tirarDoHist'), func('reporAnexos')].join('\n'),
@@ -73,7 +73,8 @@ test('R3-029: editar mensagem ainda esperando na fila zera P.queued e repõe o a
     el: { nodes: { '.p-input': element() } },
     anexos: [],
     filaMsgs: [{ el: dBolha, texto: 'errado', iHist: 0 }],
-    queued: { text: 'errado', displayText: 'errado', attachments: [{ path: '/tmp/foto.png' }] },
+    // 22/11 (app.js, porNaFila): P.queued é a LISTA de pedidos, um pacote por mensagem
+    queued: [{ text: 'errado', displayText: 'errado', attachments: [{ path: '/tmp/foto.png' }], bolha: dBolha }],
   };
 
   c.editarMinhaMensagem(P, dBolha, 'errado');
@@ -84,12 +85,17 @@ test('R3-029: editar mensagem ainda esperando na fila zera P.queued e repõe o a
   // sem o conserto, P.queued continua com o texto ERRADO (não nulo) neste ponto, e o send()
   // de baixo junta ("errado\n\ncorrigido") em vez de substituir
   assert.equal(chamadasSend[0].queued, null, 'P.queued foi zerado antes do reenvio, sem grudar o texto velho');
+  assert.equal(chamadasSend[0].posFila, 0, 'o corrigido volta para o mesmo lugar da fila');
+  assert.equal(P.posFila, null, 'o lugar só vale para este reenvio');
   assert.ok(chamadasSend[0].anexos.some(a => a.path === '/tmp/foto.png'), 'o anexo da mensagem original voltou para P.anexos');
   assert.equal(P.hist.length, 0, 'a bolha antiga saiu do histórico (não fica duplicada)');
   assert.equal(dBolha.parentNode, null, 'a bolha antiga saiu da tela');
 });
 
-test('R3-029: com MAIS de uma mensagem na fila, não mexe em P.queued (não piora o caso raro)', () => {
+/* 22/11: com a fila em pacotes (um por mensagem), o caso "mais de uma" deixou de ser raro e
+   perigoso: sai só o pacote da mensagem editada, o da outra continua na fila intacto, e o
+   corrigido entra no mesmo lugar (P.posFila). A intenção é a mesma: nunca perder a outra. */
+test('R3-029: com MAIS de uma mensagem na fila, só o pacote editado sai; o da outra fica intacto', () => {
   let cxCriada;
   const dBolha = element();
   dBolha.classList.add('esperando');
@@ -107,7 +113,7 @@ test('R3-029: com MAIS de uma mensagem na fila, não mexe em P.queued (não pior
     },
     $: (sel, el) => (el && el.nodes && el.nodes[sel]) || null,
     pintarAnexos() {},
-    send() {},
+    send(P) { c.posNoEnvio = P.posFila; c.filaNoEnvio = P.queued; },
   });
   vm.runInContext(
     [func('editarMinhaMensagem'), func('tirarBolha'), func('tirarDoHist'), func('reporAnexos')].join('\n'),
@@ -120,13 +126,18 @@ test('R3-029: com MAIS de uma mensagem na fila, não mexe em P.queued (não pior
     el: { nodes: { '.p-input': element() } },
     anexos: [],
     filaMsgs: [{ el: dBolha, texto: 'errado', iHist: 0 }, { el: outraBolha, texto: 'outra', iHist: 1 }],
-    queued: { text: 'errado\n\noutra', displayText: 'errado\n\noutra', attachments: [] },
+    queued: [{ text: 'errado', displayText: 'errado', attachments: [], bolha: dBolha },
+      { text: 'outra', displayText: 'outra', attachments: [], bolha: outraBolha }],
   };
   c.editarMinhaMensagem(P, dBolha, 'errado');
   cxCriada.nodes['.me-txt'].value = 'corrigido';
   cxCriada.nodes['.me-ok'].onclick();
 
   assert.ok(P.queued, 'P.queued não foi apagado (senão perderia o texto da outra mensagem da fila)');
+  assert.equal(P.queued.length, 1, 'só o pacote da mensagem editada saiu');
+  assert.equal(P.queued[0].text, 'outra', 'a outra mensagem continua na fila, sem o texto errado grudado');
+  assert.equal(c.filaNoEnvio, P.queued, 'o send() já vê a fila sem o pacote velho');
+  assert.equal(c.posNoEnvio, 0, 'o corrigido entra no lugar do editado, antes da outra');
   assert.equal(dBolha.parentNode, null, 'a bolha editada ainda sai da tela');
 });
 

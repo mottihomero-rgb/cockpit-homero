@@ -147,6 +147,8 @@ function loadMain(options = {}) {
       totalmem: () => 16 * 1024 ** 3, freemem: () => 8 * 1024 ** 3,
     };
     if (name === 'child_process' || name === 'node:child_process') return { spawn: fakeSpawn, execFileSync: forbidden('execFileSync') };
+    // voz-eleven.js (30/11) carrega https ao abrir; no teste nenhuma chamada sai.
+    if (name === 'https' || name === 'node:https' || name === 'http' || name === 'node:http') return { request: forbidden(name + '.request'), get: forbidden(name + '.get'), Agent: function () {} };
     if (name === './plataforma') return platform;
     if (name === 'path' || name === 'node:path') return path;
     if (['crypto', 'node:crypto', 'string_decoder', 'node:string_decoder', 'url', 'node:url'].includes(name)) return require(name);

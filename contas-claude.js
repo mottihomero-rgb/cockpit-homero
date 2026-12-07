@@ -34,6 +34,9 @@ const COMPARTILHADOS = ['CLAUDE.md', 'settings.json', 'settings.local.json', 'pr
   'plans', 'history.jsonl', 'scripts', 'teams', 'tasks'];
 
 const LIMITE_BATIDO = /limit reached|hit your (?:\w+[ -])*limit|usage limit|limite (?:de uso )?(?:atingido|esgotado)/i;
+// 07/12: renovação que falhou por falta de internet não é login morto (06/12 marcou 3 contas boas assim)
+const SEM_REDE = /ENOTFOUND|EAI_AGAIN|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|can'?t reach|cannot reach|fetch failed|socket hang up|network|internet/i;
+const LOGIN_MORTO = /cannot be renewed|reached its time limit|claude auth login|invalid_grant/i;
 
 const lerJson = (arq, padrao) => { try { return JSON.parse(fs.readFileSync(arq, 'utf8')); } catch { return padrao; } };
 function gravarJson(arq, obj) {
@@ -237,17 +240,25 @@ function criarContasClaude({ HOME, pastaDados, EH_WIN = process.platform === 'wi
     const u = usoDe(c.id);
     if (!rodarCli || agora() - u.renovadoEm < RENOVAR_ESPERA_MS) return false;
     u.renovadoEm = agora();
+    let saida = null;
     try {
       const cwd = path.join(os.tmpdir(), 'cockpit-renovar-login');
       fs.mkdirSync(cwd, { recursive: true });
-      await rodarCli(['-p', 'ok', '--model', 'haiku', '--max-turns', '1', '--output-format', 'json', '--no-session-persistence',
+      saida = await rodarCli(['-p', 'ok', '--model', 'haiku', '--max-turns', '1', '--output-format', 'json', '--no-session-persistence',
         '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--disable-slash-commands', '--setting-sources', 'project,local'],
       { env: envDaConta(c, buildEnv ? buildEnv() : process.env), timeout: 120000, cwd });
-    } catch (e) { anota('contas-claude: não consegui renovar o login de', c.id, e && e.message); }
+    } catch (e) { saida = { err: e, out: '', errout: String((e && e.message) || e) }; anota('contas-claude: não consegui renovar o login de', c.id, e && e.message); }
     // o login do Claude tem prazo máximo: passado dele, o CLI responde "reached its time limit and cannot be renewed"
     // e só entrar de novo resolve. Sem esta marca o topo seguia mostrando o último número como se fosse de hoje.
     const cred = await lerCredencial(c).catch(() => null);
     if (cred && !(cred.expiresAt && cred.expiresAt - agora() < 60000)) return true;
+    // 07/12: sem internet (ou o comando nem rodou) não é login morto: fica "vencido" e tenta de novo em 30 min.
+    // Antes virava "precisa entrar" até reabrir o app, e a conta boa saía da troca.
+    const texto = saida ? String(saida.out || '') + ' ' + String(saida.errout || '') + ' ' + String((saida.err && saida.err.message) || '') : '';
+    if (SEM_REDE.test(texto) || (saida && saida.err && !LOGIN_MORTO.test(texto))) {
+      anota('contas-claude: renovação de', c.id, 'falhou sem resposta do servidor; tento de novo depois');
+      return false;
+    }
     if (c.dir) { u.erro = 'precisa-entrar'; anota('contas-claude: login de', c.id, 'venceu de vez, precisa entrar de novo'); }
     return false;
   }
@@ -313,7 +324,8 @@ function criarContasClaude({ HOME, pastaDados, EH_WIN = process.platform === 'wi
       await renovarLogin(c);
       await lerUsoDaConta(c, true);
     }
-    return !['vencido', 'sem-login'].includes(u.erro);
+    // login morto não recebe o trabalho: o chat cairia em "Failed to authenticate" e ficaria parado
+    return !['vencido', 'sem-login', 'precisa-entrar'].includes(u.erro);
   }
 
   async function avaliar(motivo = 'perto-do-limite') {
@@ -323,24 +335,35 @@ function criarContasClaude({ HOME, pastaDados, EH_WIN = process.platform === 'wi
     const atual = contaAtiva();
     const pAtual = pctDe(atual.id);
     if (pAtual == null || pAtual < cfg.limite) return null;
-    trocarEmAndamento = (async () => {
-      try {
-        const candidatas = lista.filter(c => c.id !== atual.id)
-          .map(c => ({ c, p: pctDe(c.id) }))
-          .filter(x => x.p == null || x.p < cfg.limite)
-          .sort((a, b) => (a.p == null ? 50 : a.p) - (b.p == null ? 50 : b.p));
-        for (const { c } of candidatas) {
-          // o dado de uso pode estar velho ou faltando: confere agora, só da candidata
-          if (!(await prepararParaUso(c))) continue;
-          const p = pctDe(c.id);
-          if (p != null && p >= cfg.limite) continue;
-          definirAtiva(c.id, motivo, atual.id);
-          return { de: atual.id, para: c.id, pctDe: pAtual, pctPara: p };
-        }
-      } finally { trocarEmAndamento = null; }
-      return null;
-    })();
-    return trocarEmAndamento;
+    /* 07/12: a marca de "troca em andamento" só é tirada por quem a pôs, DEPOIS de a escolha terminar.
+       Antes, com todas as outras contas cheias, a escolha acabava sem nenhum await: o finally limpava a
+       marca e logo em seguida ela recebia a promessa já resolvida, que nunca mais saía. A troca
+       automática morria até reabrir o Cockpit (04/12 e 07/12 ele trocou na mão). */
+    const tarefa = escolherOutra(lista, atual, pAtual, motivo);
+    trocarEmAndamento = tarefa;
+    try { return await tarefa; } finally { if (trocarEmAndamento === tarefa) trocarEmAndamento = null; }
+  }
+  let semSaidaEm = 0;
+  async function escolherOutra(lista, atual, pAtual, motivo) {
+    const candidatas = lista.filter(c => c.id !== atual.id)
+      .map(c => ({ c, p: pctDe(c.id) }))
+      .filter(x => x.p == null || x.p < cfg.limite)
+      .sort((a, b) => (a.p == null ? 50 : a.p) - (b.p == null ? 50 : b.p));
+    for (const { c } of candidatas) {
+      // o dado de uso pode estar velho ou faltando: confere agora, só da candidata
+      if (!(await prepararParaUso(c))) continue;
+      const p = pctDe(c.id);
+      if (p != null && p >= cfg.limite) continue;
+      definirAtiva(c.id, motivo, atual.id);
+      return { de: atual.id, para: c.id, pctDe: pAtual, pctPara: p };
+    }
+    // fica registrado por que não trocou (no máximo 1 linha a cada 30 min)
+    if (agora() - semSaidaEm > RENOVAR_ESPERA_MS) {
+      semSaidaEm = agora();
+      anota('contas-claude:', atual.id, 'em', pAtual + '%, sem outra conta livre:',
+        lista.filter(c => c.id !== atual.id).map(c => c.id + '=' + (pctDe(c.id) == null ? '?' : pctDe(c.id) + '%') + (usoDe(c.id).erro ? '/' + usoDe(c.id).erro : '')).join(' '));
+    }
+    return null;
   }
 
   // o CLI relatou "limite batido" numa conversa: a conta está cheia, não importa o que a leitura diz

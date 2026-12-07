@@ -308,6 +308,37 @@ body:has(> #novaAba:not(.hidden)) .aba.ativa:hover{background:var(--fill-3);colo
 .ut-ia:not(:disabled):is(:hover,:focus-visible) .ut-pct{color:var(--label-1)}
 .ut-ia:not(:disabled):is(:hover,:focus-visible)[data-nivel="alto"] .ut-pct{color:var(--status-error)}
 
+/* ---------- limites das IAs na barra de ícones (07/12/2026, pedido dele) ----------
+   Embaixo do Robôs, um ícone por IA (o anel da conta em uso, sem número). Mouse em cima abre a
+   fileira de vidro ao lado com um anel por conta; mouse num anel abre o #usoCartao embaixo dele.
+   z-index no #usoTopo: a fileira passa por cima da coluna lateral e dos chats. */
+#activitybar #usoTopo{position:relative;z-index:60;flex-direction:column;gap:8px;margin:4px 0 0}
+.ul-grupo{position:relative;width:32px;height:32px;flex:none}
+.ul-chefe{width:32px;height:32px;display:grid;place-items:center;padding:0;border:0;border-radius:8px;
+  background:transparent;color:var(--label-2);cursor:default;transition:background-color var(--dur-fast) ease-out}
+.ul-grupo.aberto .ul-chefe,.ul-chefe:focus-visible{background:var(--fill-3);outline:none}
+.ul-grupo.aberto .ul-chefe .ut-anel .ut-logo{color:var(--label-1)}
+.ul-grupo.aberto .ul-chefe[data-motor="claude"] .ut-anel .ut-logo{color:var(--claude)}
+.ul-grupo.aberto .ul-chefe[data-motor="codex"] .ut-anel .ut-logo{color:var(--codex)}
+.ul-grupo.aberto .ul-chefe[data-nivel="medio"] .ut-feito{stroke:var(--status-wait)}
+.ul-grupo.aberto .ul-chefe[data-nivel="alto"] .ut-feito{stroke:var(--status-error)}
+.ul-contas{position:absolute;left:calc(100% + 8px);top:-8px;display:flex;flex-direction:column;align-items:center;gap:6px;
+  padding:8px 4px 4px;border-radius:12px;white-space:nowrap;
+  background:var(--glass-regular);-webkit-backdrop-filter:var(--blur-glass);backdrop-filter:var(--blur-glass);
+  box-shadow:var(--shadow-float),inset 0 0 0 1px var(--glass-edge);
+  opacity:0;visibility:hidden;pointer-events:none;transform:scale(.96);transform-origin:left top;
+  transition:opacity var(--dur-fast) ease-out,transform var(--dur-fast) ease-out,visibility 0s linear var(--dur-fast)}
+.ul-grupo.aberto .ul-contas{opacity:1;visibility:visible;pointer-events:auto;transform:none;
+  transition:opacity var(--dur-fast) ease-out,transform var(--dur-fast) ease-out}
+/* uso do computador: o chefe é o ícone de monitor, do tamanho dos outros ícones da barra */
+.ul-grupo[data-grupo="pc"] .ul-chefe svg{width:var(--ic-barra);height:var(--ic-barra)}
+.ul-grupo[data-grupo="pc"].aberto .ul-chefe{color:var(--label-1)}
+#activitybar #usoPc{position:absolute;flex-direction:column;gap:6px;-webkit-app-region:no-drag}
+/* ponte invisível nos 8 entre o ícone e a fileira: o mouse atravessa sem fechar */
+.ul-contas::before{content:"";position:absolute;right:100%;top:0;bottom:0;width:10px}
+.ul-contas .ut-ia{height:32px;width:32px;padding:0;justify-content:center;border-radius:8px}
+.ul-contas .ut-pct{display:none}
+
 /* o cartão que abre ao passar o mouse: vidro, raio 16, título com o logo, e por janela de uso
    a linha "Sessão · Renova …", a barra e "x% usado · y% restante" */
 #usoCartao{position:fixed;z-index:9000;width:268px;padding:12px 14px 13px;border-radius:16px;

@@ -33,6 +33,31 @@ const PESSOAL = (() => {
   catch { return {}; }
 })();
 const listaPessoal = (k) => (Array.isArray(PESSOAL[k]) ? PESSOAL[k].filter((x) => typeof x === 'string' && x) : []);
+/* 07/12/2026: link http(s) abre no navegador e no perfil escolhidos em ~/.cockpit/pessoal.json →
+   "navegadorLinks": {"app": "Google Chrome", "perfil": "Profile 18"}. Sem isso, vale o navegador padrão.
+   Motivo: com mais de um Chrome aberto (robôs com outro --user-data-dir), o macOS mandava o link
+   para a instância errada. Chamar o binário com --profile-directory entrega o link ao Chrome do dia
+   a dia, no perfil certo. Lido a cada clique: trocar o perfil não pede reiniciar. */
+function abrirLinkExterno(url, opts) {
+  try {
+    const u = String(url || '');
+    if (process.platform === 'darwin' && /^https?:\/\//i.test(u)) {
+      const j = JSON.parse(fs.readFileSync(path.join(HOME, '.cockpit', 'pessoal.json'), 'utf8'));
+      const nav = j && j.navegadorLinks;
+      if (nav && typeof nav.perfil === 'string' && nav.perfil) {
+        const nomeApp = typeof nav.app === 'string' && nav.app ? nav.app : 'Google Chrome';
+        const bin = '/Applications/' + nomeApp + '.app/Contents/MacOS/' + nomeApp;
+        if (fs.existsSync(bin)) {
+          const filho = require('child_process').spawn(bin, ['--profile-directory=' + nav.perfil, u], { detached: true, stdio: 'ignore' });
+          filho.on('error', () => { try { shell['openExternal'](u, opts); } catch {} });
+          filho.unref();
+          return Promise.resolve();
+        }
+      }
+    }
+  } catch {}
+  return shell['openExternal'](url, opts);
+}
 const contasCli = require('./contas-cli').criarContasCli({ HOME, pastaDados: () => app.getPath('userData'), acharBin, temBin,
   buildEnv: () => plataforma.buildEnv(), ehWindows: EH_WIN });
 /* DeepSeek, MiMo e Muse Spark: chave de API, motor é o Claude Code apontado para outro endereço */
@@ -5804,7 +5829,7 @@ function ligarMenuELinks(w) {
     const podeEditar = props.isEditable;
 
     if (props.linkURL) {
-      itens.push({ label: 'Abrir link no navegador', click: () => shell.openExternal(props.linkURL) });
+      itens.push({ label: 'Abrir link no navegador', click: () => abrirLinkExterno(props.linkURL) });
       itens.push({ label: 'Copiar o endereço do link', click: () => clipboard.writeText(props.linkURL) });
       itens.push({ type: 'separator' });
     }
@@ -5822,7 +5847,7 @@ function ligarMenuELinks(w) {
     if (temSelecao) {
       const t = props.selectionText.trim().slice(0, 120);
       itens.push({ type: 'separator' });
-      itens.push({ label: 'Procurar no Google', click: () => shell.openExternal('https://www.google.com/search?q=' + encodeURIComponent(t)) });
+      itens.push({ label: 'Procurar no Google', click: () => abrirLinkExterno('https://www.google.com/search?q=' + encodeURIComponent(t)) });
       // se o que ele marcou parece um caminho de arquivo, deixo abrir no Finder
       if (/^[~/][^\n]{2,}$/.test(t)) {
         itens.push({ label: 'Mostrar no Finder', click: () => shell.showItemInFolder(t.replace(/^~/, HOME)) });
@@ -5835,7 +5860,7 @@ function ligarMenuELinks(w) {
     Menu.buildFromTemplate(itens).popup({ window: w });
   });
   w.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:/i.test(url)) shell.openExternal(url);
+    if (/^https?:/i.test(url)) abrirLinkExterno(url);
     return { action: 'deny' };
   });
   // clicar num link nunca troca a tela do app: abre no navegador.
@@ -5844,7 +5869,7 @@ function ligarMenuELinks(w) {
   // inteira era trocada pelo conteudo dele. Agora nada navega; arquivo abre no Finder.
   w.webContents.on('will-navigate', (e, url) => {
     e.preventDefault();
-    if (/^https?:/i.test(url)) { shell.openExternal(url); return; }
+    if (/^https?:/i.test(url)) { abrirLinkExterno(url); return; }
     if (url.startsWith('file://')) {
       try { shell.showItemInFolder(decodeURIComponent(url.replace('file://', ''))); } catch {}
     }
@@ -6487,12 +6512,12 @@ async function abrirComCuidado(p) {
 }
 handle('shell:open', (_e, p) => abrirComCuidado(p));
 handle('shell:link', (_e, url) => {
-  if (/^https?:\/\//i.test(url)) return shell.openExternal(url);
+  if (/^https?:\/\//i.test(url)) return abrirLinkExterno(url);
   return abrirComCuidado(url);
 });
 handle('shell:openUrl', (_e, u) => {
   if (!/^https?:\/\//i.test(String(u || ''))) return { error: 'link inválido' };
-  shell.openExternal(u); return { ok: true };
+  abrirLinkExterno(u); return { ok: true };
 });
 
 /* ======================= navegador interno (09/10) =======================
@@ -8841,7 +8866,7 @@ ipcMain.handle('recorte:tirar', (e) => (ehTelaDoCockpit(e) ? recorteTela.tirar()
 // "Abrir Ajustes" do recado de permissão: endereço fixo, nada vem da tela
 ipcMain.handle('recorte:ajustes', async (e) => {
   if (!ehTelaDoCockpit(e)) return { error: 'Pedido fora da tela do Cockpit.' };
-  try { await shell.openExternal(recorteTelaMod.AJUSTES_GRAVACAO); return { ok: true }; }
+  try { await abrirLinkExterno(recorteTelaMod.AJUSTES_GRAVACAO); return { ok: true }; }
   catch (err) { return { error: String((err && err.message) || err).slice(0, 200) }; }
 });
 
@@ -9503,7 +9528,7 @@ ipcMain.handle('revisao:link', async (e, o) => {
   if (souRemoto(e)) return { error: 'Só no Mac.' };
   const l = caixaRevisao.linkDe({ chave: String((o && o.chave) || '') });
   if (l.erro) return { error: l.erro };
-  try { await shell.openExternal(l.link); return { ok: true }; } catch (err) { return { error: String((err && err.message) || err).slice(0, 200) }; }
+  try { await abrirLinkExterno(l.link); return { ok: true }; } catch (err) { return { error: String((err && err.message) || err).slice(0, 200) }; }
 });
 ipcMain.handle('revisao:abrirPasta', async (e) => {
   if (souRemoto(e)) return { error: 'Só no Mac.' };
@@ -10381,7 +10406,7 @@ ipcMain.handle('rotinas:abrirPasta', async (_e, { nome } = {}) => {
 });
 ipcMain.handle('rotinas:itensDeInicio', async () => {
   if (process.platform !== 'darwin') return { error: 'Só existe no Mac.' };
-  try { await shell.openExternal('x-apple.systempreferences:com.apple.LoginItems-Settings.extension'); return { ok: true }; }
+  try { await abrirLinkExterno('x-apple.systempreferences:com.apple.LoginItems-Settings.extension'); return { ok: true }; }
   catch (e) { return { error: g6Erro(e) }; }
 });
 
@@ -10435,7 +10460,7 @@ ipcMain.handle('funcionarios:link', async (_e, o) => {
   const p = o && typeof o === 'object' ? o : {};
   const l = await g6Fun().link({ nome: p.nome, id: p.id });
   if (l.erro) return { error: l.erro };
-  try { await shell.openExternal(l.url); return { ok: true }; } catch (e) { return { error: g6Erro(e) }; }
+  try { await abrirLinkExterno(l.url); return { ok: true }; } catch (e) { return { error: g6Erro(e) }; }
 });
 
 /* ---------------------------------------------------------------- 6. contas guardadas cifradas

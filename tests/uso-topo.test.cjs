@@ -22,7 +22,7 @@ function pegar(nome) {
 function el() {
   const e = { dataset: {}, children: [], _html: '', attrs: {}, ouvintes: {}, removido: false,
     addEventListener(k, f) { this.ouvintes[k] = f; }, setAttribute(k, v) { this.attrs[k] = v; },
-    remove() { this.removido = true; }, classList: { contains: () => false } };
+    remove() { this.removido = true; }, closest: () => null, classList: { contains: () => false } };
   Object.defineProperty(e, 'innerHTML', { get() { return this._html; }, set(v) { this._html = v; } });
   return e;
 }
@@ -101,10 +101,11 @@ test('"Renova" diz o dia e a hora, como no Codenotch', () => {
   assert.equal(ctx.textoRenova(+amanha), 'Renova amanhã, 09:05');
 });
 
-test('no Mac o uso mora no topo, não na coluna; e o topo não é área de arrastar', () => {
-  // 09/10: a barra virou 3 colunas; o uso das IAs fica na da esquerda e o do computador na da direita
-  assert.match(html, /<div id="abasTopo">\s*<!--[^>]*-->\s*<div id="abasEsq">\s*<!--[^>]*-->\s*<div id="usoTopo"><\/div>/);
-  assert.match(html, /<div id="abasDir">\s*<div id="usoPc"><\/div>/);
+test('o uso das IAs e do computador mora na barra de ícones, embaixo do Robôs, e não é área de arrastar', () => {
+  // 07/12 (pedido dele): o uso saiu do topo e desceu para a barra de ícones; o do computador virou grupo igual ao das IAs
+  assert.match(html, /data-view="robos"[\s\S]*?<\/button>\s*<!--[^>]*-->\s*<div class="act-sep"[^>]*><\/div>\s*<div id="usoTopo">/);
+  assert.match(html, /<div class="ul-grupo" data-grupo="pc">[\s\S]*?<div class="ul-contas" id="usoPc"><\/div><\/div>/);
+  assert.doesNotMatch(html, /<div id="abasEsq">\s*<!--[^>]*-->\s*<div id="usoTopo">/);
   assert.doesNotMatch(html, /id="cvUso"/);
   assert.match(css, /#usoTopo\{[^}]*-webkit-app-region:no-drag/);
 });

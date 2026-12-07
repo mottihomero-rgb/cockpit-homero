@@ -5045,7 +5045,7 @@ async function avisarTrocaDeConta(p) {
     + '<span class="ac-txt"><span class="ac-tit">Conta do Claude trocada</span><span class="ac-email"></span></span>';
   $('.ac-email', el).textContent = 'para ' + (email || 'outra conta');
   // preso no canto direito do topo, em cima do uso do computador (sem ele, no canto da janela)
-  const pc = $('#usoPc'), topo = $('#abasTopo');
+  const pc = $('#abasDir'), topo = $('#abasTopo');   // 07/12: o uso do PC desceu pra lateral
   const rPc = pc && pc.offsetParent ? pc.getBoundingClientRect() : null;
   const rTopo = topo && topo.offsetParent ? topo.getBoundingClientRect() : null;
   el.style.right = (rPc && rPc.width ? Math.max(8, Math.round(window.innerWidth - rPc.right)) : 12) + 'px';
@@ -9657,7 +9657,53 @@ async function pintarContaLateral(engine, forcar) {
    o cartão informa que o limite está indisponível. */
 const nivelDeUso = (pct) => pct >= 90 ? 'alto' : pct >= 75 ? 'medio' : '';
 function pctDeUso(j) { return Math.min(100, Math.max(0, Math.round((j && j.pct) || 0))); }
+/* 07/12: na barra de ícones cada IA vira um grupo: o ícone-chefe (anel da conta em uso, sem número)
+   e a fileira .ul-contas, que abre com o mouse e traz um anel por conta. Os anéis continuam sendo
+   os .ut-ia de antes, só que dentro da fileira do grupo. */
+function grupoDoMotor(topo, engine) {
+  let g = $('.ul-grupo[data-motor="' + engine + '"]', topo);
+  if (!g) {
+    g = document.createElement('div');
+    g.className = 'ul-grupo'; g.dataset.motor = engine;
+    g.innerHTML = '<button class="ul-chefe" type="button" data-motor="' + engine + '"></button><div class="ul-contas"></div>';
+    const depois = MOTORES_VISIVEIS.slice(MOTORES_VISIVEIS.indexOf(engine) + 1)
+      .map(m => $('.ul-grupo[data-motor="' + m + '"]', topo)).find(Boolean);
+    topo.insertBefore(g, depois || null);
+    ligarGrupo(g);
+    $('.ul-chefe', g).addEventListener('click', () => abrirContaDaLateral(engine));
+  }
+  return $('.ul-contas', g);
+}
+/* mouse no grupo abre a fileira (só uma por vez); sair fecha, menos se o mouse foi pro cartão */
+function ligarGrupo(g) {
+  if (!g || g._ligado) return;
+  g._ligado = true;
+  g.addEventListener('mouseenter', () => { clearTimeout(g._fecha); $$('#usoTopo .ul-grupo.aberto').forEach(o => o !== g && o.classList.remove('aberto')); g.classList.add('aberto'); });
+  g.addEventListener('mouseleave', () => { clearTimeout(g._fecha); g._fecha = setTimeout(() => { if (!$('#usoCartao')?.matches(':hover')) g.classList.remove('aberto'); }, 220); });
+}
+/* cartão de uso: na barra lateral abre à DIREITA do anel (a fileira é vertical); no resto, embaixo */
+function posicionarCartaoUso(cartao, el, desvio) {
+  const r = el.getBoundingClientRect(), w = cartao.offsetWidth || 268, h = cartao.offsetHeight || 160;
+  if (el.closest('#usoTopo')) {
+    cartao.style.left = Math.round(Math.min(r.right + 10, window.innerWidth - w - 8)) + 'px';
+    cartao.style.top = Math.round(Math.max(8, Math.min(r.top - 10, window.innerHeight - h - 8))) + 'px';
+    return;
+  }
+  cartao.style.top = Math.round(r.bottom + 8) + 'px';
+  cartao.style.left = Math.round(Math.max(8, Math.min(r.left + desvio(r, w), window.innerWidth - w - 8))) + 'px';
+}
+function pintarChefe(topo, engine) {
+  const g = $('.ul-grupo[data-motor="' + engine + '"]', topo); if (!g) return;
+  const anel = $$('.ut-ia', g), ativa = engine === 'claude' && contasTopo.length > 1 ? (contasTopo.find(x => x.ativa) || {}).id : '';
+  const el = (ativa && anel.find(a => a.dataset.conta === ativa)) || anel.find(a => !a.disabled) || anel[0];
+  const chefe = $('.ul-chefe', g);
+  chefe.dataset.nivel = el ? (el.dataset.nivel || '') : '';
+  chefe.innerHTML = el ? ($('.ut-anel', el)?.outerHTML || '') : '';
+  chefe.setAttribute('aria-label', 'Limites do ' + nomeDoMotor(engine) + (anel.length > 1 ? ' · ' + anel.length + ' contas' : ''));
+  g.dataset.varias = anel.length > 1 ? '1' : '';
+}
 function pintarAnelTopo(topo, engine, c, conta = '') {
+  if (topo.id === 'usoTopo') topo = grupoDoMotor(topo, engine);
   let el = $('.ut-ia[data-motor="' + engine + '"]' + (conta ? '[data-conta="' + conta + '"]' : ''), topo);
   if (!el) {
     el = document.createElement('button');
@@ -9674,6 +9720,7 @@ function pintarAnelTopo(topo, engine, c, conta = '') {
     // clicar abre a janela da conta (sair, trocar, contas guardadas), como o bloco antigo
     el.addEventListener('click', () => { if (el.disabled) return; fecharCartaoUso(true); if (el.dataset.entrar) return adicionarContaClaude(); abrirContaDaLateral(engine); });
   }
+  const raiz = el.closest('#usoTopo');
   const entrou = !!(c && c.entrou);
   el.disabled = !entrou;
   const cartaoDeste = (k) => !!k && k.dataset.motor === engine && (k.dataset.conta || '') === conta;
@@ -9695,6 +9742,7 @@ function pintarAnelTopo(topo, engine, c, conta = '') {
   // cartão aberto desta IA: repinta junto, com os números novos
   const cartao = $('#usoCartao');
   if (cartao && !cartao.classList.contains('hidden') && cartaoDeste(cartao)) abrirCartaoUso(el, engine);
+  if (raiz) pintarChefe(raiz, engine);
 }
 /* Várias contas do Claude: um anel por conta, sempre na mesma ordem (trocar a conta em uso não
    embaralha). A em uso aproveita o número da faixa de uso, que é o mais fresco. */
@@ -9716,6 +9764,7 @@ function pintarTopoDaIA(topo, engine, c) {
   }
   if (!varias) return pintarAnelTopo(topo, engine, c);
   for (const x of contasTopo) pintarAnelTopo(topo, engine, dadosDaContaTopo(x), x.id);
+  if (topo.id === 'usoTopo') pintarChefe(topo, engine);
 }
 async function lerContasTopo(atualizar) {
   if (!$('#usoTopo') || !window.api.contasClaudeEstado) return;
@@ -9790,12 +9839,11 @@ function abrirCartaoPc(el, k) {
   $('.uc-tit', cartao).textContent = titulos[k];
   if (plano) $('.uc-plano', cartao).textContent = plano;
   cartao.classList.remove('hidden');
-  const r = el.getBoundingClientRect(), w = cartao.offsetWidth || 268;
-  cartao.style.top = Math.round(r.bottom + 8) + 'px';
-  cartao.style.left = Math.round(Math.max(8, Math.min(r.left + r.width / 2 - w / 2, window.innerWidth - w - 8))) + 'px';
+  posicionarCartaoUso(cartao, el, (r, w) => r.width / 2 - w / 2);
 }
 function pintarUsoPc(u) {
   const topo = $('#usoPc'); if (!topo) return;
+  ligarGrupo(topo.closest('.ul-grupo'));
   usoPcUltimo = u;
   for (const k of ['cpu', 'ram', 'disco']) {
     let el = $('.ut-ia[data-pc="' + k + '"]', topo);
@@ -9879,13 +9927,12 @@ function abrirCartaoUso(el, engine) {
   if (c.plano) $('.uc-plano', cartao).textContent = String(c.plano).charAt(0).toUpperCase() + String(c.plano).slice(1);
   cartao.classList.remove('hidden');
   // preso embaixo do anel; sem sair da janela pela direita
-  const r = el.getBoundingClientRect(), w = cartao.offsetWidth || 260;
-  cartao.style.top = Math.round(r.bottom + 8) + 'px';
-  cartao.style.left = Math.round(Math.max(8, Math.min(r.left + r.width / 2 - 28, window.innerWidth - w - 8))) + 'px';
+  posicionarCartaoUso(cartao, el, (r) => r.width / 2 - 28);
 }
 function fecharCartaoUso(agora) {
   clearTimeout(cartaoUsoTimer);
-  const fim = () => { const c = $('#usoCartao'); if (c) c.classList.add('hidden'); };
+  const fim = () => { const c = $('#usoCartao'); if (c) c.classList.add('hidden');
+    $$('#usoTopo .ul-grupo.aberto').forEach(g => { if (!g.matches(':hover')) g.classList.remove('aberto'); }); };
   if (agora) fim(); else cartaoUsoTimer = setTimeout(fim, 160);
 }
 function pintarUsoLateral(forcar) {

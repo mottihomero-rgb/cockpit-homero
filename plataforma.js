@@ -62,6 +62,8 @@ function buildEnv() {
   const chavePath = Object.keys(process.env).find((k) => k.toLowerCase() === 'path') || 'PATH';
   const cur = (process.env[chavePath] || '').split(SEP);
   const env = { ...process.env, CLAUDE_CODE_ENTRYPOINT: 'cockpit' };
+  // Cada processo do Claude recebe o perfil escolhido pelo Cockpit.
+  delete env.CLAUDE_CONFIG_DIR;
   env[chavePath] = [...new Set([...cur, ...pastasExtras()])].filter(Boolean).join(SEP);
   if (EH_WIN && chavePath !== 'PATH') env.PATH = env[chavePath];
   // variaveis do VSCode quebram processos filhos

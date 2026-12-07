@@ -65,8 +65,7 @@
        no meio EXATO da janela, não no meio do que sobra. Esquerda = uso das IAs (anel por IA);
        direita = uso do computador (CPU, memória, disco) + o botão de novo chat. -->
   <div id="abasEsq">
-    <!-- uso das IAs (26/09): um anel por IA ao lado dos botões da janela; o mouse abre o cartão -->
-    <div id="usoTopo"></div>
+    <!-- 07/12: o uso das IAs (#usoTopo) desceu para a barra de ícones, embaixo do Robôs -->
   </div>
   <div id="abasCentro">
     <div class="abas-lista" id="abasLista"></div>
@@ -75,7 +74,6 @@
     <button class="aba-mais" id="btnNovaAba" title="Nova aba ⌘⇧T"><svg viewBox="0 0 16 16" class="ic" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M8 3v10M3 8h10"></path></g></svg></button>
   </div>
   <div id="abasDir">
-    <div id="usoPc"></div>
     <button class="aba-mais canto" id="btnNovoChat" title="Inicie um novo chat ⌘T"><svg viewBox="0 0 16 16" class="ic" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M8 3v10M3 8h10"></path></g></svg><span class="am-txt">Chat</span></button>
   </div>
 </div>
@@ -96,6 +94,13 @@
     <button class="act" data-view="robos" title="Robôs">
       <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="10" height="8.5" rx="2.2"></rect><path d="M8 5V2.8M1.2 8.2v2.2M14.8 8.2v2.2M6.2 11.2h3.6"></path><circle cx="8" cy="2" r="0.9" fill="currentColor" stroke="none"></circle><circle cx="6" cy="8.4" r="1" fill="currentColor" stroke="none"></circle><circle cx="10" cy="8.4" r="1" fill="currentColor" stroke="none"></circle></svg>
     <span class="act-selo hidden"></span></button>
+    <!-- 07/12 (pedido dele): limites das IAs embaixo do Robôs. Um ícone por IA; o mouse abre a
+         fileira com um anel por conta; o mouse num anel abre o cartão com os números. -->
+    <div class="act-sep" aria-hidden="true"></div>
+    <div id="usoTopo">
+      <!-- uso do computador (07/12): mesmo esquema das IAs; a fileira #usoPc traz CPU, memória e disco -->
+      <div class="ul-grupo" data-grupo="pc"><button class="ul-chefe" type="button" aria-label="Uso do computador"><svg viewBox="0 0 16 16" class="ic" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.75" y="2.75" width="12.5" height="8.5" rx="1.5"></rect><path d="M5.5 13.75h5M8 11.25v2.5"></path></svg></button><div class="ul-contas" id="usoPc"></div></div>
+    </div>
   </nav>
 
   <aside id="sidebar">

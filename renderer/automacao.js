@@ -68,14 +68,21 @@
     if (!api().robosOutros) return;
     let r = null;
     try { r = await api().robosOutros(); } catch (_) { return; }   // motor antigo ou sem rede: fica o que já tinha
-    if (r && Array.isArray(r.aqui)) { est.outros = r; pintar(); }
+    if (r && Array.isArray(r.aqui)) {
+      // a VPS fica a meio mundo: uma consulta que engasga (já levou 147 s) não é servidor parado.
+      // Só conta como mudo com 10 min seguidos sem resposta, a mesma régua dos robôs que piscam.
+      const s = r.servidor;
+      if (s && s.erro) { if (!est.srvMudoDesde) est.srvMudoDesde = Date.now(); }
+      else est.srvMudoDesde = 0;
+      est.outros = r; pintar();
+    }
   }
   async function atualizar() {
     const servidor = lerOutros();   // o servidor demora: não segura a lista do computador
     if (await ler()) pintar();
     await servidor;
   }
-  const semResposta = () => { const s = est.outros && est.outros.servidor; return !!(s && s.erro); };
+  const semResposta = () => { const s = est.outros && est.outros.servidor; return !!(s && s.erro && est.srvMudoDesde && Date.now() - est.srvMudoDesde >= 600000); };
   // o número vermelho do robozinho: quem parou, servidor mudo e o que um robô mandou para ele decidir
   function selo() {
     const bt = q('.act[data-view="robos"]'), s = bt && q('.act-selo', bt);
@@ -449,7 +456,7 @@
     const nomeSrv = (srv && srv.nome) || 'Servidor', doSrv = (srv && srv.itens) || [];
     const ruim = (r) => r.estado === 'falhou';
     const onde = (nome) => (r) => Object.assign({}, r, { quando: [nome, r.quando].filter(Boolean).join(' · ') });
-    const mudo = semResposta() ? [{ id: 'servidor', nome: nomeSrv, estado: 'falhou', motivo: 'Não respondeu: a lista dele pode estar velha' }] : [];
+    const mudo = semResposta() ? [{ id: 'servidor', nome: nomeSrv, estado: 'falhou', motivo: 'Não responde há ' + Math.round((Date.now() - est.srvMudoDesde) / 60000) + ' min: a lista dele pode estar velha' }] : [];
     grupoDeRobos(corpo, 'Com problema', mudo.concat(computador.filter(ruim).map(onde('Mac')), doSrv.filter(ruim).map(onde(nomeSrv))));
     grupoDeRobos(corpo, 'Mac', computador.filter((r) => !ruim(r)));
     if (srv) grupoDeRobos(corpo, nomeSrv, doSrv.filter((r) => !ruim(r)));

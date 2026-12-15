@@ -81,25 +81,65 @@ let CLAUDE_BIN = EH_WIN ? acharBin('claude') : path.join(HOME, '.local/bin/claud
    Entao basta o CAMINHO parar de mudar: mantemos uma copia em ~/.cockpit/bin/claude, sempre
    igual a versao atual. Ele libera uma vez e acabou. A copia preserva a assinatura original. */
 const CLAUDE_FIXO = path.join(HOME, '.cockpit', 'bin', 'claude');
+/* 15/12/2026: a partir do 2.1.347 o Claude vem dentro de um PACOTE
+   (.../claude.app/Contents/MacOS/claude) e a assinatura amarra o Info.plist do pacote.
+   Copiar so o arquivo de dentro quebrava o lacre e o macOS matava o motor na hora (codigo 137):
+   todo chat mostrava "o motor nao estava no ar" e "caiu de novo logo depois de religar".
+   Agora, quando ha pacote, copiamos o claude.app INTEIRO para ~/.cockpit/bin/claude.app (guardando
+   lacre e datas) e ~/.cockpit/bin/claude vira atalho para o arquivo de dentro: o caminho
+   fixo continua o mesmo de sempre. E a copia tem que abrir (--version, sem travar a tela);
+   se nao abrir, o Cockpit volta para o Claude original em vez de derrubar todos os chats. */
+const PACOTE_FIXO = path.join(HOME, '.cockpit', 'bin', 'claude.app');
+const CLAUDE_ORIGINAL = path.join(HOME, '.local/bin/claude');
+const pacoteDoClaude = (real) => { const m = /^(.+\.app)\/Contents\/MacOS\/[^/]+$/.exec(real); return m ? m[1] : null; };
+const precisaCopiar = (atual, nova, pacote, ehAtalho) =>
+  !atual || atual.size !== nova.size || Math.round(atual.mtimeMs) !== Math.round(nova.mtimeMs) ||
+  (pacote && !ehAtalho);   // copia solta antiga do arquivo de dentro do pacote = a quebrada
+const COPIA_DO_PACOTE = { recursive: true, preserveTimestamps: true, verbatimSymlinks: true };   // lacre e datas iguais
+async function conferirMotorFixo() {
+  try {
+    await require('util').promisify(require('child_process').execFile)(CLAUDE_FIXO, ['--version'], { timeout: 15000 });
+    return true;
+  } catch (e) {
+    if (CLAUDE_BIN === CLAUDE_FIXO) CLAUDE_BIN = CLAUDE_ORIGINAL;
+    anota('a copia fixa do Claude nao abre; sigo com o original', e.message);
+    return false;
+  }
+}
 function usarClaudeDeCaminhoFixo() {
   if (EH_WIN) return;
   try {
-    const real = fs.realpathSync(path.join(HOME, '.local/bin/claude'));
+    const real = fs.realpathSync(CLAUDE_ORIGINAL);
     const nova = fs.statSync(real);
-    let atual = null;
-    try { atual = fs.statSync(CLAUDE_FIXO); } catch {}
-    if (!atual || atual.size !== nova.size || Math.round(atual.mtimeMs) !== Math.round(nova.mtimeMs)) {
+    const pacote = pacoteDoClaude(real);
+    let atual = null, ehAtalho = false;
+    try { atual = fs.statSync(CLAUDE_FIXO); ehAtalho = fs.lstatSync(CLAUDE_FIXO).isSymbolicLink(); } catch {}
+    if (precisaCopiar(atual, nova, pacote, ehAtalho)) {
       fs.mkdirSync(path.dirname(CLAUDE_FIXO), { recursive: true });
-      const meio = CLAUDE_FIXO + '.novo';
-      fs.copyFileSync(real, meio);
-      fs.chmodSync(meio, 0o755);
-      fs.utimesSync(meio, nova.atime, nova.mtime);   // a data igual e o que diz "ja copiei esta"
-      fs.renameSync(meio, CLAUDE_FIXO);              // troca atomica: quem esta rodando nao cai
-      anota('copiei o Claude para o caminho fixo', real);
+      if (pacote) {
+        const meio = PACOTE_FIXO + '.novo', velho = PACOTE_FIXO + '.velho', lnk = CLAUDE_FIXO + '.lnk';
+        fs.rmSync(meio, { recursive: true, force: true });
+        fs.cpSync(pacote, meio, COPIA_DO_PACOTE);
+        fs.rmSync(velho, { recursive: true, force: true });   // a de duas versoes atras
+        try { fs.renameSync(PACOTE_FIXO, velho); } catch {}    // a anterior fica: chat rodando nela nao cai
+        fs.renameSync(meio, PACOTE_FIXO);
+        try { fs.unlinkSync(lnk); } catch {}
+        fs.symlinkSync(path.join(PACOTE_FIXO, 'Contents', 'MacOS', path.basename(real)), lnk);
+        fs.renameSync(lnk, CLAUDE_FIXO);                       // troca atomica do atalho
+      } else {
+        const meio = CLAUDE_FIXO + '.novo';
+        fs.copyFileSync(real, meio);
+        fs.chmodSync(meio, 0o755);
+        fs.utimesSync(meio, nova.atime, nova.mtime);   // a data igual e o que diz "ja copiei esta"
+        fs.renameSync(meio, CLAUDE_FIXO);              // troca atomica: quem esta rodando nao cai
+      }
+      anota('copiei o Claude para o caminho fixo', real, pacote ? '(pacote inteiro)' : '');
     }
     CLAUDE_BIN = CLAUDE_FIXO;
+    conferirMotorFixo();   // 15 ms, em paralelo: se a copia nao abrir, volta pro original
   } catch (e) {
-    anota('nao consegui usar o caminho fixo do Claude', e.message);   // segue com o original
+    CLAUDE_BIN = CLAUDE_ORIGINAL;
+    anota('nao consegui usar o caminho fixo do Claude; sigo com o original', e.message);
   }
 }
 /* R2-031: mesma coisa, mas assincrona (fs.promises), pra nao travar o loop principal do
@@ -109,22 +149,37 @@ function usarClaudeDeCaminhoFixo() {
 async function usarClaudeDeCaminhoFixoAsync() {
   if (EH_WIN) return;
   try {
-    const real = await fs.promises.realpath(path.join(HOME, '.local/bin/claude'));
+    const real = await fs.promises.realpath(CLAUDE_ORIGINAL);
     const nova = await fs.promises.stat(real);
-    let atual = null;
-    try { atual = await fs.promises.stat(CLAUDE_FIXO); } catch {}
-    if (!atual || atual.size !== nova.size || Math.round(atual.mtimeMs) !== Math.round(nova.mtimeMs)) {
+    const pacote = pacoteDoClaude(real);
+    let atual = null, ehAtalho = false;
+    try { atual = await fs.promises.stat(CLAUDE_FIXO); ehAtalho = (await fs.promises.lstat(CLAUDE_FIXO)).isSymbolicLink(); } catch {}
+    if (precisaCopiar(atual, nova, pacote, ehAtalho)) {
       await fs.promises.mkdir(path.dirname(CLAUDE_FIXO), { recursive: true });
-      const meio = CLAUDE_FIXO + '.novo';
-      await fs.promises.copyFile(real, meio);
-      await fs.promises.chmod(meio, 0o755);
-      await fs.promises.utimes(meio, nova.atime, nova.mtime);   // a data igual e o que diz "ja copiei esta"
-      await fs.promises.rename(meio, CLAUDE_FIXO);              // troca atomica: quem esta rodando nao cai
-      anota('copiei o Claude para o caminho fixo', real);
+      if (pacote) {
+        const meio = PACOTE_FIXO + '.novo', velho = PACOTE_FIXO + '.velho', lnk = CLAUDE_FIXO + '.lnk';
+        await fs.promises.rm(meio, { recursive: true, force: true });
+        await fs.promises.cp(pacote, meio, COPIA_DO_PACOTE);
+        await fs.promises.rm(velho, { recursive: true, force: true });
+        try { await fs.promises.rename(PACOTE_FIXO, velho); } catch {}
+        await fs.promises.rename(meio, PACOTE_FIXO);
+        try { await fs.promises.unlink(lnk); } catch {}
+        await fs.promises.symlink(path.join(PACOTE_FIXO, 'Contents', 'MacOS', path.basename(real)), lnk);
+        await fs.promises.rename(lnk, CLAUDE_FIXO);
+      } else {
+        const meio = CLAUDE_FIXO + '.novo';
+        await fs.promises.copyFile(real, meio);
+        await fs.promises.chmod(meio, 0o755);
+        await fs.promises.utimes(meio, nova.atime, nova.mtime);   // a data igual e o que diz "ja copiei esta"
+        await fs.promises.rename(meio, CLAUDE_FIXO);              // troca atomica: quem esta rodando nao cai
+      }
+      anota('copiei o Claude para o caminho fixo', real, pacote ? '(pacote inteiro)' : '');
     }
     CLAUDE_BIN = CLAUDE_FIXO;
+    await conferirMotorFixo();
   } catch (e) {
-    anota('nao consegui usar o caminho fixo do Claude', e.message);   // segue com o original
+    CLAUDE_BIN = CLAUDE_ORIGINAL;
+    anota('nao consegui usar o caminho fixo do Claude; sigo com o original', e.message);
   }
 }
 const CONFIG_PATH = () => path.join(app.getPath('userData'), 'config.json');

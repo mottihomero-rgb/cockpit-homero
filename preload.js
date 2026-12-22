@@ -47,6 +47,8 @@ contextBridge.exposeInMainWorld('api', {
   sessionsAcp: () => ipcRenderer.invoke('sessions:acp'),
   acpConfig: (o) => ipcRenderer.invoke('acp:config', o),
   sessionHistory: (o) => ipcRenderer.invoke('sessions:history', o),
+  sessionPassos: (o) => ipcRenderer.invoke('sessions:passos', o),       // o conteúdo dos comandos, só quando o grupo abre
+  registroAnotar: (o) => ipcRenderer.invoke('registro:anotar', o),
   sessionTitulo: (o) => ipcRenderer.invoke('sessions:titulo', o),
   // a costura das conversas quando se troca de IA no meio (ligacoes.json)
   ligacoesLer: () => ipcRenderer.invoke('ligacoes:ler'),

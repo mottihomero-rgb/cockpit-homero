@@ -1877,7 +1877,9 @@ function claudeMessage(paneId, m) {
   }
   if (m.type === 'stream_event' && m.event) {
     const ev = m.event;
-    if (ev.type === 'message_start' && !m.parent_tool_use_id) {
+    // o que um agente escreve e pensa é a conversa DELE com o Claude: aparecia como resposta e sumia ao reabrir o chat
+    if (m.parent_tool_use_id) return;
+    if (ev.type === 'message_start') {
       somConclusao.evento(paneId, 'turn-activity');
       const st = claudePanes.get(paneId);
       if (st) { if (!st.rodando) st.desde = Date.now(); st.rodando = true; cancelarSono(paneId); falaPerdida.respondendo(st); }   // vale também para o turno que ele começa sozinho
@@ -1902,6 +1904,7 @@ function claudeMessage(paneId, m) {
   }
   if (m.type === 'assistant' && m.message) {
     (m.message.content || []).forEach((c, i) => {
+      if (c.type === 'text' && m.parent_tool_use_id && m.message.model !== '<synthetic>') return;
       if (c.type === 'text') {
         emit(paneId, 'text-final', { id: idDoTextoFinal(paneId, m.message.id, i), text: c.text || '',
           ...(m.message.model === '<synthetic>' ? g6ErroDeConta(paneId, c.text) : {}) });
@@ -3112,13 +3115,22 @@ handle('agentes:nomes', async (_e, o) => {
     .slice(0, nomesAgentes.MAX_AGENTES)
     .map(a => ({ id: String(a.id), desc: String(a.desc || ''), tipo: String(a.tipo || ''),
       workflow: String(a.workflow || ''), prompt: String(a.prompt || '').slice(0, nomesAgentes.MAX_INSTRUCAO) }));
+  // conversa reaberta: o nome que a IA já deu volta do disco; sem nome guardado fica o local, sem gastar de novo
+  if (d.guardados) { const g = lerNomesDosAgentes(); return Object.fromEntries(lista.filter(a => g[a.id]).map(a => [a.id, g[a.id]])); }
   if (!lista.length || !fs.existsSync(CLAUDE_BIN)) return {};
   const pedido = nomesAgentes.montarPedidoAgentes(lista);
   if (!pedido) return {};
   const r = await rodar(CLAUDE_BIN, nomesAgentes.argsDosAgentes(pedido), 45000, { env: ambienteDaContaEmUso() });
   if (r.err) return {};
-  return nomesAgentes.interpretarAgentes(r.out, lista);
+  const nomes = nomesAgentes.interpretarAgentes(r.out, lista);
+  if (nomes && Object.keys(nomes).length) {
+    try { fs.mkdirSync(path.dirname(NOMES_DOS_AGENTES), { recursive: true }); } catch {}
+    gravarSeguro(NOMES_DOS_AGENTES, JSON.stringify(Object.fromEntries(Object.entries({ ...lerNomesDosAgentes(), ...nomes }).slice(-3000))));
+  }
+  return nomes;
 });
+const NOMES_DOS_AGENTES = path.join(HOME, '.cockpit', 'registros', 'nomes-agentes.json');
+function lerNomesDosAgentes() { try { return JSON.parse(fs.readFileSync(NOMES_DOS_AGENTES, 'utf8')) || {}; } catch { return {}; } }
 
 /* De quem e o nome da conversa (ver donoDoNome no nomes-conversa.js): o app pergunta ao abrir uma
    conversa da lista e ao reabrir as abas, para a IA voltar a acompanhar o nome que e dela. */
@@ -3552,7 +3564,7 @@ function claudeSessions(limit, incluirRobos) {
 function cortarHistorico(msgs, maxFalas, maxTools) {
   let falas = 0, ini = 0;
   for (let i = msgs.length - 1; i >= 0; i--) {
-    if (msgs[i].role === 'tool') continue;
+    if (msgs[i].role !== 'user' && msgs[i].role !== 'bot') continue;
     if (++falas > maxFalas) { ini = i + 1; break; }
   }
   const trecho = msgs.slice(ini);
@@ -3569,73 +3581,133 @@ async function varrerLinhasSessao(file, visitar) {
   try {
     fd = fs.openSync(file, 'r');
     const tamanho = fs.fstatSync(fd).size;
-    let pos = 0, partes = [], desdeYield = Date.now();
+    let pos = 0, partes = [], linhaDe = 0, desdeYield = Date.now();
     while (pos < tamanho) {
       const buf = Buffer.allocUnsafe(Math.min(256 * 1024, tamanho - pos));
       const n = fs.readSync(fd, buf, 0, buf.length, pos);
       if (!n) break;
+      const base = pos;
       pos += n;
       let ini = 0, fim;
       while ((fim = buf.indexOf(10, ini)) >= 0 && fim < n) {
-        const pedaco = buf.subarray(ini, fim);
-        const linha = partes.length ? Buffer.concat([...partes, pedaco]).toString('utf8') : pedaco.toString('utf8');
+        const pedaco = buf.subarray(ini, fim), bruto = partes.length ? Buffer.concat([...partes, pedaco]) : pedaco;
         partes = []; ini = fim + 1;
-        visitar(linha);
+        visitar(bruto.toString('utf8'), linhaDe, bruto.length);   // onde a linha mora no arquivo: é por aí que o passo aberto é lido depois
+        linhaDe = base + ini;
         if (Date.now() - desdeYield >= 8) { await new Promise(r => setImmediate(r)); desdeYield = Date.now(); }
       }
       if (ini < n) partes.push(buf.subarray(ini, n));
       await new Promise(r => setImmediate(r)); desdeYield = Date.now();
     }
-    if (partes.length) visitar(Buffer.concat(partes).toString('utf8'));
+    if (partes.length) { const bruto = Buffer.concat(partes); visitar(bruto.toString('utf8'), linhaDe, bruto.length); }
     return true;
   } catch (e) { anota('leitura da conversa:', e && e.message); return false; }
   finally { if (fd !== undefined) { try { fs.closeSync(fd); } catch {} } }
 }
-async function claudeHistory(file, maxFalas, maxTools) {
-  const msgs = [];
-  await varrerLinhasSessao(file, (line) => {
-    if (!line.startsWith('{')) return;
-    let d; try { d = linhaComoFala(JSON.parse(line)); } catch { return; }
-    // isMeta marca o que o proprio Claude Code escreveu se passando por usuario: prompt de
-    // subagente, texto de skill, aviso de imagem colada. Nada disso e conversa.
-    if (d.isMeta) return;
-    if (d.isCompactSummary) { msgs.push({ role: 'compactou' }); return; }
-    if (d.type === 'user' && d.message) {
-      const c = d.message.content;
-      let t = typeof c === 'string' ? c : Array.isArray(c) ? c.filter(x => x && x.type === 'text').map(x => x.text).join('\n') : '';
-      t = semResumoDaSessao(tiraBlocos(t));
-      if (t && !ehTecnico(t)) for (const x of falaPerdida.separar(t)) msgs.push(falaComAnexos(x, d.timestamp));
-    } else if (d.type === 'assistant' && d.message) {
-      const c = d.message.content || [];
-      // erro de conta gravado pelo Claude (fala <synthetic>): o mesmo cartão do ao vivo, nunca resposta em inglês
-      if (d.isApiErrorMessage || d.message.model === '<synthetic>') { if (g6FalaDeConta(msgs, d, file)) return; }
-      // veio resposta de verdade depois: o erro de antes já passou
-      else if (c.some(x => x.type === 'tool_use' || (x.type === 'text' && String(x.text || '').trim())))
-        for (let i = msgs.length - 1; i >= 0; i--) if (msgs[i].role === 'conta') msgs.splice(i, 1);
-      for (const x of c) {
-        if (x.type === 'text' && x.text && x.text.trim()) msgs.push({ role: 'bot', text: x.text, ts: d.timestamp });
-        else if (x.type === 'tool_use') msgs.push({ role: 'tool', name: x.name, arg: claudeToolArg(x.name, x.input) });
-      }
-    }
+/* 22/12: a conversa do Claude volta como estava ao vivo (historico-claude.js). Um leitor para as três telas e para a VPS. */
+const historicoClaude = require('./historico-claude');
+const caderno = require('./caderno-turnos').criarCaderno({ fs, pasta: path.join(HOME, '.cockpit', 'registros'), anota });
+const leitorDaConversa = (arquivo) => ({
+  falas: (texto, hora) => {
+    const t = semResumoDaSessao(tiraBlocos(texto));
+    return t && !ehTecnico(t) ? falaPerdida.separar(t).map(x => falaComAnexos(x, hora)) : [];
+  },
+  // erro de conta gravado pelo Claude (fala <synthetic>): o mesmo cartão do ao vivo, nunca resposta em inglês
+  erroDeConta: (lista, d) => g6FalaDeConta(lista, d, arquivo),
+  imagens: imagensDoResultado, argumento: claudeToolArg, edicao: dadosDaEdicao, corta,
+});
+const passosNoDisco = new Map();   // arquivo da conversa -> { tam, onde: número do passo -> [arquivo, começo, tamanho] do pedido e do resultado }
+async function lerParaOLeitor(file, L) {
+  await varrerLinhasSessao(file, (line, de, tam) => {
+    if (!line.startsWith('{') || line.startsWith('{"type":"api-request-blob"')) return;
+    let d; try { d = JSON.parse(line); } catch { return; }
+    L.linha(d, [file, de, tam]);
   });
-  return cortarHistorico(msgs, maxFalas || 600, maxTools);
+  return L.fechar();
+}
+// os arquivos dos agentes de uma conversa, do que nasceu primeiro ao último
+function arquivosDosAjudantes(file) {
+  const dir = path.join(path.dirname(file), path.basename(file, '.jsonl'), 'subagents');
+  let nomes = []; try { nomes = fs.readdirSync(dir).filter(n => /^agent-.*\.jsonl$/.test(n)); } catch {}
+  return nomes.map(n => { const f = path.join(dir, n); try { const s = fs.statSync(f); return { f, size: s.size, nasceu: s.birthtimeMs || 0 }; } catch { return null; } })
+    .filter(Boolean).sort((a, b) => a.nasceu - b.nasceu);
+}
+function tamanhoDaConversa(file, ajudantes) {
+  let tam = 0; try { tam = fs.statSync(file).size; } catch { return 0; }
+  return ajudantes.reduce((s, a) => s + a.size, tam);
+}
+async function claudeHistory(file, maxFalas, maxTools, vivo) {
+  const conversa = path.basename(file, '.jsonl'), pasta = path.join(path.dirname(file), conversa), ajudantes = arquivosDosAjudantes(file);
+  const tam = tamanhoDaConversa(file, ajudantes);
+  const L = historicoClaude.criarLeitor(leitorDaConversa(file)), onde = L.onde;
+  let itens = await lerParaOLeitor(file, L);
+  // ao vivo, o comando que um agente roda entra na conta do grupo: eles moram num arquivo por agente
+  const dosAgentes = [];
+  for (const a of ajudantes) {
+    const A = historicoClaude.criarLeitor({ imagens: imagensDoResultado }, { ajudante: true });
+    // o agente que nasce como cópia da conversa traz os comandos dela no arquivo dele: vale o primeiro
+    for (const it of await lerParaOLeitor(a.f, A)) if (!onde.has(it.toolId || it.id)) dosAgentes.push(it);
+    for (const [id, o] of A.onde) if (!onde.has(id)) onde.set(id, o);
+  }
+  itens = historicoClaude.comCaderno(historicoClaude.encaixar(itens, dosAgentes), caderno.ler(conversa));
+  passosNoDisco.delete(file); passosNoDisco.set(file, { tam, onde });
+  while (passosNoDisco.size > 80) passosNoDisco.delete(passosNoDisco.keys().next().value);
+  const workflow = (r) => { try { return JSON.parse(fs.readFileSync(path.join(pasta, 'workflows', path.basename(r) + '.json'), 'utf8')); } catch { return null; } };
+  return cortarHistorico(historicoClaude.montar(itens, { conversa, workflow, vivo: !!vivo }), maxFalas || 600, maxTools);
+}
+/* O grupo foi aberto na tela: só agora o conteúdo dele sai do disco. `prints` traz as imagens de cada passo. */
+async function passosDaConversa(file, ids, prints) {
+  let g = passosNoDisco.get(file);
+  if (!fs.existsSync(file)) return [];
+  const inteiro = (id) => { const o = g && g.onde.get(id); return !!o && (!!o.r || o.i !== undefined && id.startsWith('p:')); };
+  // faltou o resultado de algum: pode ter chegado depois, até só no arquivo do agente
+  if (!g || (!ids.every(inteiro) && g.tam !== tamanhoDaConversa(file, arquivosDosAjudantes(file)))) { await claudeHistory(file); g = passosNoDisco.get(file); }
+  const abertos = new Map(), saida = [], dep = leitorDaConversa(file);
+  const linha = (ref) => {
+    if (!ref) return null;
+    if (!abertos.has(ref[0])) abertos.set(ref[0], fs.openSync(ref[0], 'r'));
+    const buf = Buffer.allocUnsafe(ref[2]);
+    return JSON.parse(buf.toString('utf8', 0, fs.readSync(abertos.get(ref[0]), buf, 0, ref[2], ref[1])));
+  };
+  try {
+    for (const id of ids) {
+      const o = g && g.onde.get(id);
+      if (!o) continue;
+      try {
+        const u = linha(o.u), x = id.startsWith('p:') ? { id, texto: historicoClaude.pensamento(u, o.i) } : historicoClaude.detalhe(id, u, linha(o.r), dep, prints);
+        if (x) saida.push(prints ? { id, imagens: x } : x);
+      } catch (e) { anota('passo da conversa:', e && e.message); }
+      await new Promise(r => setImmediate(r));
+    }
+  } finally { for (const fd of abertos.values()) { try { fs.closeSync(fd); } catch {} } }
+  return saida;
 }
 
 async function codexHistory(file, maxFalas, maxTools) {
   const msgs = [];
   const calls = new Map();
+  let antes = 0, contexto = null;
   await varrerLinhasSessao(file, (line) => {
     if (!line.startsWith('{')) return;
     let d; try { d = JSON.parse(line); } catch { return; }
+    const p = d.payload || {}, em = Date.parse(d.timestamp || '') || antes, desde = antes;
+    antes = em;
+    // o fim da resposta e o tempo que ela levou, como na linha do ao vivo
+    if (d.type === 'event_msg' && (p.type === 'task_complete' || p.type === 'turn_aborted')) { msgs.push({ role: 'fim', ts: em, em, levou: Number(p.duration_ms) || undefined, parou: p.type === 'turn_aborted' }); return; }
+    if (p.type === 'token_count' && p.info && p.info.last_token_usage) contexto = { role: 'contexto', em, total: p.info.last_token_usage.total_tokens || 0, janela: p.info.model_context_window || 0 };
     if (d.type !== 'response_item') return;
-    const p = d.payload || {};
+    if (p.type === 'reasoning') {
+      const texto = (p.summary || []).map(x => x && x.text || '').filter(Boolean).join('\n\n');
+      if (texto) msgs.push({ role: 'think', em, ms: Math.max(0, em - desde), texto });
+      return;
+    }
     if (p.type === 'message') {
       if (p.role === 'developer' || p.role === 'system') return;
       const t = tiraBlocos((p.content || []).map(c => c.text || '').join('\n'));
       const attachments = (p.content || []).filter(c => ['input_image', 'image'].includes(c.type)).map(c => ({ url: c.image_url || c.url || '', nome: 'Imagem anexada' }));
       if (!t && !attachments.length) return;
       if (t && (ehTecnico(t) || t.includes('<workspace_roots>'))) return;
-      msgs.push({ role: p.role === 'user' ? 'user' : 'bot', text: p.role === 'user' ? (semContexto(t) || t) : t, attachments, anexos: attachments, ts: d.timestamp });
+      msgs.push({ role: p.role === 'user' ? 'user' : 'bot', text: p.role === 'user' ? (semContexto(t) || t) : t, attachments, anexos: attachments, ts: d.timestamp, em });
     } else if (['function_call', 'local_shell_call', 'custom_tool_call'].includes(p.type)) {
       let arg = '';
       const raw = p.input !== undefined ? p.input : p.arguments;
@@ -3643,12 +3715,12 @@ async function codexHistory(file, maxFalas, maxTools) {
         const a = typeof raw === 'string' ? JSON.parse(raw) : (p.action || raw || {});
         arg = a.command ? (Array.isArray(a.command) ? a.command.join(' ') : a.command) : a.cmd || (typeof raw === 'string' ? raw : JSON.stringify(a));
       } catch { arg = String(raw || ''); }
-      const msg = { role: 'tool', name: p.name === 'shell' || p.type === 'local_shell_call' ? 'Terminal' : (p.name || 'Ferramenta'), arg, id: p.call_id || p.id };
+      const msg = { role: 'tool', name: p.name === 'shell' || p.type === 'local_shell_call' ? 'Terminal' : (p.name || 'Ferramenta'), arg, id: p.call_id || p.id, em, de: em, ate: em };
       msgs.push(msg); if (msg.id) calls.set(msg.id, msg);
     } else if (['function_call_output', 'custom_tool_call_output', 'local_shell_call_output'].includes(p.type)) {
       const call = calls.get(p.call_id || p.id);
       const output = typeof p.output === 'string' ? p.output : shortJson(p.output);
-      if (call) call.output = output;
+      if (call) { call.output = output; call.ate = em; }
       else msgs.push({ role: 'tool', name: p.name || 'Resultado de ferramenta', arg: '', output });
     } else if (p.type === 'image_generation_call') {
       msgs.push({ role: 'image', kind: 'generated-image', ...codexProtocol.imageData({ ...p, savedPath: p.saved_path || p.savedPath }) });
@@ -3657,7 +3729,9 @@ async function codexHistory(file, maxFalas, maxTools) {
       if (msg) msgs.push(msg);
     }
   });
-  return cortarHistorico(msgs, maxFalas || 600, maxTools);
+  if (contexto && contexto.total) msgs.push(contexto);
+  const sid = (path.basename(file).match(/([0-9a-f]{8}-[0-9a-f-]{27})\.jsonl$/) || [])[1];
+  return cortarHistorico(historicoClaude.comCaderno(msgs, sid ? caderno.ler(sid) : []).map(({ em, ...m }) => m), maxFalas || 600, maxTools);
 }
 
 function codexHistoryMessages(items) {
@@ -3979,7 +4053,9 @@ handle('sessions:history', async (_e, { engine, file, id, cwd }) => {
   }
   if (engine === 'claude') {
     if (!alvo) alvo = acharConversaClaude(id, cwd);
-    return alvo ? claudeHistory(alvo, 600, 250) : [];
+    if (!alvo) return [];
+    const sid = path.basename(alvo, '.jsonl'), vivo = [...claudePanes.values()].some(st => st.sessionId === sid && (st.rodando || st.ajudantes));
+    return claudeHistory(alvo, 600, 250, vivo);
   }
   // R2-009: se ja sabemos o ARQUIVO clicado (alvo), ele manda — o app-server responde pelo
   // id da thread, que pode ser o mesmo em mais de uma conversa (arquivos diferentes). Buscar
@@ -3993,6 +4069,19 @@ handle('sessions:history', async (_e, { engine, file, id, cwd }) => {
     try { const session = codexSessions(true, {}).find(x => x.id === id); if (session) alvo = session.file; } catch {}
   }
   return alvo ? codexHistory(alvo, 600, 250) : [];
+});
+
+// a conversa vem pelo número dela, e os passos também: a tela nunca diz qual arquivo ler
+handle('sessions:passos', async (_e, { id, cwd, ids, prints } = {}) => {
+  const sid = String(id || ''), pedidos = (Array.isArray(ids) ? ids : []).filter(x => typeof x === 'string').slice(0, 5000);
+  if (!/^[\w-]+$/.test(sid) || !pedidos.length) return [];
+  const alvo = [...passosNoDisco.keys()].find(f => path.basename(f, '.jsonl') === sid && fs.existsSync(f)) || acharConversaClaude(sid, cwd);
+  return alvo ? passosDaConversa(alvo, pedidos, !!prints) : [];
+});
+handle('registro:anotar', (_e, o) => {
+  if (!o || typeof o !== 'object') return false;
+  const st = claudePanes.get(o.paneId);
+  return caderno.anotar((st && st.sessionId) || o.sessao, o);
 });
 
 /* ============ conversas do Claude que rodaram DENTRO da VPS ============
@@ -4071,33 +4160,18 @@ async function claudeSessionsRemoto(incluirRobos) {
   return out;
 }
 
-/* O mesmo leitor do claudeHistory, mas a partir do TEXTO que veio do servidor (la o arquivo
-   nao existe no disco daqui). Se um dia o claudeHistory mudar, este tem de mudar junto. */
-function claudeHistoryTexto(data, maxFalas, maxTools) {
-  const msgs = [];
+/* O mesmo leitor, mas a partir do TEXTO que veio do servidor (la o arquivo nao existe no disco daqui): o conteudo
+   dos passos vai junto, porque depois nao ha arquivo para ler. */
+function claudeHistoryTexto(data, maxFalas, maxTools, conversa) {
+  const dep = leitorDaConversa(''), L = historicoClaude.criarLeitor(dep);
   for (const line of String(data || '').split('\n')) {
     if (!line.startsWith('{')) continue;
-    let d; try { d = linhaComoFala(JSON.parse(line)); } catch { continue; }
-    if (d.isMeta) continue;
-    if (d.isCompactSummary) { msgs.push({ role: 'compactou' }); continue; }
-    if (d.type === 'user' && d.message) {
-      const c = d.message.content;
-      let t = typeof c === 'string' ? c : Array.isArray(c) ? c.filter(x => x && x.type === 'text').map(x => x.text).join('\n') : '';
-      t = semResumoDaSessao(tiraBlocos(t));
-      if (t && !ehTecnico(t)) for (const x of falaPerdida.separar(t)) msgs.push(falaComAnexos(x, d.timestamp));
-    } else if (d.type === 'assistant' && d.message) {
-      const c = d.message.content || [];
-      // erro de conta gravado pelo Claude (fala <synthetic>): o mesmo cartão do ao vivo, nunca resposta em inglês
-      if (d.isApiErrorMessage || d.message.model === '<synthetic>') { if (g6FalaDeConta(msgs, d, '')) continue; }
-      // veio resposta de verdade depois: o erro de antes já passou
-      else if (c.some(x => x.type === 'tool_use' || (x.type === 'text' && String(x.text || '').trim())))
-        for (let i = msgs.length - 1; i >= 0; i--) if (msgs[i].role === 'conta') msgs.splice(i, 1);
-      for (const x of c) {
-        if (x.type === 'text' && x.text && x.text.trim()) msgs.push({ role: 'bot', text: x.text, ts: d.timestamp });
-        else if (x.type === 'tool_use') msgs.push({ role: 'tool', name: x.name, arg: claudeToolArg(x.name, x.input) });
-      }
-    }
+    let d; try { d = JSON.parse(line); } catch { continue; }
+    L.linha(d, d);
   }
+  const doPasso = (id) => { const o = L.onde.get(id) || {}; return historicoClaude.detalhe(id, o.u, o.r, dep) || { id, name: '', arg: '' }; };
+  const msgs = historicoClaude.montar(historicoClaude.comCaderno(L.fechar(), conversa ? caderno.ler(conversa) : []), { inline: doPasso });
+  for (const m of msgs) if (m.role === 'think' && m.tem) { const o = L.onde.get(m.id); m.texto = historicoClaude.pensamento(o.u, o.i); }
   return cortarHistorico(msgs, maxFalas || 600, maxTools);
 }
 
@@ -4128,7 +4202,7 @@ async function claudeHistoryRemoto(id) {
   try { texto = Buffer.from(b64, 'base64').toString('utf8'); }
   catch { return notaDeErro('A resposta do servidor veio corrompida.'); }
   // o corte e o DAQUI (600 falas / 250 ferramentas), nao os 60 itens do fork de origem
-  return claudeHistoryTexto(texto, 600, 250);
+  return claudeHistoryTexto(texto, 600, 250, seguro);
 }
 
 handle('sessions:claudeRemoto', (_e, incluirRobos) => claudeSessionsRemoto(incluirRobos));
@@ -4172,6 +4246,7 @@ ipcMain.handle('sessao:apagar', async (_e, dados) => {
     /* o indice de busca do local guarda o TEXTO de cada conversa. Sem tirar o carimbo daqui,
        a conversa apagada continuaria aparecendo na busca da coluna lateral. */
     try { const c = lerCarimbos(); if (c && c[f]) { delete c[f]; gravarCarimbosDepois(); } } catch {}
+    if (id) caderno.apagar(id);
     // e o apelido que ele deu para ela
     try {
       const nomes = lerNomes();

@@ -28,7 +28,7 @@ function deferred() { let resolve, reject; const promise = new Promise((a, b) =>
 
 function context(names, extras = {}) {
   // somarTempoDoHistorico (26/09): o tempo total do chat é lido à parte; aqui não interessa
-  const c = { console, Map, Set, Promise, Array, Math, String, Number, JSON, somarTempoDoHistorico() {} };
+  const c = { console, Map, Set, Promise, Array, Math, String, Number, JSON, somarTempoDoHistorico() {}, mostrarContinuar() {} };
   Object.assign(c, extras);
   vm.createContext(c);
   vm.runInContext(names.map(n => func(n)).join('\n'), c);

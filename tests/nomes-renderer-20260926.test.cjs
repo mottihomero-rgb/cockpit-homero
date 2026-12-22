@@ -59,14 +59,14 @@ test('isMeta/is_meta nunca contam como pedidos; fala longa conserva a demanda no
  const m=h.c.materialDoNome(P);assert.equal(m.total,2);assert.equal(m.mensagens.length,2);assert.match(m.mensagens[1],/Crie criativos do Manual Claude para Meta$/);assert.ok(m.mensagens[1].length<=3000);
 });
 test('restaurar histórico preserva flag meta para nomeação sem alterar texto da bolha',()=>{
- const h=harness(),P=h.panel(0);h.c.userMsg=(p,t)=>p.hist.push({quem:'Você',texto:t});vm.runInContext(func('horaDasRespostas')+'\n'+func('renderizarHistorico'),h.c);// horaDasRespostas: auxiliar nova chamada antes da fala dele (sem P.chat ela não faz nada)
+ const h=harness(),P=h.panel(0);h.c.userMsg=(p,t)=>p.hist.push({quem:'Você',texto:t});vm.runInContext(func('horaDasRespostas')+'\n'+func('limparPassos')+'\n'+func('renderizarHistorico'),h.c);// horaDasRespostas: auxiliar nova chamada antes da fala dele (sem P.chat ela não faz nada)
  h.c.renderizarHistorico(P,{role:'user',text:'SKILL',isMeta:true});h.c.renderizarHistorico(P,{role:'user',text:'PEDIDO'});
  assert.equal(P.hist.at(-2).texto,'SKILL');assert.equal(h.c.mensagensDele(P).length,1);assert.equal(h.c.mensagensDele(P)[0],'PEDIDO');
 });
 for(const totalPartes of [1,2])test('abrir histórico com '+totalPartes+' parte(s) descobre dono e permite atualizar no próximo pedido',async()=>{
  const h=harness(),c=h.c;let donoConsultas=0;
  Object.assign(c,{NA_VPS:()=>false,focusPane:null,document:{querySelectorAll:()=>[],body:{classList:{remove:noop}}},$:()=>({focus:noop}),$$:()=>[],abaDoCaminho:()=>({id:'A'}),partesDaCadeia:s=>[s],refDaParte:s=>s,
- newPane:o=>{const P=h.panel(0);P.engine=o.engine;P.sessaoId=null;P.nomeDono=null;P.blocks=new Map();P.tools=new Map();P.chat={};P.el={};return P;},invalidarConversa:P=>P.revisaoConversa++,escondePerm:noop,limparPlano:noop,limparSugestoes:noop,fillModels:noop,paintEngine:noop,setDot:noop,pintarPasta:noop,nomePasta:x=>x,mostrarPastaNoPainel:noop,atualizarGit:noop,pintarModo:noop,setFocus:noop,marcarAbertas:noop,note:noop,somarTempoDoHistorico:noop,scroll:noop,
+ newPane:o=>{const P=h.panel(0);P.engine=o.engine;P.sessaoId=null;P.nomeDono=null;P.blocks=new Map();P.tools=new Map();P.chat={};P.el={};return P;},invalidarConversa:P=>P.revisaoConversa++,escondePerm:noop,limparPlano:noop,limparSugestoes:noop,fillModels:noop,paintEngine:noop,setDot:noop,pintarPasta:noop,nomePasta:x=>x,mostrarPastaNoPainel:noop,atualizarGit:noop,pintarModo:noop,setFocus:noop,marcarAbertas:noop,note:noop,somarTempoDoHistorico:noop,mostrarContinuar:noop,scroll:noop,
  lerPartes:async partes=>partes.map(parte=>({parte,msgs:[{quem:'Você',texto:'Demanda'}]})),desenharPartes:(P,lidas)=>{P.hist.push(...lidas.flatMap(x=>x.msgs));return P.hist.length;},renderizarHistorico:(P,m)=>P.hist.push(m)});
  c.window.api.sessionHistory=async()=>[{quem:'Você',texto:'Demanda'}];c.window.api.donoNome=async()=>{donoConsultas++;return'ia';};vm.runInContext(func('openSession'),c);
  const partes=Array.from({length:totalPartes},(_,i)=>({id:'S'+i,engine:i?'codex':'claude',cwd:'/qa'}));const P=await c.openSession({...partes.at(-1),title:'Faxina do Mac',partes},null);await tick();pedido(P);const promise=c.nomearNoFimDoTurno(P);
@@ -77,7 +77,7 @@ for(const manual of [false,true])test('restauração real: '+(manual?'nome human
  Object.assign(c,{console,abas,HOME:'/qa',cfg:{abaAberta:0},clienteQueEstavaAberto:'',abasQueNaoVoltaram:[],NA_VPS:()=>false,
  novaAbaProjeto:cwd=>{const A={id:'A',cwd,ordem:[]};abas.set(A.id,A);return A;},
  newPane:o=>{const P=h.panel(0);P.hist=[];P.nomeDono=null;P.nomeCurto=false;P.nomeMarco=0;P.sessaoId=null;P.titulo=o.titulo;P.engine=o.engine;P.aid=o.aba.id;P.cwd=o.cwd;P.el={};P.chat={};o.aba.ordem.push(P.id);restaurado=P;return P;},
- partesDaCadeia:r=>[r],ativarAbaProjeto:noop,note:noop,somarTempoDoHistorico:noop,renderizarHistorico:(P,m)=>P.hist.push(m),$:()=>null,$$:()=>[],clearEmpty:noop,scroll:noop});
+ partesDaCadeia:r=>[r],ativarAbaProjeto:noop,note:noop,somarTempoDoHistorico:noop,mostrarContinuar:noop,zerarContexto:noop,renderizarHistorico:(P,m)=>P.hist.push(m),$:()=>null,$$:()=>[],clearEmpty:noop,scroll:noop});
  c.window.api.sessionHistory=async()=>[{quem:'Você',texto:'Limpe o Mac'},{quem:'Claude',texto:'Pronto'}];
  c.window.api.renomear=async o=>{h.writes.push(o);assert.equal(o.anterior,'Faxina do Mac');return true;};
  vm.runInContext(func('restaurarAbasCorpo'),c);

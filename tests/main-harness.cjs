@@ -59,7 +59,8 @@ function loadMain(options = {}) {
       return { size: files.get(String(name)).length, isFile: () => true, isDirectory: () => false, mtimeMs: 1 };
     },
     realpathSync: name => String(name),
-    readdirSync: () => [],
+    // só a pasta dos agentes de uma conversa é listada de verdade; o resto do disco de mentira segue vazio
+    readdirSync: name => (/\/subagents$/.test(String(name)) ? [...files.keys()].filter(f => path.dirname(f) === String(name)).map(f => path.basename(f)) : []),
     mkdirSync: mkdir,
     writeFileSync(name, data) { mkdir(path.dirname(String(name))); files.set(String(name), Buffer.from(String(data))); },
     appendFileSync(name, data) { mkdir(path.dirname(String(name))); files.set(String(name), Buffer.concat([files.get(String(name)) || Buffer.alloc(0), Buffer.from(String(data))])); },

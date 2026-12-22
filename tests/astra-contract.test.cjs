@@ -424,8 +424,9 @@ spec('histórico Claude continua legível com mensagens e ferramentas', async ()
     { type: 'user', isMeta: true, message: { content: 'Contexto interno' } },
   ].map(x => JSON.stringify(x)).join('\n'));
   const items = await h.call('sessions:history', { engine: 'claude', file: '/historico/claude.jsonl' });
-  assert.deepEqual(Array.from(items, x => x.role), ['user', 'tool', 'bot']);
-  assert.equal(items[1].arg, 'pwd'); assert.equal(items[2].text, 'Conferida'); assert.equal(h.spawned.length, 0);
+  assert.deepEqual(Array.from(items, x => x.role), ['user', 'passos', 'bot']);
+  const [passo] = await h.call('sessions:passos', { id: 'claude', ids: items[1].ids });   // o comando em si só sai do disco quando o grupo abre
+  assert.equal(passo.arg, 'pwd'); assert.equal(items[2].text, 'Conferida'); assert.equal(h.spawned.length, 0);
 });
 
 spec('stop atrasado de conversa antiga não apaga destino e escolhas da nova conversa', async () => {

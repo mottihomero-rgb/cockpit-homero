@@ -52,7 +52,9 @@ test('o resumo do Claude vira a faixa "Conversa resumida", não balão dele', as
 });
 
 test('o leitor da VPS e o título da lista também ignoram o resumo', () => {
-  assert.match(pegar(main, 'claudeHistoryTexto'), /if \(d\.isCompactSummary\) \{ msgs\.push\(\{ role: 'compactou' \}\); continue; \}/);
+  const h = require('./main-harness.cjs').loadMain();
+  const daVps = [{ type: 'user', message: { content: 'Só testando' } }, { type: 'user', isCompactSummary: true, message: { content: RESUMO } }].map(l => JSON.stringify(l)).join('\n');
+  assert.deepEqual(JSON.parse(JSON.stringify(h.evaluate('claudeHistoryTexto(' + JSON.stringify(daVps) + ').map(m => m.role)'))), ['user', 'compactou']);
   assert.equal((main.match(/if \(d\.isMeta \|\| d\.isCompactSummary\) continue;/g) || []).length, 2, 'título da lista (Mac e VPS)');
 });
 

@@ -1,6 +1,6 @@
 {
   "name": "cockpit",
-  "version": "1.8.2",
+  "version": "1.8.3",
   "description": "Codex e Claude lado a lado, com acesso a tudo no Mac",
   "main": "main.js",
   "author": "Cliente",
@@ -54,6 +54,8 @@
       "estudo.js",
       "exportar-resposta.js",
       "fala-perdida.js",
+      "historico-claude.js",
+      "caderno-turnos.js",
       "erro-conta.js",
       "registro.js",
       "funcionarios.js",

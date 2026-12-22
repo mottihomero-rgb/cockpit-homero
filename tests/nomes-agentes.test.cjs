@@ -431,5 +431,5 @@ test('sem a ponte (app antigo no iPhone), nada entra na fila e o cartao fica com
 
 test('o agentesEvento manda o agente novo para a fila do nome simples', () => {
   const src = pegar('agentesEvento');
-  assert.match(src, /if \(ev\.ev === 'inicio' \|\| \(ev\.ev === 'andamento' && ev\.fluxo && ev\.fluxo\.length\)\) agNomesColetar\(A\.tarefas\.get\(ev\.id\)\);/);
+  assert.match(src, /if \(ev\.ev === 'inicio' \|\| \(ev\.ev === 'andamento' && ev\.fluxo && ev\.fluxo\.length\)\) agNomesColetar\(A\.tarefas\.get\(ev\.id\), ev\.voltou\);/);
 });

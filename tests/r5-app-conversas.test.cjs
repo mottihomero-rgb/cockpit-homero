@@ -324,7 +324,7 @@ function contextoDesenho() {
     ctx.feito.push(P.engine + ':' + m.text);
     P.hist.push({ quem: m.role === 'user' ? 'Você' : ctx.nomeDoMotor(P.engine), texto: m.text });
   };
-  vm.runInContext([pegar('lerHistoricoDaParte'), pegar('lerPartes'), pegar('avisarPartesIndisponiveis'), pegar('horaDasRespostas'), pegar('desenharPartes')].join('\n'), ctx);
+  vm.runInContext([pegar('lerHistoricoDaParte'), pegar('lerPartes'), pegar('avisarPartesIndisponiveis'), pegar('horaDasRespostas'), pegar('limparPassos'), pegar('desenharPartes')].join('\n'), ctx);
   return ctx;
 }
 
@@ -379,12 +379,12 @@ function contextoAbrir() {
       el: el(), chat: el(), ...o }; panes.set(P.id, P); return P; },
     lembrarDonoDoNome() {}, invalidarConversa() {}, painelAindaAtual: () => true, escondePerm() {}, fillModels() {}, paintEngine() {},
     setDot() {}, pintarPasta() {}, mostrarPastaNoPainel() {}, atualizarGit() {}, pintarModo() {}, pintarNome() {},
-    setFocus: (P) => { ctx.focusPane = P; }, savePanes() {}, marcarAbertas() {}, note() {}, scroll() {}, somarTempoDoHistorico() {},
+    setFocus: (P) => { ctx.focusPane = P; }, savePanes() {}, marcarAbertas() {}, note() {}, scroll() {}, somarTempoDoHistorico() {}, mostrarContinuar() {}, zerarContexto() {},
     limparPlano() {}, limparSugestoes() {}, piscar() {}, ico: () => '', $: () => el(), $$: () => [],
     renderizarHistorico: (P, m) => ctx.feito.push(P.engine + ':' + m.text),
     marcaTroca: () => ctx.feito.push('troca'), nomeDoMotor: m => m,
   });
-  vm.runInContext([pegarConst('refDaParte'), pegar('lerHistoricoDaParte'), pegar('lerPartes'), pegar('avisarPartesIndisponiveis'), pegar('horaDasRespostas'), pegar('desenharPartes'),
+  vm.runInContext([pegarConst('refDaParte'), pegar('lerHistoricoDaParte'), pegar('lerPartes'), pegar('avisarPartesIndisponiveis'), pegar('horaDasRespostas'), pegar('limparPassos'), pegar('desenharPartes'),
     pegar('openSession')].join('\n') + '\nthis.openSession = openSession;', ctx);
   ctx.partesDaCadeia = (s) => [s];
   ctx.window.api.sessionHistory = async (o) => [{ role: 'bot', text: o.id }];
@@ -431,8 +431,9 @@ function contextoReabrir(chats, ligacoes, historicos) {
       panes.set(P.id, P); o.aba.ordem.push(P.id); return P; },
   });
   ctx.window.api.sessionHistory = async (o) => historicos[o.id] || [];
+  ctx.mostrarContinuar = () => {}; ctx.zerarContexto = (P) => { ctx.zerou = P.engine; };
   ctx.somarTempoDoHistorico = () => {};   // 26/09: o tempo total do chat é lido à parte
-  vm.runInContext([pegar('lerHistoricoDaParte'), pegar('lerPartes'), pegar('avisarPartesIndisponiveis'), pegar('horaDasRespostas'), pegar('desenharPartes'), pegar('restaurarAbasCorpo')].join('\n')
+  vm.runInContext([pegar('lerHistoricoDaParte'), pegar('lerPartes'), pegar('avisarPartesIndisponiveis'), pegar('horaDasRespostas'), pegar('limparPassos'), pegar('desenharPartes'), pegar('restaurarAbasCorpo')].join('\n')
     + '\nthis.restaurarAbasCorpo = restaurarAbasCorpo;', ctx);
   return ctx;
 }
@@ -463,7 +464,7 @@ test('reabrir o app: trocou de IA e fechou ANTES de mandar — volta a cadeia, a
   assert.equal(P.parteAnterior.id, 'C', 'a costura pendente volta: a próxima mensagem grava Gemini → C');
   assert.deepEqual([...P.partesAnteriores.map(p => p.id)], ['A']);
   assert.equal(P.passarContexto, 'CTX:pedido 1|resp claude|pedido 2|resp codex', 'o Gemini recebe o que já foi conversado');
-  assert.ok(P.notas.includes('— daqui pra baixo é a conversa de agora —'));
+  assert.equal(ctx.zerou, 'gemini', 'a memória da IA nova começa vazia');
 });
 
 test('reabrir o app: ramo pendente volta como ramo, sem herdar a cadeia da origem', async () => {

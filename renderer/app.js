@@ -1663,7 +1663,7 @@ async function restaurarAbasCorpo(salvas) {
           if (!P.passarContexto && P.hist.length) P.passarContexto = montarContexto(P);
         }
         $$('.tool-st.run', P.el).forEach(x => { x.className = 'tool-st ok'; x.innerHTML = ico('check'); });
-        if (desenhou) { clearEmpty(P); note(P, '— daqui pra baixo é a conversa de agora —'); }
+        if (desenhou) clearEmpty(P);
         scroll(P, true);
         return;
       }
@@ -1679,11 +1679,11 @@ async function restaurarAbasCorpo(salvas) {
       horaDasRespostas(P);
       $$('.tool-st.run', P.el).forEach(x => { x.className = 'tool-st ok'; x.innerHTML = ico('check'); });
       // sem isto o "Escreva embaixo pra começar" ficava por cima da conversa que acabou de voltar
-      if (msgs && msgs.length) { clearEmpty(P); note(P, '— daqui pra baixo é a conversa de agora —'); }
+      if (msgs && msgs.length) clearEmpty(P);
       scroll(P, true);
     } catch { if (painelAindaAtual(P, revisao)) note(P, 'Não consegui trazer o que já foi conversado. Pode continuar mesmo assim.', true); }
     finally {
-      if (painelAindaAtual(P, revisao)) P.carregandoHistorico = false;
+      if (painelAindaAtual(P, revisao)) { P.carregandoHistorico = false; if (!P.g6NoTerminal) mostrarContinuar(P); }
       // depois do historico: o nome da IA continua a contagem de onde a conversa esta
       // (sem await: a restauracao nao espera por isso). No finally, e nao depois dele: a
       // conversa costurada (troca de IA) sai do try por um return e pulava esta linha.
@@ -2331,6 +2331,7 @@ function grupoExec(P) {
       const aberto = g.classList.toggle('aberto');
       $('.exec-hd', g).setAttribute('aria-expanded', String(aberto));
       $('.exec-hd', g).title = aberto ? 'Clique para esconder os comandos' : 'Clique para ver os comandos';
+      if (aberto && g._antes) trazerPassos(P, g);
       scroll(P);
     });
     P.chat.appendChild(g);
@@ -2348,26 +2349,24 @@ function tempoCurto(ms) {
   return r ? m + 'm ' + String(r).padStart(2, '0') + 's' : m + 'm';
 }
 /* "Executou 5 comandos 38s": o tempo vai do primeiro passo ate o ultimo que terminou. Menos
-   de 1s (conversa reaberta, em que os passos voltam todos de uma vez) nao mostra tempo nenhum
-   em vez de mentir um "0s". Grupo em que tudo deu errado diz isso ("1 passo com erro"). */
-function tituloGrupo(g) {
-  const card = $('.exec-card', g);
-  const n = card.children.length;
-  const erros = card.querySelectorAll(':scope > .exec-it.erro').length;
+   de 1s nao mostra tempo nenhum em vez de mentir um "0s". Grupo em que tudo deu errado diz isso
+   ("1 passo com erro"). Na conversa reaberta, `_antes` conta os passos que ainda estão no disco. */
+function tituloGrupo(g, ate = Date.now()) {
+  const card = $('.exec-card', g), antes = g._antes || { n: 0, erros: 0 };
+  const n = card.children.length + antes.n;
+  const erros = card.querySelectorAll(':scope > .exec-it.erro').length + antes.erros;
+  g._ate = ate;
   g.classList.toggle('solo', n === 1);
   $('.exec-nm2', g).textContent = erros && erros === n
     ? (n === 1 ? '1 passo com erro' : n + ' passos com erro')
     : (n === 1 ? 'Executou 1 comando' : 'Executou ' + n + ' comandos') + (erros ? ' · ' + erros + ' com erro' : '');
-  const ms = Date.now() - Number(g.dataset.t0 || Date.now());
+  const ms = Number(g.dataset.t0) ? ate - Number(g.dataset.t0) : 0;
   const tempo = $('.exec-tempo', g);
   if (tempo) tempo.textContent = ms >= 1000 ? tempoCurto(ms) : '';
 }
 
-function passo(P, frase, id) {
-  if (!P.busy) return;
-  clearEmpty(P);
-  const g = grupoExec(P);
-  const card = $('.exec-card', g);
+// a linha de um passo, solta: o ao vivo e a conversa reaberta usam a mesma
+function elPasso(P, frase, id) {
   const d = document.createElement('div');
   d.className = 'exec-it';
   if (id) d.dataset.id = id;
@@ -2385,8 +2384,17 @@ function passo(P, frase, id) {
   $('.exec-cmd', d).title = cmd.txt || '';
   if (cmd.semCifrao) d.classList.add('sem-cifrao');
   $('.exec-t', d).addEventListener('click', () => { d.classList.toggle('aberto'); scroll(P); });
-  card.appendChild(d);
+  return d;
+}
+
+function passo(P, frase, id) {
+  if (!P.busy) return;
+  clearEmpty(P);
+  const g = grupoExec(P);
+  const d = elPasso(P, frase, id);
+  $('.exec-card', g).appendChild(d);
   tituloGrupo(g);
+  if (P.thinkEl) P.thinkEl._pausa = true;
   P.chat.appendChild(g);
   // a linha do "trabalhando" mostra o passo que esta rodando agora (verbo + objeto)
   (P.trabPassos = P.trabPassos || []).push({ id, verbo: frase.txt, obj: frase.det || '', nome: frase.nome || '' });
@@ -2404,12 +2412,14 @@ function passoPronto(P, id, erro) {
   const g = P.execEl;
   if (!g) return;
   const d = [...$('.exec-card', g).children].reverse().find(x => x.dataset.id === id);
-  if (d && erro && !d.classList.contains('erro')) {
-    d.classList.add('erro');
-    // passo com erro: triangulo na frente do verbo (forma + cor, nunca so a cor)
-    $('.exec-t', d).insertAdjacentHTML('afterbegin', '<span class="exec-erro-ic">' + ico('warn') + '</span>');
-  }
+  if (d && erro) passoComErro(d);
   tituloGrupo(g);
+}
+function passoComErro(d) {
+  if (d.classList.contains('erro')) return;
+  d.classList.add('erro');
+  // passo com erro: triangulo na frente do verbo (forma + cor, nunca so a cor)
+  $('.exec-t', d).insertAdjacentHTML('afterbegin', '<span class="exec-erro-ic">' + ico('warn') + '</span>');
 }
 
 function limparPassos(P) { P.execEl = null; P.thinkEl = null; P.trabPassos = []; }
@@ -2604,6 +2614,7 @@ function scroll(P, force) {
     A.el.classList.add('nova');
     return;
   }
+  if (P.voltando) return;   // conversa reaberta: quem chamou rola uma vez, no fim
   if (!force && P.noFim === false) return;   // ele subiu para ler: fica onde está
   if (window.MV && window.MV.rolando(P.chat)) return;   // telefone: a mensagem dele está subindo; quando ela para, a tela desce sozinha
   // estava no fim e chegou algo mais alto que a folga (print, lista): acompanha, menos se foi ele que acabou de abrir
@@ -3114,8 +3125,7 @@ function thinkDelta(P, text) {
    pensa de novo = um "Pensou por" so, em cima do "Executou"); texto da resposta no meio abre
    um bloco novo embaixo dele. O texto so e escrito na tela com o bloco aberto: o pensamento
    chega em pedacinhos, e pintar cada um fechado seria trabalho jogado fora. */
-function pensamento(P, text, agora) {
-  if (!P.busy) return;
+function blocoPensar(P) {
   let d = P.thinkEl;
   let vale = !!(d && d.isConnected);
   for (let n = vale ? d.nextElementSibling : null; vale && n; n = n.nextElementSibling)
@@ -3132,18 +3142,28 @@ function pensamento(P, text, agora) {
       const aberto = d.classList.toggle('aberto');
       $('.think-hd', d).setAttribute('aria-expanded', String(aberto));
       if (aberto) $('.think-in', d).textContent = d._raw;
+      if (aberto && d._falta) trazerPensamento(P, d);
       scroll(P);
     });
     P.chat.appendChild(d);
     P.thinkEl = d;
     if (P.trabEl) P.chat.appendChild(P.trabEl);
   }
+  return d;
+}
+const tituloPensou = (d) => { $('.think-nm', d).textContent = 'Pensou por ' + tempoCurto(Math.max(1000, d._ms)); };
+function pensamento(P, text, agora) {
+  if (!P.busy) return;
+  const antes = P.thinkEl, d = blocoPensar(P);
+  if (d !== antes) { d._em = agora; (P.pensouTurno = P.pensouTurno || []).push(d); }   // vai para o caderno no fim do turno
   // so soma o pensamento corrido: um buraco de mais de 3s entre dois pedacos foi outra coisa
   if (d._ultimo && agora - d._ultimo < 3000) d._ms += agora - d._ultimo;
   d._ultimo = agora;
+  if (d._pausa && d._raw) d._raw += '\n\n';      // pensou, rodou um comando e pensou de novo: outro parágrafo
+  d._pausa = false;
   d._raw += String(text || '');
   if (d._raw.length > 40000) d._raw = d._raw.slice(-40000);
-  $('.think-nm', d).textContent = 'Pensou por ' + tempoCurto(Math.max(1000, d._ms));
+  tituloPensou(d);
   if (d.classList.contains('aberto')) $('.think-in', d).textContent = d._raw;
   scroll(P);
 }
@@ -4193,7 +4213,7 @@ function cartaoDeDiff(P, ed) {
       }
       bloco.appendChild(linha);
     }
-    if (!p.patch && ed.arquivo) {
+    if (!p.patch && ed.arquivo && !p.semVolta) {
       const bt = document.createElement('button');
       bt.className = 'dif-desfaz';
       bt.textContent = 'Desfazer esta mudança';
@@ -4256,8 +4276,19 @@ function toolStart(P, id, name, arg, extra) {
   if (typeof g5OlharPasso === 'function') g5OlharPasso(P, id, name, arg, ex);   // g5-tela — página .html escrita ou imagem salva neste passo
   // Nada nasce aberto. O passo mostra só a frase do que está fazendo; o conteúdo (diff,
   // saída do comando, lista de tarefas) só aparece se ele clicar.
+  if (vestirPasso(P, d, ex)) P.tools.get(id).semTexto = true;   // o resultado cru não sobrescreve o diff nem as tarefas
   if (ex.edicao) {
-    const alvo = $('.exec-out', d);
+    P.edicoes = P.edicoes || [];
+    P.edicoes.push(ex.edicao);                  // guardado para o "voltar no tempo"
+    // e tambem no rastro DESTE turno, que o carimbo do fim mostra junto ("ver mudanças").
+    // Lista separada de proposito: a P.edicoes e da sessao inteira e nunca e zerada.
+    (P.mudancasTurno = P.mudancasTurno || []).push(ex.edicao);
+  }
+}
+// o que o passo mostra no lugar do texto cru: a diferença do arquivo ou a lista de tarefas
+function vestirPasso(P, d, ex) {
+  const alvo = $('.exec-out', d);
+  if (ex.edicao) {
     alvo.textContent = '';
     const cartao = cartaoDeDiff(P, ex.edicao);
     alvo.appendChild(cartao);
@@ -4266,23 +4297,17 @@ function toolStart(P, id, name, arg, extra) {
     // arquivo e o "abrir"). O cartao continua com a contagem para a janela "ver mudanças".
     const cnt = $('.dif-cnt', cartao);
     if (cnt) $('.exec-nm', d).insertAdjacentHTML('afterend', '<span class="exec-cnt">' + cnt.innerHTML + '</span>');
-    P.tools.get(id).semTexto = true;            // o resultado cru não sobrescreve o diff
-    P.edicoes = P.edicoes || [];
-    P.edicoes.push(ex.edicao);                  // guardado para o "voltar no tempo"
-    // e tambem no rastro DESTE turno, que o carimbo do fim mostra junto ("ver mudanças").
-    // Lista separada de proposito: a P.edicoes e da sessao inteira e nunca e zerada.
-    (P.mudancasTurno = P.mudancasTurno || []).push(ex.edicao);
   }
-  if (ex.tarefas && ex.tarefas.length) {
-    const alvo = $('.exec-out', d);
+  const tarefas = Array.isArray(ex.tarefas) ? ex.tarefas : [];
+  if (tarefas.length) {
     alvo.textContent = '';
-    alvo.appendChild(cartaoDeTarefas(ex.tarefas));
-    P.tools.get(id).semTexto = true;
+    alvo.appendChild(cartaoDeTarefas(tarefas));
     d.classList.add('tem-tar');
     // "Organizando tarefas 3 de 4": quantas ja estao feitas, no lugar do objeto
-    const feitas = ex.tarefas.filter(t => t && t.status === 'completed').length;
-    $('.exec-obj', d).textContent = feitas + ' de ' + ex.tarefas.length;
+    const feitas = tarefas.filter(t => t && t.status === 'completed').length;
+    $('.exec-obj', d).textContent = feitas + ' de ' + tarefas.length;
   }
+  return !!(ex.edicao || tarefas.length);
 }
 function toolOutput(P, id, text) {
   const t = P.tools.get(id); if (!t || t.semTexto) return;
@@ -4298,10 +4323,12 @@ function toolEnd(P, id, output, isErr, imagens) {
   if (imagens && imagens.length) mostrarPrintsDoPasso(P, t.el, imagens);
   if (!(imagens && imagens.length) && typeof g5ImagemDoPasso === 'function') g5ImagemDoPasso(P, t, isErr);   // g5-tela — imagem salva no disco: miniatura com o Marcar
   if (t.semTexto && !isErr) return;      // o diff (ou a lista de tarefas) vale mais que o texto cru
-  let txt = (output || t.buf || '').toString().trim();
-  if (txt.length > 20000) txt = txt.slice(0, 20000) + '\n… (cortado)';
-  t.out.textContent = txt;
+  t.out.textContent = saidaDoPasso(output || t.buf);
   if (t.el.classList.contains('aberto')) scroll(P);
+}
+function saidaDoPasso(texto) {
+  const txt = (texto || '').toString().trim();
+  return txt.length > 20000 ? txt.slice(0, 20000) + '\n… (cortado)' : txt;
 }
 // os cartões vermelhos depois da última fala saem quando o próprio Cockpit já resolveu (voltou sozinho)
 function tirarErrosDoFim(P) {
@@ -4355,7 +4382,7 @@ async function trocarDeConta(P, c) {
 }
 /* o Cockpit agiu sozinho: uma linha cinza e curta. note() esconde de propósito o que não é erro; só o que passa
    por aqui aparece. Com `cancelar`, a linha leva o botão. */
-function linhaAuto(P, texto, cancelar) {
+function linhaAuto(P, texto, cancelar, voltou) {
   clearEmpty(P);
   const d = document.createElement('div');
   d.className = 'linha-auto';
@@ -4366,6 +4393,7 @@ function linhaAuto(P, texto, cancelar) {
     bt.addEventListener('click', cancelar);
     d.appendChild(bt);
   }
+  else if (!voltou) anotarRegistro(P, { k: 'linha', texto });
   P.chat.appendChild(d);
   if (P.trabEl) P.chat.appendChild(P.trabEl);
   scroll(P);
@@ -4387,6 +4415,7 @@ function comecarTurno(P) {
   P.mudancasTurno = [];
   P.diffTurno = '';
   P.printsTurno = [];
+  P.pensouTurno = [];
 }
 function duracaoCurta(ms) {
   const s = Math.max(0, Math.round(ms / 1000));
@@ -4411,57 +4440,70 @@ function arquivosDasMudancas(P) {
    status idle), e sem ela sairiam dois carimbos por turno. */
 function marcarFimDoTurno(P) {
   if (!P.t0) return;
-  const levou = Math.max(0, Date.now() - P.t0 - (P.paradoMs || 0) - (P.paradoDesde ? Date.now() - P.paradoDesde : 0));
+  const agora = Date.now(), dur = agora - P.t0;
+  const levou = Math.max(0, dur - (P.paradoMs || 0) - (P.paradoDesde ? agora - P.paradoDesde : 0));
   P.t0 = 0;
   // 26/09: o turno entra no tempo total de trabalho do chat (rodapé da caixa)
   tempoDoChat(P).vivo += levou; pintarTempo(P);
-  const temMudanca = !!(P.diffTurno || (P.mudancasTurno && P.mudancasTurno.length));
-  const prints = (P.printsTurno || []).slice();      // congela: o turno seguinte zera a lista
-  // resposta curta, sem mudanca e sem print: a linha leva só a hora (19/11)
-  const curto = levou < 3000 && !temMudanca && !prints.length;
+  const tok = P.tokens ? (P.tokens / 1000).toFixed(1) + 'k de contexto' : '';
+  const uso = P.usoTurno ? fmtK(P.usoTurno.entrada) + '↑ ' + fmtK(P.usoTurno.saida) + '↓' : '';
+  const detalhe = [uso, tok].filter(Boolean).join(' · ');
+  // congela o rastro DESTE turno: o próximo zera as listas
+  const mudancas = (P.mudancasTurno || []).slice(), diffTurno = P.diffTurno || '', prints = (P.printsTurno || []).slice();
+  linhaDoFim(P, { quando: agora, levou, detalhe, prints: prints.length, verPrints: () => prints,
+    arquivos: diffTurno ? arquivosDoDiffUnificado(diffTurno) : mudancas.length ? arquivosDasMudancas(P) : 0,
+    verMudancas: () => ({ mudancas, diffTurno }) });
+  anotarRegistro(P, { k: 'turno', dur, levou, detalhe, janela: P.janela || 0, pensou: (P.pensouTurno || []).map((d) => [agora - d._em, d._ms]) });
+  P.pensouTurno = [];
+  scroll(P);
+}
+/* A linha em si: a mesma no fim do turno ao vivo e na conversa reaberta. `verMudancas` e `verPrints` entregam o
+   conteúdo só no clique (reaberta, ele vem do disco nessa hora). */
+function linhaDoFim(P, f) {
   const d = document.createElement('div');
   d.className = 'turno-fim';
   const hr = document.createElement('span');
-  hr.className = 'turno-hora'; hr.textContent = horaCurta(); hr.title = horaCompleta();
+  hr.className = 'turno-hora'; hr.textContent = horaCurta(f.quando); hr.title = horaCompleta(f.quando);
   d.appendChild(hr);
   // a fala que fechou o turno não ganha hora de novo se a conversa for redesenhada
   const ultFala = Array.from(P.chat.querySelectorAll(':scope > .msg.bot')).pop();
   if (ultFala) ultFala.dataset.horaPosta = '1';
-  if (curto) { P.chat.appendChild(d); scroll(P); return; }
-  const txt = document.createElement('span');
-  txt.className = 'turno-levou';
-  const tok = P.tokens ? (P.tokens / 1000).toFixed(1) + 'k de contexto' : '';
-  const uso = P.usoTurno ? fmtK(P.usoTurno.entrada) + '↑ ' + fmtK(P.usoTurno.saida) + '↓' : '';
-  /* redesenho 25/09: na linha fica só "Levou 3m 40s" (como no design); o consumo do turno e o
-     tamanho do contexto continuam a um passar de mouse, no title */
-  txt.textContent = 'Levou ' + duracaoCurta(levou).replace(/m(\d\d)s$/, (_, seg) => (seg === '00' ? 'm' : 'm ' + Number(seg) + 's'));
-  const detalhe = [uso, tok].filter(Boolean).join(' · ');
-  if (detalhe) txt.title = detalhe;
-  d.appendChild(txt);
-  if (temMudanca) {
-    const n = P.diffTurno ? arquivosDoDiffUnificado(P.diffTurno) : arquivosDasMudancas(P);
+  // resposta curta, sem mudanca e sem print: a linha leva só a hora (19/11)
+  if (f.levou >= 3000 || f.levou >= 0 && (f.arquivos || f.prints)) {
+    const txt = document.createElement('span');
+    txt.className = 'turno-levou';
+    /* redesenho 25/09: na linha fica só "Levou 3m 40s" (como no design); o consumo do turno e o
+       tamanho do contexto continuam a um passar de mouse, no title */
+    txt.textContent = 'Levou ' + duracaoCurta(f.levou).replace(/m(\d\d)s$/, (_, seg) => (seg === '00' ? 'm' : 'm ' + Number(seg) + 's'));
+    if (f.detalhe) txt.title = f.detalhe;
+    d.appendChild(txt);
+  }
+  if (f.arquivos) {
     const bt = document.createElement('button');
     bt.className = 'turno-mudancas';
-    bt.textContent = 'Ver mudanças · ' + n + (n === 1 ? ' arquivo' : ' arquivos');
+    bt.textContent = 'Ver mudanças · ' + f.arquivos + (f.arquivos === 1 ? ' arquivo' : ' arquivos');
     bt.title = 'Tudo que este turno mexeu em arquivo, num lugar só';
-    // congela o rastro DESTE turno: o proximo turno zera P.mudancasTurno
-    const mudancas = (P.mudancasTurno || []).slice();
-    const diffTurno = P.diffTurno || '';
-    bt.addEventListener('click', (e) => { e.stopPropagation(); mostrarMudancasDoTurno(P, mudancas, diffTurno); });
-    bt.paraCelular = () => ({ mudancas, diffTurno });
+    bt.addEventListener('click', async (e) => { e.stopPropagation(); const m = await f.verMudancas(); if (m) mostrarMudancasDoTurno(P, m.mudancas, m.diffTurno); });
+    bt.paraCelular = f.verMudancas;
     d.appendChild(bt);
   }
-  if (prints.length) {
+  if (f.prints) {
     const bp = document.createElement('button');
     bp.className = 'turno-mudancas turno-prints';
-    bp.textContent = 'Ver ' + (prints.length === 1 ? 'print' : 'prints') + ' · ' + prints.length;
+    bp.textContent = 'Ver ' + (f.prints === 1 ? 'print' : 'prints') + ' · ' + f.prints;
     bp.title = 'As imagens que o agente viu neste turno';
-    bp.addEventListener('click', (e) => { e.stopPropagation(); mostrarPrintsDoTurno(P, prints); });
-    bp.paraCelular = () => ({ prints });
+    bp.addEventListener('click', async (e) => { e.stopPropagation(); const l = await f.verPrints(); if (l) mostrarPrintsDoTurno(P, l); });
+    bp.paraCelular = async () => ({ prints: await f.verPrints() || [] });
     d.appendChild(bp);
   }
   P.chat.appendChild(d);
-  scroll(P);
+  return d;
+}
+/* O que a tela mediu ou mostrou e o arquivo do Claude não guarda vai para o caderno da conversa (caderno-turnos.js):
+   é o que faz a conversa reaberta voltar igual. O celular é espelho: quem anota é o Mac. */
+function anotarRegistro(P, o) {
+  if (window.ESPELHO || !window.api || !window.api.registroAnotar || !(P.engine === 'claude' || P.engine === 'codex' || EH_PROVEDOR(P.engine))) return;
+  Promise.resolve(window.api.registroAnotar({ paneId: P.id, sessao: P.sessaoId || P.resumeId || '', ...o })).catch(() => {});
 }
 
 /* R9: o .modal-cx nao volta ao normal sozinho. Quem carimba classe (aqui, cx-term de 780px)
@@ -4524,16 +4566,19 @@ function mostrarMudancasDoTurno(P, mudancas, diffTurno) {
    Imagem dentro do resultado de uma ferramenta (ele tirou um print) vira miniatura no proprio
    passo; clique abre grande no VISOR — nao no .p-modal, que quebraria a escada do Esc.
    Antes a imagem era jogada fora e so' sobrava o base64 em texto. */
+const srcDoPrint = (im) => 'data:' + (im.mime || 'image/png') + ';base64,' + im.dados;
 function mostrarPrintsDoPasso(P, d, imagens) {
-  const lista = (imagens || []).filter((im) => im && im.dados).slice(0, 4);
-  if (!lista.length) return;
   P.printsTurno = P.printsTurno || [];
+  for (const im of pendurarPrints(P, d, imagens)) if (P.printsTurno.length < 40) P.printsTurno.push(srcDoPrint(im));
+}
+function pendurarPrints(P, d, imagens) {
+  const lista = (imagens || []).filter((im) => im && im.dados).slice(0, 4);
+  if (!lista.length) return lista;
   // a faixa e IRMA do .exec-t: o .exec-bd nasce fechado, e la dentro o print ficaria invisivel
   let cx = d ? $('.pa-imgs', d) : null;
   if (d && !cx) { cx = document.createElement('div'); cx.className = 'pa-imgs'; d.appendChild(cx); }
   for (const im of lista) {
-    const src = 'data:' + (im.mime || 'image/png') + ';base64,' + im.dados;
-    if (P.printsTurno.length < 40) P.printsTurno.push(src);
+    const src = srcDoPrint(im);
     if (!cx) continue;
     const img = document.createElement('img');
     img.className = 'pa-img';
@@ -4550,6 +4595,7 @@ function mostrarPrintsDoPasso(P, d, imagens) {
   }
   // Receber um print preserva a escolha do usuário: só o clique abre os comandos.
   scroll(P);
+  return lista;
 }
 /* 29/10: o print chega em tamanho cheio (até 3264×2158) para aparecer em 220×150. Decodificado,
    cada um segurava até 28 MB na tela, e um chat com 16 prints passava de 200 MB. A miniatura tem
@@ -4616,7 +4662,7 @@ function verImagemGrande(P, src) {
    O agente decidiu que voce precisa saber de algo AGORA. O CLI, sem terminal, descartava
    ("not sent"); o main intercepta a chamada e ela chega aqui: cartao que FICA na conversa,
    painel piscando e aviso do sistema. */
-function avisoDoAgente(P, texto) {
+function avisoDoAgente(P, texto, voltou) {
   const t = String(texto || '').replace(/\s+/g, ' ').trim();
   if (!t) return;
   clearEmpty(P);
@@ -4632,6 +4678,7 @@ function avisoDoAgente(P, texto) {
   P.chat.appendChild(d);
   if (P.trabEl) P.chat.appendChild(P.trabEl);
   scroll(P);
+  if (voltou) return;   // conversa reaberta: o cartão volta, o aviso do sistema não toca de novo
   piscar(P);
   /* Aviso do sistema SO' quando ele nao esta vendo este painel: fora da janela, com a janela
      escondida, ou com outra aba de projeto na frente. Olhando pro chat, o cartao amarelo e o
@@ -6244,6 +6291,12 @@ function mostrarPlano(P, ev, opts = {}) {
     const campo = $('.p-input', P.el);
     if (campo) { campo.placeholder = 'O que mudar no plano?'; campo.focus(); }
   };
+  if (opts.voltou) {   // conversa reaberta: já foi respondido, e o campo de escrever é da IA de agora
+    const campo = $('.p-input', P.el), dica = campo && campo.placeholder;
+    fecharPlano(P, opts.voltou.rotulo);
+    if (campo) campo.placeholder = dica;
+    return;
+  }
   const campo = $('.p-input', P.el);
   if (campo) campo.placeholder = '"ok" executa · ou escreva o que mudar';
   scroll(P, true);
@@ -6790,46 +6843,167 @@ document.addEventListener('mousedown', (e) => {
 }, true);
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && memoriaAberta) { e.stopPropagation(); fecharMemoriaDaConversa(); } }, true);
 
-function renderizarHistorico(P, m) {
-  const role = m.role || m.kind || m.type;
-  if (role === 'user') {
-    /* 16/11: o aviso do modo "Entra" e o do ULTRACODE vao colados na frente da fala dele para a
-       IA e ficam gravados assim. Ao reabrir, o balao mostrava esse texto como se ele tivesse
-       escrito. Na tela sai so o que ele escreveu; a IA continua recebendo tudo. (A limpeza mora
-       aqui dentro porque ha teste que roda esta funcao sozinha.) */
-    let fala = String(m.text || ''), antes;
-    do {
-      antes = fala;
-      fala = fala.replace(/^(?:ATENÇÃO: esta mensagem chegou enquanto você já estava trabalhando|MENSAGEM NOVA NO MEIO DO TRABALHO)[\s\S]*?--- o que eu pedi ---\n?/, '')
-        .replace(/^MODO ULTRACODE LIGADO PELO USUÁRIO:[\s\S]*?\n---\n\n/, '');
-    } while (fala !== antes);
-    horaDasRespostas(P);
-    userMsg(P, fala, m.attachments || m.anexos, m.ts ? Date.parse(m.ts) || 0 : 0);
-    // Instruções de sistema/skill podem existir em históricos antigos: mantêm o visual,
-    // mas nunca são contadas como pedido do usuário para escolher o nome.
-    if ((m.isMeta || m.is_meta) && P.hist.length) P.hist[P.hist.length - 1].isMeta = true;
+/* ===================== CONVERSA REABERTA =====================
+   22/12: ao fechar e abrir o Cockpit a conversa voltava só com os textos. Agora o pensamento, os comandos, o tempo de
+   cada um, a linha do fim e os cartões voltam nas MESMAS peças do ao vivo (historico-claude.js diz o que houve). O grupo
+   volta fechado, só com a conta e o tempo: o que cada comando fez sai do disco quando ele abre. Nada aqui entra nas
+   listas do turno nem do "voltar no tempo", que são do trabalho de agora. */
+const daConversa = (P, m) => ({ id: m.c, cwd: P.cwd });
+function grupoQueVoltou(P, m) {
+  clearEmpty(P);
+  const novo = !(P.execEl && P.execEl.isConnected), g = grupoExec(P);   // sem texto no meio, continua no mesmo grupo
+  const a = g._antes = g._antes || { n: 0, erros: 0, ids: [], dados: [], de: daConversa(P, m) };
+  if (novo) g.dataset.t0 = String(m.de || '');
+  a.n += m.n; a.erros += m.erros || 0;
+  a.ids.push(...(m.ids || [])); a.dados.push(...(m.dados || []));
+  tituloGrupo(g, Math.max(novo ? 0 : g._ate || 0, m.ate || 0));
+  P.chat.appendChild(g);
+}
+/* Abriu o grupo: os passos vêm em lotes, na ordem, antes de qualquer passo novo que já esteja nele. O lote que falhar
+   continua contado no título e vem no próximo clique. */
+async function trazerPassos(P, g) {
+  const a = g._antes, card = $('.exec-card', g);
+  if (a.indo) return;
+  a.indo = true;
+  const novos = card.querySelector(':scope > .exec-it:not(.do-disco)'), comPrint = [];
+  try {
+    while (a.dados.length || a.ids.length) {
+      const doDisco = !a.dados.length, n = doDisco ? Math.min(40, a.ids.length) : a.dados.length;
+      const passos = doDisco ? await window.api.sessionPassos({ ...a.de, ids: a.ids.slice(0, n) }) : a.dados.slice();
+      if (!Array.isArray(passos) || doDisco && !passos.length) throw new Error('sem resposta');
+      (doDisco ? a.ids : a.dados).splice(0, n);
+      let erros = 0;
+      for (const x of passos) {
+        const d = passoQueVoltou(P, x);
+        if (x.error) erros++;
+        card.insertBefore(d, novos);
+        if (x.imagens && !EQUIPE) pendurarPrints(P, d, x.imagens);
+        else if (x.prints || !x.error) comPrint.push([d, x]);
+      }
+      a.n -= passos.length; a.erros = a.n ? Math.max(0, a.erros - erros) : 0;
+      tituloGrupo(g, g._ate);
+    }
+  } catch { avisoTemp(P, 'Não consegui trazer os comandos.', true); }
+  a.indo = false;
+  if (EQUIPE) return;   // no time o passo nunca mostra imagem
+  for (const [d, x] of comPrint) {
+    try {
+      if (x.prints) for (const r of await window.api.sessionPassos({ ...a.de, ids: [x.id], prints: true })) pendurarPrints(P, d, r.imagens);
+      else { const img = imagemDoPasso(P, x.name, x.arg, x); if (img) await miniaturaDaImagemGerada(P, d, img); }
+    } catch { /* a imagem é a sobra do passo: sem ela o passo continua inteiro */ }
   }
-  else if (['bot', 'assistant'].includes(role)) {
-    // os mesmos passos da fala ao vivo (textFinal): sem o linkarArquivos, a entrega que
-    // aparecia na hora sumia de novo ao reabrir a conversa
-    const b = botBlock(P, m.id || 'h' + Math.random()); b.raw = m.text || ''; b.el.innerHTML = marked.parse(b.raw);
-    if (m.ts && Date.parse(m.ts)) b.el.parentElement.dataset.ts = String(Date.parse(m.ts));
-    linkarArquivos(P, b.el); marcarLinksWeb(b.el); botoesDeCopia(b); marcarRecibo(b.el);
-    P.hist.push({ quem: nomeDoMotor(P.engine), texto: b.raw });
-  } else if (role === 'tool') {
-    const id = m.id || 'h' + Math.random(); toolStart(P, id, m.name, m.arg, { edicao: m.edicao, tarefas: m.tarefas });
-    if (m.output) toolOutput(P, id, typeof m.output === 'string' ? m.output : JSON.stringify(m.output));
-    toolEnd(P, id, m.output || '', m.error, m.imagens);
-  } else if (role === 'plan') planoCodex(P, m);
-  else if (['generated-image', 'image'].includes(role)) imagemGeradaCodex(P, m);
-  else if (role === 'agentes') agentesEvento(P, m);
-  else if (role === 'question') perguntaCodex(P, m, true);
-  else if (role === 'goal') metaCodex(P, m);
-  else if (role === 'settings') aplicarSettingsCodex(P, m);
-  else if (role === 'waiting') esperaCodex(P, m);
-  else if (['compactou', 'compaction'].includes(role)) faixaResumo(P);
-  else if (role === 'conta' && m.conta) cartaoDeConta(P, m.conta);
-  else if (role === 'note' && m.text) note(P, m.text, m.error);
+}
+function passoQueVoltou(P, x) {
+  const d = elPasso(P, fraseDoPasso(x.name, x.arg), x.id);
+  d.classList.add('do-disco');
+  if (!vestirPasso(P, d, x) || x.error) $('.exec-out', d).textContent = saidaDoPasso(x.output);
+  if (x.error) passoComErro(d);
+  return d;
+}
+function pensamentoQueVoltou(P, m) {
+  const d = blocoPensar(P);
+  d._ms += Math.max(0, m.ms || 0);
+  if (m.texto) d._raw += (d._raw ? '\n\n' : '') + m.texto;
+  else if (m.tem) { d._falta = d._falta || { ids: [], de: daConversa(P, m) }; d._falta.ids.push(m.id); }
+  tituloPensou(d);
+}
+async function trazerPensamento(P, d) {
+  const f = d._falta; d._falta = null;
+  try {
+    const textos = (await window.api.sessionPassos({ ...f.de, ids: f.ids })).map((x) => x.texto).filter(Boolean);
+    d._raw = [...textos, d._raw].filter(Boolean).join('\n\n');
+  } catch { d._falta = f; }
+  if (d.classList.contains('aberto')) $('.think-in', d).textContent = d._raw;
+}
+function fimQueVoltou(P, m) {
+  const edicoes = (l) => l.map((x) => x && x.edicao).filter(Boolean);
+  linhaDoFim(P, { quando: m.ts, levou: m.levou, detalhe: m.detalhe, arquivos: m.arquivos || 0, prints: EQUIPE ? 0 : m.prints || 0,
+    verMudancas: async () => {
+      if (m.edits.some((x) => x && x.id)) return { mudancas: edicoes(m.edits), diffTurno: '' };
+      const mudancas = [];
+      for (let i = 0; i < m.edits.length; i += 40) mudancas.push(...edicoes(await doDisco(P, m, { ids: m.edits.slice(i, i + 40) })));
+      return { mudancas, diffTurno: '' };
+    },
+    verPrints: async () => {
+      const lista = [];
+      for (const id of m.comPrint || []) for (const r of await doDisco(P, m, { ids: [id], prints: true })) lista.push(...(r.imagens || []).map(srcDoPrint));
+      return lista.slice(0, 40);
+    } });
+  fecharPlanoDoTurno(P, m.parou ? 'interrompido' : 'sucesso');
+  limparPassos(P);
+}
+function planoQueVoltou(P, m) {
+  if (restaurando && P.plano && P.plano.length && !m.parou) return;   // o chat guardou o dele, aberto ou fechado como ele deixou
+  planoChegou(P, m.itens);
+  if (m.parou) fecharPlanoDoTurno(P, 'interrompido');
+}
+function contextoQueVoltou(P, m) {
+  P.tokens = m.total; P.janela = m.janela || janelaConhecida(P);
+  pintarTokens(P);
+}
+async function doDisco(P, m, o) {
+  const r = await window.api.sessionPassos({ ...daConversa(P, m), ...o }).catch(() => null);
+  if (Array.isArray(r)) return r;
+  avisoTemp(P, 'Não consegui ler esta conversa.', true);
+  return [];
+}
+
+function renderizarHistorico(P, m) {
+  P.voltando = true;   // a rolagem espera a conversa inteira voltar: medir a tela a cada peça travava as longas
+  try {
+    const role = m.role || m.kind || m.type;
+    if (role === 'user') {
+      /* 16/11: o aviso do modo "Entra" e o do ULTRACODE vao colados na frente da fala dele para a
+         IA e ficam gravados assim. Ao reabrir, o balao mostrava esse texto como se ele tivesse
+         escrito. Na tela sai so o que ele escreveu; a IA continua recebendo tudo. (A limpeza mora
+         aqui dentro porque ha teste que roda esta funcao sozinha.) */
+      let fala = String(m.text || ''), antes;
+      do {
+        antes = fala;
+        fala = fala.replace(/^(?:ATENÇÃO: esta mensagem chegou enquanto você já estava trabalhando|MENSAGEM NOVA NO MEIO DO TRABALHO)[\s\S]*?--- o que eu pedi ---\n?/, '')
+          .replace(/^MODO ULTRACODE LIGADO PELO USUÁRIO:[\s\S]*?\n---\n\n/, '');
+      } while (fala !== antes);
+      // fala que entrou no meio do trabalho não fecha a resposta: a linha do fim vem depois
+      if (!m.meio) { horaDasRespostas(P); limparPassos(P); }
+      if (m.meio) { const f = $$(':scope > .msg.bot', P.chat).pop(); if (f) f.dataset.horaPosta = '1'; }
+      userMsg(P, fala, m.attachments || m.anexos, m.ts ? Date.parse(m.ts) || 0 : 0);
+      // Instruções de sistema/skill podem existir em históricos antigos: mantêm o visual,
+      // mas nunca são contadas como pedido do usuário para escolher o nome.
+      if ((m.isMeta || m.is_meta) && P.hist.length) P.hist[P.hist.length - 1].isMeta = true;
+    }
+    else if (['bot', 'assistant'].includes(role)) {
+      // os mesmos passos da fala ao vivo (textFinal): sem o linkarArquivos, a entrega que
+      // aparecia na hora sumia de novo ao reabrir a conversa
+      P.execEl = null;   // depois de um texto, o próximo comando abre outro grupo (textFinal faz igual)
+      const b = botBlock(P, m.id || 'h' + Math.random()); b.raw = m.text || ''; b.el.innerHTML = marked.parse(b.raw);
+      if (m.ts && Date.parse(m.ts)) b.el.parentElement.dataset.ts = String(Date.parse(m.ts));
+      linkarArquivos(P, b.el); marcarLinksWeb(b.el); botoesDeCopia(b); marcarRecibo(b.el);
+      P.hist.push({ quem: nomeDoMotor(P.engine), texto: b.raw });
+    } else if (role === 'passos') grupoQueVoltou(P, m);
+    else if (role === 'tool') {   // Codex, Gemini e os outros: o conteúdo já vem junto
+      if (m.name === 'AskUserQuestion' || m.name === 'ExitPlanMode') return;
+      grupoQueVoltou(P, { n: 1, erros: m.error ? 1 : 0, de: m.de, ate: m.ate,
+        dados: [{ ...m, output: typeof m.output === 'string' || !m.output ? m.output || '' : JSON.stringify(m.output) }] });
+    } else if (role === 'think') pensamentoQueVoltou(P, m);
+    else if (role === 'tarefas') planoQueVoltou(P, m);
+    else if (role === 'contexto') contextoQueVoltou(P, m);
+    else if (role === 'fim') fimQueVoltou(P, m);
+    else if (role === 'respostas') resumoDasRespostas(P, m.perguntas || [], m.respostas || {});
+    else if (role === 'plano') mostrarPlano(P, { plano: m.texto }, { voltou: m });
+    else if (role === 'aviso') avisoDoAgente(P, m.texto, true);
+    else if (role === 'linha') linhaAuto(P, m.texto, null, true);
+    else if (role === 'print-pagina') preencherCartaoDePrint(P, cartaoDePrint(P, m.alvo, m.id), m.alvo, m.r);
+    else if (role === 'plan') planoCodex(P, m);
+    else if (['generated-image', 'image'].includes(role)) imagemGeradaCodex(P, m);
+    else if (role === 'agentes') agentesEvento(P, m);
+    else if (role === 'question') perguntaCodex(P, m, true);
+    else if (role === 'goal') metaCodex(P, m);
+    else if (role === 'settings') aplicarSettingsCodex(P, m);
+    else if (role === 'waiting') esperaCodex(P, m);
+    else if (['compactou', 'compaction'].includes(role)) faixaResumo(P);
+    else if (role === 'conta' && m.conta) cartaoDeConta(P, m.conta);
+    else if (role === 'note' && m.text) note(P, m.text, m.error);
+  } finally { P.voltando = false; }
 }
 
 /* ============ arvore de arquivos ============ */
@@ -9163,7 +9337,7 @@ function agNomeDoCartao(chave, tituloLocal, est, ferramenta) {
 /* Poe na fila os agentes desta tarefa que ainda nao tem nome. So os que viram cartao: o agente
    solto (local_agent) e o de workflow que ja tem rotulo ou instrucao. Servidor em segundo plano
    nao e agente, e agente sem nada para ler ganharia um nome chutado para sempre. */
-function agNomesColetar(t) {
+function agNomesColetar(t, guardados) {
   if (!t || !window.api || !window.api.agentesNomes) return;
   const itens = [];
   if (t.agentes.size) {
@@ -9178,7 +9352,7 @@ function agNomesColetar(t) {
   let novos = 0;
   for (const [chave, info] of itens) {
     if (AG_NOMES.has(chave) || AG_NOMES_PEDIDOS.has(chave) || AG_NOMES_FILA.has(chave)) continue;
-    AG_NOMES_FILA.set(chave, Object.assign({ id: chave }, info));
+    AG_NOMES_FILA.set(chave, Object.assign({ id: chave }, info, guardados ? { guardado: true } : {}));
     novos++;
   }
   if (novos) agNomesAgendar(true);
@@ -9197,12 +9371,14 @@ function agNomesAgendar(novo) {
 async function agNomesBuscar() {
   agNomesTimer = null;
   if (agNomesNoAr || !AG_NOMES_FILA.size) return;
-  const lote = [...AG_NOMES_FILA.values()].slice(0, AG_NOMES_LOTE);
+  // conversa reaberta: os nomes que a IA já deu voltam do disco, sem pedir de novo (nunca no mesmo lote dos novos)
+  const fila = [...AG_NOMES_FILA.values()], guardados = !!fila[0].guardado;
+  const lote = fila.filter((a) => !!a.guardado === guardados).slice(0, AG_NOMES_LOTE);
   // marcado como pedido ANTES da resposta: falhou, fica o nome local (sem tentar de novo)
   for (const a of lote) { AG_NOMES_FILA.delete(a.id); AG_NOMES_PEDIDOS.add(a.id); }
   agNomesNoAr = true;
   let resp = null;
-  try { resp = await window.api.agentesNomes({ agentes: lote }); } catch {}
+  try { resp = await window.api.agentesNomes({ agentes: lote, ...(guardados ? { guardados } : {}) }); } catch {}
   agNomesNoAr = false;
   let chegou = false;
   if (resp && typeof resp === 'object') {
@@ -9322,7 +9498,7 @@ function agentesEvento(P, ev) {
     }
   }
   // agente novo (solto ou de workflow) entra na fila do nome simples (agNomesColetar)
-  if (ev.ev === 'inicio' || (ev.ev === 'andamento' && ev.fluxo && ev.fluxo.length)) agNomesColetar(A.tarefas.get(ev.id));
+  if (ev.ev === 'inicio' || (ev.ev === 'andamento' && ev.fluxo && ev.fluxo.length)) agNomesColetar(A.tarefas.get(ev.id), ev.voltou);
   pintarBotaoAgentes(P);
   agRepintarAba(P);
   agCartaoNaConversa(P, ev);
@@ -12342,6 +12518,7 @@ function desenharPartes(P, lidas) {
     for (const { parte, msgs } of lidas) {
       if (!msgs || !msgs.length) continue;
       if (antes && antes !== parte.engine) marcaTroca(P, nomeDoMotor(antes), nomeDoMotor(parte.engine));
+      limparPassos(P);   // cada parte é outro arquivo: os comandos de uma nunca entram no grupo da outra
       P.engine = parte.engine;
       for (const m of msgs) renderizarHistorico(P, m);
       horaDasRespostas(P);
@@ -12349,6 +12526,7 @@ function desenharPartes(P, lidas) {
       desenhou += msgs.length;
     }
   } finally { P.engine = motorDoPainel; }
+  if (antes && antes !== motorDoPainel) zerarContexto(P);   // trocou de IA e ainda não mandou nada: a memória da nova está vazia
   return desenhou;
 }
 
@@ -13240,7 +13418,7 @@ async function openSession(s, el) {
     if (painelAindaAtual(P, revisao)) note(P, 'Não consegui abrir o histórico: ' + (e.message || e), true);
   } finally {
     if (painelAindaAtual(P, revisao)) {
-      P.carregandoHistorico = false;
+      P.carregandoHistorico = false; mostrarContinuar(P);
       // A cadeia sai do try com return: o dono também precisa ser descoberto nesse caminho.
       lembrarDonoDoNome(P, s.id, s.title || '', revisao);
     }
@@ -15066,7 +15244,7 @@ async function verComoFicou(P, endereco, o = {}) {
     if (!alvo) return null;
   }
   P._ultimaPagina = alvo;
-  const cartao = cartaoDePrint(P, alvo);
+  const cartao = cartaoDePrint(P, alvo), desde = Date.now();
   let r;
   try { r = await window.api.printPagina({ cwd: P.cwd, endereco: alvo }); }
   catch (e) { r = { ok: false, error: (e && e.message) || String(e) }; }
@@ -15088,11 +15266,14 @@ async function verComoFicou(P, endereco, o = {}) {
     return r;
   }
   preencherCartaoDePrint(P, cartao, alvo, r);
+  cartao._registro = 'c' + desde.toString(36) + Math.random().toString(36).slice(2, 7);
+  anotarRegistro(P, { k: 'print', id: cartao._registro, alvo, r: { prints: r.prints }, ha: Date.now() - desde });
   return r;
 }
 function abrirLinkDoChat(_P, url) { window.api.abrirLink(url); }
-function cartaoDePrint(P, alvo) {
+function cartaoDePrint(P, alvo, registro) {
   const d = document.createElement('div');
+  d._registro = registro || '';
   d.className = 'print-cartao tirando';
   d.innerHTML = '<div class="pc-cab"><span class="pc-ic"></span><span class="pc-tit">Como ficou</span>'
     + '<span class="pc-end"></span><span class="pc-gap"></span>'
@@ -15103,7 +15284,11 @@ function cartaoDePrint(P, alvo) {
   $('.pc-end', d).title = alvo;
   const bt = $('.pc-de-novo', d);
   bt.innerHTML = ico('rotate-cw');
-  bt.onclick = (e) => { e.stopPropagation(); d.remove(); verComoFicou(P, alvo); };
+  bt.onclick = (e) => {
+    e.stopPropagation(); d.remove();
+    if (d._registro) anotarRegistro(P, { k: 'print-saiu', id: d._registro });
+    verComoFicou(P, alvo);
+  };
   clearEmpty(P);
   P.chat.appendChild(d);
   if (P.trabEl && P.busy) P.chat.appendChild(P.trabEl);
@@ -15245,14 +15430,18 @@ function g5OlharPasso(P, id, name, arg, ex) {
   try {
     const arquivoDoPasso = ex && ex.edicao && ex.edicao.arquivo ? String(ex.edicao.arquivo) : '';
     if (arquivoDoPasso && /\.html?$/i.test(arquivoDoPasso)) (P._paginasDoTurno = P._paginasDoTurno || []).push(arquivoDoPasso);
-    if (window.RevisarPrint && P.tools.get(id)) {
-      let entrada = arquivoDoPasso ? { file_path: arquivoDoPasso } : null;
-      if (!entrada && typeof arg === 'string' && /^\s*\{/.test(arg)) { try { entrada = JSON.parse(arg); } catch { entrada = null; } }
-      if (!entrada && arg && typeof arg === 'object') entrada = arg;
-      const img = window.RevisarPrint.imagemGerada(arquivoDoPasso ? 'Write' : name, entrada, P.cwd);
-      if (img && !NA_VPS(P.cwd)) P.tools.get(id).imagemGerada = img;
-    }
+    const img = P.tools.get(id) && imagemDoPasso(P, name, arg, ex);
+    if (img) P.tools.get(id).imagemGerada = img;
   } catch { /* olhar o passo nunca derruba o passo */ }
+}
+// a imagem que este passo salvou no disco ('' = nenhuma)
+function imagemDoPasso(P, name, arg, ex) {
+  if (!window.RevisarPrint || NA_VPS(P.cwd)) return '';
+  const arquivo = ex && ex.edicao && ex.edicao.arquivo ? String(ex.edicao.arquivo) : '';
+  let entrada = arquivo ? { file_path: arquivo } : null;
+  if (!entrada && typeof arg === 'string' && /^\s*\{/.test(arg)) { try { entrada = JSON.parse(arg); } catch { entrada = null; } }
+  if (!entrada && arg && typeof arg === 'object') entrada = arg;
+  return window.RevisarPrint.imagemGerada(arquivo ? 'Write' : name, entrada, P.cwd) || '';
 }
 function g5ImagemDoPasso(P, t, isErr) {
   if (t && t.imagemGerada && !isErr) miniaturaDaImagemGerada(P, t.el, t.imagemGerada);

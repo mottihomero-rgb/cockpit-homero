@@ -34,7 +34,7 @@ const PERMITIDOS = new Set([
   // so LEITURA (R2-012): o celular usa isso so pra reconciliar no reconnect, nunca muda nada no Mac
   'pane:estado',
   'codex:models', 'codex:api-status', 'codex:apps',
-  'sessions:claude', 'sessions:codex', 'sessions:cli', 'sessions:acp', 'sessions:history',
+  'sessions:claude', 'sessions:codex', 'sessions:cli', 'sessions:acp', 'sessions:history', 'sessions:passos', 'registro:anotar',
   'sessions:titulo', 'sessions:buscar', 'sessions:claudeRemoto', 'sessions:historyRemoto',
   'sessao:renomear', 'sessao:nomeCurto', 'sessao:donoNome', 'sessao:fork',
   // a costura das conversas quando se troca de IA (ler e gravar; apagar so no Mac)

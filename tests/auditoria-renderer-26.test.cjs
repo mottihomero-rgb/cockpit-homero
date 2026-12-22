@@ -164,7 +164,7 @@ test('R-F05: erro parcial deixa aviso persistente com releitura e identifica con
   const c = vm.createContext({ nomeDoMotor: e => e, marcaTroca: noop,
     document: { createElement: el }, relerPartesDoPainel: noop,
     renderizarHistorico: (P, m) => P.hist.push(m) });
-  vm.runInContext(func('avisarPartesIndisponiveis') + '\n' + func('horaDasRespostas') + '\n' + func('desenharPartes'), c);
+  vm.runInContext(func('avisarPartesIndisponiveis') + '\n' + func('horaDasRespostas') + '\n' + func('limparPassos') + '\n' + func('desenharPartes'), c);
   const P = { engine: 'codex', hist: [], chat: { ...el(), querySelectorAll: () => [] } };   // horaDasRespostas lê as falas do chat
   const lidas = [
     { parte: { engine: 'claude' }, msgs: [], erro: new Error('SSH offline') },
@@ -304,7 +304,7 @@ for (const abriuUltima of [true, false]) test('R-F04: restaura cadeia com costur
     LIGACOES: {}, chaveParte: p => p.engine + ':' + p.id,
     NA_VPS: () => false, clienteDe: () => '', mostrarPastaNoPainel: noop, pintarNome: noop, ativarAbaProjeto: noop,
     removerAbaVazia: noop, painelAindaAtual: () => true, clearEmpty: noop, scroll: noop, ico: () => '',
-    $: () => null, $$: () => [], nomeDoMotor: m => m, note: noop, marcaTroca: noop, somarTempoDoHistorico: noop,
+    $: () => null, $$: () => [], nomeDoMotor: m => m, note: noop, marcaTroca: noop, somarTempoDoHistorico: noop, mostrarContinuar: noop, zerarContexto: noop,
     montarEnvio: text => text, savePanes: noop, lateralAberta: () => false, clearTimeout: noop,
     renderizarHistorico: (P, m) => P.hist.push({ quem: m.role === 'user' ? 'Você' : P.engine, texto: m.text }),
     novaAbaProjeto: cwd => { const a = { id: 'aba', cwd, ordem: [] }; abas.set(a.id, a); return a; },
@@ -313,7 +313,7 @@ for (const abriuUltima of [true, false]) test('R-F04: restaura cadeia com costur
     window: { api: { sessionHistory: async o => { lidos.push(o.id); return historicos[o.id]; }, ligacoesGravar: async () => ({ ok: true }) } },
   });
   vm.runInContext(['ligacaoDe', 'partesDaCadeia', 'lerHistoricoDaParte', 'lerPartes', 'avisarPartesIndisponiveis',
-    'horaDasRespostas', 'desenharPartes', 'montarContexto', 'restaurarAbasCorpo', 'ligarParteAnterior'].map(func).join('\n'), c);
+    'horaDasRespostas', 'limparPassos', 'desenharPartes', 'montarContexto', 'restaurarAbasCorpo', 'ligarParteAnterior'].map(func).join('\n'), c);
   const pendentes = abriuUltima ? [{ nova: B, anterior: A }, { nova: C, anterior: B }] : [{ nova: B, anterior: A }];
   await c.restaurarAbasCorpo([{ cwd: '/p', chats: [{ engine: C.engine, cwd: '/p', sessao: abriuUltima ? 'C' : '',
     arquivo: abriuUltima ? '/C.jsonl' : '', parteAnterior: B, ligacoesPendentes: pendentes }] }]);

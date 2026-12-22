@@ -535,6 +535,8 @@
     sessionsAcp: () => chamar('sessions:acp'),
     acpConfig: (o) => chamar('acp:config', o),
     sessionHistory: (o) => chamar('sessions:history', o),
+    sessionPassos: (o) => chamar('sessions:passos', o),
+    registroAnotar: (o) => chamar('registro:anotar', o),
     sessionTitulo: (o) => chamar('sessions:titulo', o),
     // trocar de IA no iPhone costura a conversa igual ao Mac: o app.js e o MESMO nos dois
     ligacoesLer: () => chamar('ligacoes:ler'),

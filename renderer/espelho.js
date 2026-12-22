@@ -44,7 +44,7 @@
   function iniciarMac() {
     if (!api.espelhoMac || !api.onEspelhoCmd) return;   // motor antigo: espelho desligado
     const PREFIXO = Math.random().toString(36).slice(2, 5) + '-';
-    const LIMITE_FILHOS = 160;   // historico muito antigo fica so no Mac (o resto vai inteiro)
+    const LIMITE_FALAS = 160;   // historico muito antigo fica so no Mac (o resto vai inteiro)
     let seq = 0, ligado = false, relogio = 0, metaEnviada = '', forcar = true;
     const rast = new Map();      // paneId -> { P, mo, sujos:Set, ordem:{chat,pilha}, enviado:{chat:Map,pilha:Map} }
 
@@ -138,7 +138,11 @@
 
     function coletarZona(P, zona, r) {
       let filhos = raizesDe(P, zona);
-      if (zona === 'chat' && filhos.length > LIMITE_FILHOS) filhos = filhos.slice(-LIMITE_FILHOS);
+      if (zona === 'chat' && filhos.length > LIMITE_FALAS) {   // conta as falas: os registros do trabalho entre elas viajam fechados, só com o título
+        let i = filhos.length, falas = 0;
+        while (i > 0 && falas < LIMITE_FALAS) if (filhos[--i].classList.contains('msg')) falas++;
+        filhos = filhos.slice(i);
+      }
       const vistos = new Set(), ordem = [], html = {};
       const env = r.enviado[zona];
       for (const f of filhos) {

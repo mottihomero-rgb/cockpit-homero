@@ -81,10 +81,11 @@ test('miniatura da entrega entra DEPOIS do parágrafo do link (o "." não cai em
 });
 
 test('fim do turno: "Levou 2m" e "Ver mudanças · 1 arquivo"; consumo e contexto só no title', () => {
-  const corpo = func('marcarFimDoTurno');
-  assert.match(corpo, /'Levou ' \+ duracaoCurta\(levou\)/);
-  assert.match(corpo, /'Ver mudanças · ' \+ n/);
-  assert.match(corpo, /txt\.title = detalhe/, 'o consumo e o contexto continuam a um passar de mouse');
+  const corpo = func('linhaDoFim');   // a mesma linha ao vivo e na conversa reaberta
+  assert.match(func('marcarFimDoTurno'), /linhaDoFim\(P, \{ quando: agora, levou, detalhe,/);
+  assert.match(corpo, /'Levou ' \+ duracaoCurta\(f\.levou\)/);
+  assert.match(corpo, /'Ver mudanças · ' \+ f\.arquivos/);
+  assert.match(corpo, /txt\.title = f\.detalhe/, 'o consumo e o contexto continuam a um passar de mouse');
   const formata = (s) => s.replace(/m(\d\d)s$/, (_, seg) => (seg === '00' ? 'm' : 'm ' + Number(seg) + 's'));
   // o mesmo replace do app, aplicado ao formato do duracaoCurta: "2m00s" → "2m", "3m40s" → "3m 40s"
   assert.ok(corpo.includes(".replace(/m(\\d\\d)s$/, (_, seg) => (seg === '00' ? 'm' : 'm ' + Number(seg) + 's'))"));

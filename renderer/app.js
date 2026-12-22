@@ -2024,6 +2024,7 @@ async function closePane(id, semPerguntar) {
   // painel nao pode deixar a janela de agentes aberta mostrando um chat que ja nem existe mais
   if (agPaneAberto === P) { try { fecharPainelAgentes(); } catch (_) {} }
   P.fecharDetalhes?.();
+  if (typeof lousaFechar === 'function') lousaFechar(P);
   // fechar o chat tem de apagar a luz do microfone: o processo do ditado é dele
   vozSoltar(P, { guardarTexto: true });
   // e a busca do "@" deste chat morre junto: sem isto ela voltava depois e tentava abrir o
@@ -3069,10 +3070,12 @@ const PONTA_GRANDE = 4000, PAUSA_PONTA = 200;
    faz parte do codigo e o bloco so termina mais pra frente. */
 function avancarFechado(b) {
   const linhas = b.raw.slice(b.corte).split('\n');
-  let dentro = false, novo = b.corte, i = b.corte;
+  let dentro = '', novo = b.corte, i = b.corte;
   for (let n = 0; n < linhas.length - 1; n++) {   // a ultima linha ainda pode estar crescendo
     const linha = linhas[n];
-    if (/^\s{0,3}(```|~~~)/.test(linha)) dentro = !dentro;
+    // só fecha com a mesma cerca, do mesmo tamanho ou maior (a lousa abre com 4 crases e pode ter ``` dentro)
+    const cerca = (/^ {0,3}(`{3,}|~{3,})/.exec(linha) || [])[1];
+    if (cerca) { if (!dentro) dentro = cerca; else if (cerca.startsWith(dentro) && !linha.trim().slice(cerca.length)) dentro = ''; }
     i += linha.length + 1;                        // +1 = o \n que o split comeu
     if (!dentro && !linha.trim()) novo = i;
   }
@@ -3863,7 +3866,8 @@ function textoDaResposta(msg) {
     if (!e.classList.contains('emenda')) break;              // mensagem minha ou outra resposta
     if (e._texto) partes.push(e._texto());
   }
-  return partes.filter(t => t && t.trim()).join('\n\n');
+  const tudo = partes.filter(t => t && t.trim()).join('\n\n');
+  return typeof lousaSemCerca === 'function' ? lousaSemCerca(tudo) : tudo;
 }
 // a fala sem rótulo tem a primeira fala da resposta (a do rótulo) acima dela, na tela?
 function temRotuloAcima(msg) {
@@ -4812,6 +4816,7 @@ function painelAindaAtual(P, revisao) {
 function invalidarConversa(P) {
   P.fecharDetalhes?.();
   P.revisaoConversa = (P.revisaoConversa || 0) + 1;
+  if (typeof lousaConversaMudou === 'function') lousaConversaMudou(P);
   clearTimeout(P.filaTimer); P.filaTimer = null;
   P.carregandoHistorico = false; P.settingsSend = null; P.historicoIncompleto = null;
   // se a conversa muda no meio de um envio, o pontinho "pendente" nao pode ficar
@@ -4853,11 +4858,13 @@ function agendarFila(P, espera) {
     try {
       const q = pacote;
       if (escolhasDoEnvio) escolhasDoEnvio.phase = 'sending';
+      const lousa = typeof lousaParaEnviar === 'function' ? lousaParaEnviar(P, q.text, !!contexto) : null;
       const ok = await window.api.paneSend({ paneId: P.id, engine: P.engine,
-        text: contexto + (q.text || ''), attachments: q.attachments || [],
+        text: contexto + (q.text || '') + (lousa ? lousa.texto : ''), attachments: q.attachments || [],
         ...(escolhasDoEnvio ? escolhasDoEnvio.desired : {}) });
       if (!painelAindaAtual(P, revisao)) return;
       if (ok === false || ok && (ok.error || ok.ok === false)) throw new Error('não foi entregue');
+      if (lousa) lousa.foi();
       concluirEscolhasEnvio(P, escolhasDoEnvio, true);
       for (const f of fila) if (f.el) f.el.classList.remove('esperando');
     } catch (e) {
@@ -4968,9 +4975,9 @@ async function send(P, textoProgramatico, opcoes = {}) {
     // ja havia uma esperando? Entra atras dela, como outro pedido (nunca troca, nunca gruda).
     if (P.envio === 'entra' && P.busy && (!window.CANO || window.CANO.ligado())) {
       const nota = avisoEnvio(P, 'Mandando para dentro do trabalho…');
-      let r;
+      let r; const lousa = typeof lousaParaEnviar === 'function' ? lousaParaEnviar(P, pacote.text) : null;
       try { r = await window.api.paneSteer({ paneId: P.id, engine: P.engine,
-        text: ENTRA_MSG + pacote.text, attachments: anx }); } catch (e) { r = { ok: false, erro: e?.incerto && e.message }; }
+        text: ENTRA_MSG + pacote.text + (lousa ? lousa.texto : ''), attachments: anx }); if (lousa && r && r.ok) lousa.foi(); } catch (e) { r = { ok: false, erro: e?.incerto && e.message }; }
       if (!painelAindaAtual(P, revisao)) return retorno(false, 'Esta conversa mudou. Reabra o arquivo.');
       if (r?.erro) {   // caiu sem dizer se entrou: nao repete sozinho, volta para ele conferir
         if (nota) nota.textContent = r.erro;
@@ -5130,6 +5137,9 @@ async function send(P, textoProgramatico, opcoes = {}) {
     envio = ULTRACODE_MSG + envio; P.ultraAvisado = true;
     avisoEnvio(P, 'Esforço máximo', 'Liberei os workflows (vários agentes em paralelo) e o modelo por tarefa (Haiku triagem · Sonnet execução · Opus planejamento).');
   }
+  // ele mexeu no texto da lousa: a versão de agora vai junto, no fim (na conversa não aparece)
+  const lousa = typeof lousaParaEnviar === 'function' ? lousaParaEnviar(P, text, !!contextoDoEnvio) : null;
+  if (lousa) envio += lousa.texto;
   try {
     if (escolhasDoEnvio) escolhasDoEnvio.phase = 'sending';
     const ok = await window.api.paneSend({ paneId: P.id, engine: P.engine, text: envio,
@@ -5138,6 +5148,7 @@ async function send(P, textoProgramatico, opcoes = {}) {
     if (!painelAindaAtual(P, revisao)) return retorno(false, 'Esta conversa mudou. Reabra o arquivo.');
     const aceito = ok !== false && !(ok && (ok.error || ok.ok === false));
     concluirEscolhasEnvio(P, escolhasDoEnvio, aceito);
+    if (aceito && lousa) lousa.foi();
     // false = o motor caiu antes de receber. Sem isto o chat ficava em "trabalhando..."
     // para sempre, esperando uma resposta que nunca vem.
     if (!aceito) {
@@ -14841,6 +14852,7 @@ function termEmFoco() {
 }
 
 function aplicarEdicao(acao) {
+  if (typeof lousaDesfazer === 'function' && lousaDesfazer(acao)) return;   // cursor no texto da lousa: anda nas versões dela
   const rTerm = termEmFoco();
   if (rTerm) {
     if (acao === 'selecionarTudo') { try { rTerm.term.selectAll(); } catch (_) {} return; }
@@ -15667,6 +15679,7 @@ function g5PlayersDaFala(P, el) {
     const jaFixos = b ? b.fixos || 0 : 0;
     const r = pintarPontaAntes.apply(this, arguments);
     if (b && b.el && (b.fixos || 0) > jaFixos && tem('desenharVisuais')) tenta('ponta', () => desenharVisuais([...b.el.childNodes].slice(jaFixos, b.fixos)));
+    if (b && b.el && b.el.isConnected && tem('lousaPonta')) { const c = b.el.closest('.pane'), P = c && panes.get(c.dataset.id); if (P) tenta('lousa', () => lousaPonta(P, b)); }
     return r;
   };
   const textFinalAntes = textFinal;
@@ -15733,6 +15746,7 @@ function g5PlayersDaFala(P, el) {
   send = function (P) {
     if (tem('pararFala')) tenta('parar fala', () => pararFala());
     if (P && tem('cancelarSugestaoProximo')) tenta('cancelar sugestão', () => cancelarSugestaoProximo(P));
+    if (P && tem('lousaAoMandar')) tenta('lousa', () => lousaAoMandar(P));
     return sendAntes.apply(this, arguments);
   };
   /* fim do turno: o marcarFimDoTurno é a 1ª linha do 'turn-end', antes do P.blocks.clear (a resposta final
@@ -15741,6 +15755,7 @@ function g5PlayersDaFala(P, el) {
   marcarFimDoTurno = function (P) {
     const deVerdade = !!(P && P.t0);
     const r = marcarFimDoTurnoAntes.apply(this, arguments);
+    if (tem('lousaFimDoTurno')) tenta('lousa', () => lousaFimDoTurno(P));
     if (!deVerdade) return r;
     // o último pedido da pessoa, para a sugestão do próximo passo
     tenta('pedido', () => { const h = (P.hist || []).slice().reverse().find((x) => x && x.quem === 'Você'); P.pedidoTurno = { texto: h && typeof h.texto === 'string' ? h.texto : '' }; });
@@ -15790,12 +15805,14 @@ function g5PlayersDaFala(P, el) {
     }).catch(() => {});
   });
   // o Mac avisou que a fala acabou (ou foi morta): o botão volta
+  tenta('lousa', () => { if (window.api && typeof window.api.onLousa === 'function' && tem('lousaChegou')) window.api.onLousa(lousaChegou); });
   tenta('ouvir fim', () => { if (!window.SEM_ELECTRON && window.api && typeof window.api.onOuvirFim === 'function' && tem('ouvirTerminou')) window.api.onOuvirFim(ouvirTerminou); });
 })();
 
 /* g1-conversa — ⌘W (e as outras ações de menu) com o Leitor ou a mini página na frente: o porteiro do acaoDeMenu.
    Devolve true quando a ação acabou aqui. */
 function porteiroDaConversa(a) {
+  if (typeof lousaNoMenu === 'function' && lousaNoMenu(a)) return true;   // ⌘W com o cursor na lousa fecha só ela
   // a mini página aberta no visor da aba da frente: ⌘W fecha só ela
   if (a === 'closePane' && window.MiniPagina && typeof window.MiniPagina.paneNaFrente === 'function') {
     const P = window.MiniPagina.paneNaFrente();

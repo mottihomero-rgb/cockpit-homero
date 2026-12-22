@@ -46,15 +46,27 @@
       + 'guardado depois de fechar. Até 300 KB.';
   }
 
+  // 22/12: o texto grande abre num quadro onde a pessoa edita na mão ou muda só um trecho (lousa.js)
+  function textoFormatoLousa() {
+    return 'LOUSA: quando você escrever um texto que a pessoa vai USAR (copy, roteiro, e-mail, mensagem, post, artigo, '
+      + 'proposta, contrato) com mais de umas 8 linhas, ponha o texto inteiro, em markdown, num bloco de QUATRO crases com a '
+      + 'linguagem lousa e o título na mesma linha:\n````lousa E-mail de boas-vindas\nOi, Ana!\n\n...\n````\n'
+      + 'Ele abre num quadro ao lado, onde a pessoa edita. Fora do bloco vai só o seu recado, curto, sem repetir o texto. '
+      + 'Explicação, resposta de conversa, relatório do que você fez e código NÃO vão na lousa. Um texto por bloco. Para mudar '
+      + 'um texto que já está na lousa, escreva o bloco inteiro de novo com o mesmo título, a partir da última versão que a '
+      + 'pessoa mandou. Se o texto também for salvo em arquivo, a lousa continua valendo.';
+  }
+
   /* o que vai para o motor (Claude e Codex) em todo chat novo ou retomado: QUANDO usar cada
      bloco, o que NÃO fazer, e os três formatos. Curto de propósito (teste: até 25 linhas). */
   function instrucaoMotor() {
     return [
       '# Respostas visuais (tela do Cockpit)',
-      'A tela onde a pessoa lê suas respostas DESENHA três tipos de bloco de código. Use só quando o visual ajudar de verdade:',
+      'A tela onde a pessoa lê suas respostas DESENHA quatro tipos de bloco de código. Use só quando o visual ajudar de verdade:',
       '- números reais em série, comparação ou participação (vendas por mês, gasto por campanha, fatias de um total) → bloco ```grafico;',
       '- processo ou fluxo com 3 etapas ou mais (com decisão, volta, aprovação), linha do tempo ou organograma → bloco ```mermaid junto da explicação;',
-      '- ferramenta interativa que a pessoa PEDIU (simulador, calculadora, painel com filtro) → bloco ```artefato.',
+      '- ferramenta interativa que a pessoa PEDIU (simulador, calculadora, painel com filtro) → bloco ```artefato;',
+      '- texto grande que a pessoa vai usar ou mexer (copy, roteiro, e-mail, artigo) → bloco ````lousa.',
       'Não use:',
       '- em resposta curta, conversa simples, saudação ou pergunta direta: aí é só texto;',
       '- para tabela comum: tabela continua em markdown (a tela já ordena e copia);',
@@ -64,6 +76,7 @@
       textoFormatoGrafico(),
       textoFormatoMermaid(),
       textoFormatoArtefato(),
+      textoFormatoLousa(),
     ].join('\n');
   }
 
@@ -72,7 +85,7 @@
     return !(cfg && typeof cfg === 'object' && cfg.respostasVisuais === false);
   }
 
-  const API = { textoFormatoGrafico, textoFormatoMermaid, textoFormatoArtefato, instrucaoMotor, respostasVisuaisLigadas };
+  const API = { textoFormatoGrafico, textoFormatoMermaid, textoFormatoArtefato, textoFormatoLousa, instrucaoMotor, respostasVisuaisLigadas };
   if (typeof module === 'object' && module && module.exports) module.exports = API;   // o main
   else if (raiz && typeof raiz === 'object') raiz.InstrucaoVisual = API;               // a tela
 })(typeof window !== 'undefined' ? window : null);

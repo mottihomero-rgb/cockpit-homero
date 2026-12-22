@@ -138,6 +138,9 @@ contextBridge.exposeInMainWorld('api', {
   contasClaudeRemover: (id) => ipcRenderer.invoke('contasClaude:remover', id),
   onContasClaude: (cb) => ipcRenderer.on('contas-claude:mudou', (_e, p) => cb(p)),
   // notas do popup (notas.js)
+  lousaLer: (o) => ipcRenderer.invoke('lousa:ler', o),
+  lousaGravar: (o) => ipcRenderer.invoke('lousa:gravar', o),
+  onLousa: (cb) => ipcRenderer.on('lousa:mudou', (_e, p) => cb(p)),
   notasLer: () => ipcRenderer.invoke('notas:ler'),
   notasSalvar: (o) => ipcRenderer.invoke('notas:salvar', o),
   notasMover: (o) => ipcRenderer.invoke('notas:mover', o),

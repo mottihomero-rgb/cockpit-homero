@@ -47,7 +47,7 @@ const PERMITIDOS = new Set([
   'quadro:salvar', 'quadro:rascunhoGravar', 'quadro:rascunhoLer',
   'arquivo:ver', 'arquivo:verVps', 'term:linhaShell',
   'arquivo:revisar', 'arquivo:revisaoConferir',
-  'conta:ler', 'uso:ler', 'gemini:modelos', 'agentes:claude', 'agentes:nomes', 'detalhe:perguntar', 'detalhe:cancelar', 'git:status', 'git:diff',
+  'conta:ler', 'uso:ler', 'gemini:modelos', 'agentes:claude', 'agentes:nomes', 'detalhe:perguntar', 'detalhe:cancelar', 'lousa:ler', 'lousa:gravar', 'git:status', 'git:diff',
   'motores:versoes', 'motores:disponiveis', 'rotinas:listar', 'robos:outros',
   'mcp:list', 'mcp:acao', 'auth:acao',
   /* Estes tres a tela do celular OFERECE no menu, e sem eles aqui o toque so respondia

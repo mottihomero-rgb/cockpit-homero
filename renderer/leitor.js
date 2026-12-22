@@ -283,6 +283,7 @@ function leitorAoFimDoTurno(P) {
     const md = textoDaResposta(el);
     if (!leitorEhLongo(md)) continue;
     const falas = leitorFalas(el);
+    if (falas.some((f) => f.querySelector('.vb-lousa'))) continue;   // o texto grande já está na lousa
     let c = el._ltCartao && el._ltCartao.isConnected ? el._ltCartao : null;
     if (!c) {
       c = document.createElement('div');

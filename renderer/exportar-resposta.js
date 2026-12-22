@@ -91,6 +91,8 @@ function cloneDaFala(fala) {
     b.replaceWith(aberto);
   });
   copia.querySelectorAll('.vb-cartoes .ct-rodape').forEach((n) => n.remove());
+  // a lousa sai com o texto, não com o cartão
+  copia.querySelectorAll('.vb-lousa').forEach((n) => { const d = document.createElement('div'); d.innerHTML = marked.parse((n.querySelector('.vb-fonte') || n).textContent); n.replaceWith(...d.childNodes); });
   // a interface sai: botões, barras, setinhas, marcador, o código escondido do desenho pronto
   // (leva 18: o player de áudio/vídeo também; na folha não toca e o endereço dele leva a chave da execução)
   copia.querySelectorAll('.msg-acoes, button, .tv-barra, .tv-seta, .vb-barra, .vb-marcador, [hidden], .entrega-img:empty, .entrega-midia, audio, video, script, style:not(svg style), iframe, object, embed').forEach((n) => n.remove());

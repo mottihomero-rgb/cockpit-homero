@@ -254,7 +254,7 @@ function vbLinguaDe(info) {
 function htmlBlocoVisual(codigo, info) {
   const { tipo, aberto } = vbLinguaDe(info);
   if (!tipo) return '';
-  if (VB_EXTRAS[tipo]) return VB_EXTRAS[tipo].html(String(codigo || '').replace(/\n$/, ''), aberto);
+  if (VB_EXTRAS[tipo]) return VB_EXTRAS[tipo].html(String(codigo || '').replace(/\n$/, ''), aberto, info);
   return '<div class="vb vb-' + tipo + (aberto ? ' vb-aberto' : '') + '" data-vb="' + tipo + '">'
     + '<div class="vb-barra"><span class="vb-nome">' + vbIco(tipo) + '<span>' + VB_NOME[tipo] + '</span></span><span class="vb-acoes"></span></div>'
     + '<div class="vb-desenho"><span class="vb-marcador">' + vbIco(tipo) + '<span>desenhando…</span></span></div>'

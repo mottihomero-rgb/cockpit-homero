@@ -549,6 +549,10 @@
     agentesNomes: (o) => chamar('agentes:nomes', o),
     detalhePerguntar: (o) => chamar('detalhe:perguntar', o),
     detalheCancelar: (o) => chamar('detalhe:cancelar', o),
+    // a Lousa: o texto mora no Mac (no time, na pasta da pessoa no servidor)
+    lousaLer: (o) => chamar('lousa:ler', o),
+    lousaGravar: (o) => chamar('lousa:gravar', o),
+    onLousa: (cb) => { (ouvintes['lousa:mudou'] = ouvintes['lousa:mudou'] || []).push(cb); },
     /* Apagar conversa manda arquivo do Mac para a Lixeira: o main nem expoe o canal ao Wi-Fi, e
        aqui a resposta sai na hora, com o tipo certo, para o toque nao ficar 2 minutos esperando.
        Sem esta linha o app.js (o MESMO arquivo nos dois) morreria num TypeError. */

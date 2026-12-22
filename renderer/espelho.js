@@ -1040,6 +1040,7 @@
       if ((n = no('.turno-prints'))) return com(n, (d) => mostrarPrintsDoTurno(P, d.prints));
       if ((n = no('.turno-mudancas'))) return com(n, (d) => mostrarMudancasDoTurno(P, d.mudancas, d.diffTurno));
       if ((n = no('.bt-leitor, .ltc-ler'))) return com(n, (d) => montarLeitor(P, { tipo: 'resposta', md: d.md, msgEl: raiz.el, titulo: d.titulo }));
+      if ((n = no('.ls-cartao'))) return com(n, (d) => lousaDoCelular(P, d));
       if ((n = no('.msg-volta'))) {
         const fim = pedir(n);
         return com(n, (d) => menuVoltarNoTempo(P, raiz.el, d.texto, { n: d.n, fazer: async (acao) => {

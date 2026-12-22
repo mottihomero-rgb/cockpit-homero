@@ -13,6 +13,7 @@ const plataforma = require('./plataforma');
 const nomesConversa = require('./nomes-conversa');   // nome das conversas: instrucao e validacao
 const nomesAgentes = require('./nomes-agentes');     // nome simples de cada agente do time
 const maisDetalhes = require('./mais-detalhes');
+const lousaMotor = require('./lousa-motor');   // o quadro onde ele edita o texto da IA (renderer/lousa.js)
 const { erroDeConta } = require('./erro-conta');
 const { EH_WIN, acharBin, spawnBin, abrirPty, temBin, matarProcesso } = plataforma;
 /* Cockpit da Equipe (equipe-main.js): o MESMO motor, sem janela, só servindo o navegador do time. */
@@ -3070,9 +3071,11 @@ handle('detalhe:perguntar', async (_e, o) => {
   if (typeof d.requestId !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(d.requestId)) return { error: 'O pedido de detalhes não tem um identificador válido.' };
   if (detalhesAtivos.has(d.requestId)) return { error: 'Este pedido de detalhes já está em andamento.' };
   if (detalhesAtivos.size >= 4) return { error: 'Já existem quatro pedidos de detalhes em andamento. Aguarde ou feche um deles.' };
-  const invalido = maisDetalhes.validarEntrada(d);
+  // a lousa troca um trecho do texto pela mesma chamada avulsa (e o mesmo cancelar)
+  const L = d.lousa ? lousaMotor : null;
+  const invalido = L ? L.validar(d.lousa) : maisDetalhes.validarEntrada(d);
   if (invalido) return { error: invalido };
-  const pedido = maisDetalhes.montarPedido(d);
+  const pedido = L ? L.montarPedido(d.lousa) : maisDetalhes.montarPedido(d);
   if (!pedido) return { error: 'Sem trecho.' };
   if (!fs.existsSync(CLAUDE_BIN)) return { error: 'O Claude não está instalado neste Mac.' };
   const controle = { origem: origemDetalhe(_e), cancelado: false };
@@ -3081,14 +3084,29 @@ handle('detalhe:perguntar', async (_e, o) => {
     const env = ambienteDaContaEmUso();
     const daAssinatura = await contaEmUsoEhAssinatura(env, controle);
     if (controle.cancelado) return { cancelado: true };
-    if (!daAssinatura) return { error: 'Entre no Claude com sua assinatura para usar Mais detalhes. Esta função não usa créditos de API.' };
-    const r = await rodar(CLAUDE_BIN, maisDetalhes.argsDoDetalhe(), 150000, { env, cwd: HOME, entrada: pedido, controle });
+    if (!daAssinatura) return { error: 'Entre no Claude com sua assinatura para usar ' + (L ? 'a edição por trecho' : 'Mais detalhes') + '. Esta função não usa créditos de API.' };
+    const r = await rodar(CLAUDE_BIN, L ? L.args() : maisDetalhes.argsDoDetalhe(), 150000, { env, cwd: HOME, entrada: pedido, controle });
     if (controle.cancelado) return { cancelado: true };
     const texto = String(r.out || '').trim();
     /* 02/12: o CLI escreve o aviso de limite no stdout, não no stderr: mostrar ele em vez de "código 1". */
     if (r.err || !texto) return { error: String(r.errout || '').trim().split('\n').pop() || (r.err && texto ? texto.split('\n').pop() : '') || (r.err && r.err.message) || 'Não veio resposta.' };
-    return { texto };
+    return { texto: L ? L.lerResposta(texto, d.lousa.trecho) : texto };
   } finally { if (detalhesAtivos.get(d.requestId) === controle) detalhesAtivos.delete(d.requestId); }
+});
+
+// o texto da lousa, guardado só quando ele mexe. No time cada pessoa tem a pasta dela (o login vem do servidor, não da tela)
+const pastaDasLousas = (e) => path.join(app.getPath('userData'), 'lousas', ...(EH_EQUIPE ? [String(e && e.conexaoId || 'local').replace(/[^\w.-]/g, '_')] : []));
+handle('lousa:ler', async (e, o) => {
+  for (const id of (o && Array.isArray(o.ids) ? o.ids : []).slice(0, 4)) { const L = lousaMotor.lerLousa(pastaDasLousas(e), id); if (L) return L; }
+  return null;
+});
+handle('lousa:gravar', async (e, o) => {
+  const r = lousaMotor.gravarLousa(pastaDasLousas(e), o && o.lousa);
+  if (r.ok && !EH_EQUIPE) {   // outra janela ou o celular com a mesma lousa aberta
+    const aviso = { origem: String(o.origem || ''), lousa: r.lousa };
+    enviarATodas('lousa:mudou', aviso); avisarWeb('lousa:mudou', aviso);
+  }
+  return r.ok ? { ok: true } : r;
 });
 
 /* Ambiente da conta do Claude EM USO, para os pedidos avulsos (nome da conversa e dos agentes, sugestões,
@@ -3828,6 +3846,7 @@ function tiraBlocos(t) {
 
 function semContexto(t) {
   if (!t) return t;
+  t = lousaMotor.semLousa(t);
   const i = t.indexOf('Agora, o novo pedido:');
   if (i >= 0) return t.slice(i + 'Agora, o novo pedido:'.length).trim();
   const j = t.indexOf('Arquivos que anexei');
@@ -3838,6 +3857,7 @@ const limparTitulo = (t) => (semContexto(t) || '').slice(0, 90);
 /* Os arquivos que ele anexa vão escritos no fim da fala (montarEnvio, na tela). Reabrindo a conversa eles voltam
    como ficha, igual na hora do envio: antes a foto sumia, e print sem texto virava o caminho cru no balão. */
 function falaComAnexos(t, ts) {
+  t = lousaMotor.semLousa(t);
   const pedido = t.indexOf('Agora, o novo pedido:'), s = pedido >= 0 ? t.slice(pedido + 'Agora, o novo pedido:'.length) : t;
   const i = s.search(/(?:^|\n)Arquivos (?:que anexei|anexados pelo usuário)[^\n]*:\r?\n\s*- /);
   const vistos = new Set(), anexos = [];

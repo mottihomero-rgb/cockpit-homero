@@ -21,7 +21,7 @@ function ambiente(t) {
     outroDonoDoFio: () => { posse.push('consultou'); return null; }, marcarDonoDoFio: () => posse.push('marcou'),
     donoOrfao: () => false, insistiuNoFio: new Map(), paneStarts: new Map(),
     claudeStart: (id, opts) => { chamadas.push({ id, ...opts }); return true; },
-    loadConfig: () => ctx.config,
+    loadConfig: () => ctx.config, ehJanelaExtra: () => false,
   };
   vm.createContext(ctx);
   vm.runInContext(funcao('pastaQueExiste') + '\n' + funcao('corrigirPastasSumidas') + '\n' + handler('config:get') + '\n' + handler('pane:start'), ctx);

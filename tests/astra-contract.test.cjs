@@ -376,7 +376,9 @@ spec('Claude recebe imagem sozinha e mantém a recuperação de sessão por apro
   const sent = await h.call('pane:send', { paneId: 3, engine: 'claude', text: '', attachments: [{ path: '/imagens/print.png', nome: 'print.png' }] });
   assert.equal(sent, true); assert.match(h.spawned[0].writes.at(-1).message.content[0].text, /\/imagens\/print\.png/);
   h.spawned[0].proc.stdin.writable = false;
-  const failed = await h.call('pane:send', { paneId: 3, engine: 'claude', text: 'retomar' }); assert.equal(failed, false); one(h, 'engine-down');
+  const failed = await h.call('pane:send', { paneId: 3, engine: 'claude', text: 'retomar' }); assert.equal(failed, false);
+  // o aviso espera o fim do processo, que traz o motivo; se o fim não chegar, sai sozinho
+  assert.equal(h.paneEvents('engine-down').length, 0); for (const f of [...h.timers.values()]) f(); one(h, 'engine-down');
 });
 
 spec('histórico oficial na VPS recupera imagem do usuário, plano e imagem gerada', async () => {

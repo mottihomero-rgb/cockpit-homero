@@ -2223,15 +2223,18 @@
   }
 
   /* ---------------- abrir / fechar ---------------- */
-  async function abrir(P) {
+  // `doClaude`: quem pediu foi o Claude, que acabou de desenhar
+  async function abrir(P, doClaude) {
     const el = caixa();
+    // com o quadro aberto, o desenho novo entra antes de decidir de que chat ele é
+    if (Q.aberto && doClaude && !Q.gesto && !Q.editando) await recuperarRascunho();
     const jaAberto = Q.aberto;
     // R3-007: boolean de verdade pra quem chama saber se ABRIU de fato (antes so tinha
     // "return;" em todo canto, e a Promise em si e sempre truthy pra quem so faz !!)
     let bloqueado = false;
     // reabrir apontando pra outro chat com desenho ainda nao mandado trocaria o dono
     // escondido, e o "Mandar pro chat" iria pro lugar errado; so troca se nao ha nada a perder
-    if (jaAberto && P && P !== Q.P && !cenaVazia()) {
+    if (jaAberto && P && P !== Q.P && !cenaVazia() && !desenhoDoClaudeIntocado()) {
       toast('Esse desenho ainda não foi mandado. Mande ou limpe antes de abrir noutro chat.');
       bloqueado = true;
     } else {

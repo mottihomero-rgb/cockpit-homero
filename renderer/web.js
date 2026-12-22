@@ -585,6 +585,8 @@
     // erro interno do processo principal so chega na janela do Mac; aqui e so pra a tela
     // nao ter de checar se a funcao existe
     onErroApp: () => {},
+    onConfigMudou: () => {},   // aviso entre janelas do Mac
+    telaErro: (t) => chamar('tela:erro', t),
     anexoLer: (f) => chamar('anexo:ler', f),
     colados: () => Promise.resolve({ arquivos: [] }),
     // foto tirada no telefone tambem vira arquivo: quem grava e o Mac, no mesmo colados/

@@ -1013,6 +1013,7 @@
     q('.g6t-sub', f).textContent = 'Quando terminar lá, feche o Terminal e traga a conversa de volta para seguir aqui.' + (P.g6NoTerminal.nota ? ' ' + P.g6NoTerminal.nota : '');
     if (inp && inp.dataset.g6Placeholder == null) { inp.dataset.g6Placeholder = inp.placeholder || ''; inp.placeholder = 'A conversa está no Terminal: traga de volta para escrever aqui'; inp.disabled = true; }
   }
+  const seguirNoTerminal = (P, t) => { P.g6NoTerminal = t; pintarFaixaTerminal(P); };   // a tela recarregou ou o app reabriu
   async function trazerDoTerminal(P) {
     const t = P && P.g6NoTerminal;
     if (!t || panes.get(P.id) !== P) return false;
@@ -1152,5 +1153,5 @@
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', iniciar); else iniciar();
 
-  raiz.G6Automacao = { acoesDoSlash, continuarNoTerminal, trazerDoTerminal, janelaConectoresDaAba, janelaDiagnosticoMcp, abrirPastaDeFora, pintarAjustes };
+  raiz.G6Automacao = { acoesDoSlash, continuarNoTerminal, seguirNoTerminal, trazerDoTerminal, janelaConectoresDaAba, janelaDiagnosticoMcp, abrirPastaDeFora, pintarAjustes };
 })(typeof window !== 'undefined' ? window : globalThis);

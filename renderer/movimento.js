@@ -146,7 +146,9 @@
     if (!c) { c = document.createElement('div'); c.className = 'mv-subindo'; cmp.insertBefore(c, cmp.firstChild); }
     return c;
   }
+  const oDeAgora = (P) => P.virou || P;   // o chat aberto no celular vira o do Mac no meio do caminho (espelho.js)
   function subir(P, f) {
+    P = oDeAgora(P);
     const ficha = document.createElement('div'); ficha.className = 'mv-ficha';
     let url = '';
     if (/^image\//.test(f.type)) { url = URL.createObjectURL(f); const i = new Image(); i.src = url; i.alt = ''; ficha.appendChild(i); }
@@ -176,12 +178,16 @@
       const p = Math.min(99, Math.round(e.loaded / e.total * 100));
       pct.textContent = p + '%'; barra.firstChild.style.width = p + '%';
     };
-    xhr.onerror = () => falhou('a conexão caiu no meio do envio');
+    xhr.onerror = () => { P = oDeAgora(P); falhou('a conexão caiu no meio do envio'); };
     xhr.onload = async () => {
+      P = oDeAgora(P);
       let j = null; try { j = JSON.parse(xhr.responseText); } catch {}
       if (xhr.status !== 200 || !j || !j.arquivo) return falhou((j && (j.error || j.erro)) || ((EQUIPE ? 'o Cockpit' : 'o Mac') + ' respondeu ' + xhr.status));
       pct.textContent = '✓'; barra.firstChild.style.width = '100%';
-      try { await anexar(P, [j.arquivo]); } catch (e) { return falhou((e && e.message) || 'não anexou'); }
+      try {
+        await anexar(P, [j.arquivo]);
+        if (P.virou) { P = P.virou; await anexar(P, [j.arquivo]); }   // virou o do Mac enquanto lia
+      } catch (e) { return falhou((e && e.message) || 'não anexou'); }
       // a ficha mostra o nome que ele conhece, nao o "celular-1794..." que o Mac deu ao arquivo
       const a = (P.anexos || []).find(x => x && x.path === j.arquivo);
       // 22/12: 'feito' so depois de anexado de verdade, porque o envio segurado espera por ele
@@ -205,10 +211,11 @@
     if (botao) botao.title = 'Vai quando o arquivo terminar de subir';
     P._mvSegura = setInterval(() => {
       for (const f of subindo()) vistas.add(f);
-      if (panes.get(P.id) !== P || [...vistas].some(f => f.classList.contains('erro'))) return soltar();
-      if (subindo().length) return;
+      const Q = oDeAgora(P);   // virou o do Mac no meio: o envio prometido segue lá, e espera de novo se ainda sobe
+      if (panes.get(Q.id) !== Q || [...vistas].some(f => f.classList.contains('erro'))) return soltar();
+      if (Q === P && subindo().length) return;
       soltar();
-      window.send(P);
+      window.send(Q);
     }, 150);
     return true;
   }
@@ -225,6 +232,7 @@
   /* ======================= 2 a 4. conversa ======================= */
   const vistos = new WeakMap();      // chat -> WeakSet dos filhos que ja estavam la
   const mao = new WeakMap();         // chat -> ate quando ele esta mexendo na rolagem
+  const comDedo = new WeakSet();     // chats com o dedo na tela agora
   const alvos = new WeakMap();       // chat -> animacao de rolagem em curso
 
   function painelDoChat(chat) { const el = chat.closest('.pane'); return el && panes.get(el.dataset.id); }
@@ -306,8 +314,8 @@
     const ja = new WeakSet([...chat.children]);
     vistos.set(chat, ja);
     const mexeu = () => mao.set(chat, Date.now() + 1200);
-    chat.addEventListener('touchstart', () => { mao.set(chat, Date.now() + 60000); const a = alvos.get(chat); if (a) { cancelAnimationFrame(a); alvos.delete(chat); } }, { passive: true });
-    chat.addEventListener('touchend', mexeu, { passive: true });
+    chat.addEventListener('touchstart', () => { comDedo.add(chat); mao.set(chat, Date.now() + 60000); const a = alvos.get(chat); if (a) { cancelAnimationFrame(a); alvos.delete(chat); } }, { passive: true });
+    for (const fim of ['touchend', 'touchcancel']) chat.addEventListener(fim, () => { comDedo.delete(chat); mexeu(); }, { passive: true });
     chat.addEventListener('wheel', mexeu, { passive: true });
     new MutationObserver((lista) => {
       const novos = [];
@@ -323,8 +331,8 @@
         return;
       }
       // chegou muita coisa de uma vez = abriu a conversa ou voltou do fundo: sem animacao
-      if (novos.length > 3 || document.hidden) return;
-      for (const n of novos) if (!n.matches('.trab')) entrar(n);
+      if (novos.length > 3 || document.hidden || focusPane !== P) return;
+      for (const n of novos) if (!n.matches('.trab') && !n.jaVista) entrar(n);
     }).observe(chat, { childList: true });
   }
 
@@ -529,6 +537,6 @@
   if (window.visualViewport) window.visualViewport.addEventListener('resize', agendarPontos);
   setInterval(agendarPontos, 700);   // aba trocada, chat aberto/fechado, caixa que cresceu
 
-  window.MV = { seguirFim, rolando: (chat) => !!alvos.get(chat), abrirFolha, irPara, centralizar };
+  window.MV = { seguirFim, rolando: (chat) => !!alvos.get(chat), tocando: (chat) => comDedo.has(chat), abrirFolha, irPara, centralizar };
   if (window.__cockpitPronto) iniciar(); else window.addEventListener('cockpit:pronto', iniciar, { once: true });
 })();

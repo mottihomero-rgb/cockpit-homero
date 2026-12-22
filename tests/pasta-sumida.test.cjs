@@ -28,7 +28,7 @@ test('pasta velha vira a nova; caminho ausente é preservado para escolha explí
 });
 
 test('ao abrir o app e ao ligar o chat', () => {
-  assert.match(main, /corrigirPastasSumidas\(d\);\n  return d;/);
+  assert.match(main, /corrigirPastasSumidas\(d\);\n  if \(ehJanelaExtra\(_e\)\)[^\n]+\n  return d;/);
   assert.match(main, /const certa = pastaQueExiste\(cwd\);/);
   assert.match(main, /if \(certa !== cwd\) \{ data\.cwd = cwd = certa; emit\(paneId, 'pasta-movida'/);
   assert.match(fs.readFileSync(path.join(__dirname, '..', 'renderer/app.js'), 'utf8'), /case 'pasta-movida':/);

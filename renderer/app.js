@@ -12,7 +12,7 @@ function novoIdAleatorio() {
 }
 
 /* ============ estado global ============ */
-let cfg = {}, HOME = '', PESSOAL_NOME = '';
+let cfg = {}, HOME = '', PESSOAL_NOME = '', cfgLido = false;
 let paneSeq = 0, focusPane = null;
 /* O iPhone roda este MESMO arquivo e fala com o MESMO processo principal do Mac. Como os dois
    contavam do zero, os dois criavam "p1", "p2"... e o telefone acabava mandando parar (ou
@@ -640,7 +640,7 @@ async function fecharAba(A) {
   if (focusPane && !panes.has(focusPane.id)) focusPane = null;
   const resto = [...abas.values()];
   if (!resto.length) { abaAtiva = null; telaNovaAba(true); }
-  else ativarAbaProjeto(resto[Math.max(0, i - 1)] || resto[0]);
+  else if (abaAtiva === A || !focusPane) ativarAbaProjeto(resto[Math.max(0, i - 1)] || resto[0]);   // fechou outra pasta: ele fica onde está
   savePanes(true);   // foi ELE que fechou: esta e a unica gravacao que pode ter menos abas
 }
 
@@ -1300,9 +1300,12 @@ function newPane(opts = {}) {
   remontarEspaco(A);
   pintarAba(A);
   if (P.plano.length) desenharPlano(P, P.plano);
-  if (abaAtiva !== A) ativarAbaProjeto(A);
-  setFocus(P);
-  inp.focus();
+  if (opts.porTras) A.corpoEl.classList.toggle('oculta', abaAtiva !== A);   // no celular, sem tirar ele de onde está (espelho.js)
+  else {
+    if (abaAtiva !== A) ativarAbaProjeto(A);
+    setFocus(P);
+    inp.focus();
+  }
   setTimeout(() => {
     if (focusPane === P && abaDe(P) === abaAtiva) enquadrarChatComProximo(P);
   }, 60);
@@ -1385,6 +1388,26 @@ function guardarPrompt(txt) {
   window.api.setConfig(cfg);
 }
 
+/* Outra janela do Mac mudou uma preferência (tema, grupos, favoritos…): vale aqui na hora. A principal também grava,
+   porque é ela que escreve o arquivo inteiro e o retrato dela era de antes da mudança. */
+window.api.onConfigMudou?.(({ poe, tira }) => {
+  if (!cfgLido) return;   // ainda abrindo: o que ela vai ler do disco já é o novo
+  Object.assign(cfg, poe);
+  for (const k of tira) delete cfg[k];
+  const mexeu = (...ks) => ks.some(k => k in poe || tira.includes(k));
+  if (mexeu('tema', 'vidro')) { aplicarTema(cfg.tema); aplicarVidro(cfg.vidro); }
+  if (mexeu('foto')) repintarAvatares();
+  if (mexeu('defCwd')) pintarCaminho($('#defCwd'), cfg.defCwd);
+  if (mexeu('favoritos', 'gruposConversa', 'grupoSessao', 'gruposRecolhidos')) repintarGrupos();
+  if (mexeu('verRobos')) { $('#chkRobos').checked = !!cfg.verRobos; if (lateralAberta()) { loadHist('claude', true); loadHist('codex', true); } }
+  // as chaves dos Ajustes desta janela acompanham
+  if (mexeu('estudo') && typeof pintarAjustesDoEstudo === 'function') pintarAjustesDoEstudo();
+  if (mexeu('lerRespostas', 'vozResposta') && typeof pintarAjustesOuvir === 'function') pintarAjustesOuvir();
+  for (const [id, sim] of [['chkSugestoesProximo', cfg.sugestoesProximo === true], ['chkRespostasVisuais', cfg.respostasVisuais !== false], ['chkAtalhosGlobais', !!cfg.atalhosGlobais],
+    ['g6ChkReserva', !!cfg.modeloReserva], ['g6ChkNaoCai', cfg.chatQueNaoCai === true], ['g6ChkCifra', cfg.contasCifradas === true]]) { const c = $('#' + id); if (c) c.checked = sim; }
+  if (!JANELA_N) window.api.setConfig(cfg);
+});
+
 let restaurando = false;
 /* Abas que estavam no disco e que eu nao consegui remontar. Continuam sendo gravadas como
    estavam: sem isto, o primeiro salvamento depois de uma restauracao pela metade apagava do
@@ -1427,6 +1450,8 @@ function serializarChat(P) {
         worktree: P.worktree || undefined,
         // g3-debate — chat de concurso: reabrir o app mantém o par e o "Comparar"
         concurso: P.concurso || undefined,
+        // conversa levada ao Terminal: continua travada aqui até ele trazer de volta
+        noTerminal: P.g6NoTerminal || undefined,
       };
 }
 
@@ -1551,6 +1576,7 @@ async function restaurarAbasCorpo(salvas) {
       if (c.worktree && !NA_VPS(c.cwd || a.cwd)) { P.worktree = c.worktree; mostrarPastaNoPainel(P); }
       // g3-debate — o par do concurso volta junto (o par se acha pelo número da rodada)
       if (c.concurso && typeof c.concurso === 'object' && /^\d{8}-\d{4}-[a-z0-9]{1,3}$/.test(String(c.concurso.id || ''))) P.concurso = c.concurso;
+      if (c.noTerminal && c.noTerminal.sessao && c.noTerminal.sessao === c.sessao && window.G6Automacao) window.G6Automacao.seguirNoTerminal(P, c.noTerminal);
       /* 25/09: trocou de IA e fechou antes de mandar: a costura pendente volta junto */
       if (c.parteAnterior && c.parteAnterior.id) P.parteAnterior = c.parteAnterior;
       if (Array.isArray(c.ligacoesPendentes)) P.ligacoesPendentes = c.ligacoesPendentes.filter(x => x && x.nova && x.nova.id && x.anterior && x.anterior.id);
@@ -2045,7 +2071,7 @@ async function closePane(id, semPerguntar) {
     remontarEspaco(A);
     pintarAba(A);
     const viz = panes.get(A.ordem[Math.max(0, i - 1)]) || panes.get(A.ordem[0]);
-    if (viz) setFocus(viz);
+    if (viz && !focusPane) setFocus(viz);   // fechado por trás (pelo celular, ou o que sumiu do Mac): o chat da frente fica
     savePanes();
   } finally { guardaTravada = false; }   // saidas no meio (sem aba / aba vazia) tambem soltam
 }
@@ -2231,6 +2257,15 @@ function voltarVazio(P) {
   P.chat.innerHTML = '<div class="pane-empty"><div class="pe-logo"></div></div>';
   paintEngine(P);
   if (P.estudo && typeof pintarVazioDoEstudo === 'function') pintarVazioDoEstudo(P);   // g2-estudar: o estudo diz de onde vem o texto
+}
+
+// "Limpar a tela" (menu / e ⌘K): saem as mensagens, a conversa continua. Fica o que ainda está valendo: plano ou pergunta esperando ele, mensagem na fila, o "trabalhando"
+function limparTela(P) {
+  const abertas = [...(P.questions ? P.questions.values() : [])].filter(q => !q.done).map(q => q.el);
+  const vale = [P.planoPendente && P.planoPendente.el, ...abertas, ...(P.filaMsgs || []).map(f => f.el), P.trabEl].filter(Boolean);
+  const ficam = [...P.chat.children].filter(el => vale.some(x => el.contains(x)));
+  P.blocks.clear(); P.tools.clear(); P.rolagem = null;
+  if (ficam.length) P.chat.replaceChildren(...ficam); else voltarVazio(P);
 }
 
 const soNome = (c) => String(c || '').split('/').pop();
@@ -2539,11 +2574,28 @@ function ligarIrAoFim(P) {
     ver();
   }, { passive: true });
   // o clique abriu um cartão comprido (plano, comandos): a tela fica onde ele clicou
-  P.chat.addEventListener('click', () => { const h = P.chat.scrollHeight; setTimeout(() => { if (P.chat.scrollHeight > h && !atBottom(P)) P.noFim = false; }); }, true);
+  P.chat.addEventListener('click', () => {
+    const h = P.chat.scrollHeight, ficou = () => { if (P.chat.scrollHeight > h && !atBottom(P)) P.noFim = false; };
+    P.clicouEm = performance.now(); setTimeout(ficou); setTimeout(() => { if (!P.busy) ficou(); }, 500);   // com resposta chegando, o que cresce depois é ela
+  }, true);
+  // gráfico, desenho e foto aparecem depois do texto e aumentam a conversa: quem estava no fim continua no fim
+  let alto = 0;
+  const cresceu = () => {
+    if (window.MV && window.MV.tocando(P.chat)) return;   // dedo na tela: espera ele soltar
+    const h = P.chat.scrollHeight;
+    if (h > alto && P.noFim && !sozinha() && !clicouAgora(P)) rolarProFim(P);
+    alto = h;
+  };
+  P.chat.addEventListener('touchend', () => setTimeout(cresceu), { passive: true });
   // abriu a lateral ou outro chat ao lado: o texto quebra em mais linhas, e quem estava no fim continua no fim
   const largura = () => { const l = P.chat.clientWidth; if (larg && l && l !== larg && P.noFim) rolarProFim(P); larg = l || larg; ver(); };
-  try { new ResizeObserver(largura).observe(P.chat); new MutationObserver(ver).observe(P.chat, { childList: true }); } catch {}
+  try {
+    new ResizeObserver(largura).observe(P.chat);
+    const ultimas = new ResizeObserver(cresceu);
+    new MutationObserver(() => { ver(); ultimas.disconnect(); for (let el = P.chat.lastElementChild, n = 0; el && n < 3; el = el.previousElementSibling, n++) ultimas.observe(el); }).observe(P.chat, { childList: true });
+  } catch {}
 }
+const clicouAgora = (P) => !!P.clicouEm && performance.now() - P.clicouEm < 600;
 function scroll(P, force) {
   // aba no fundo nao tem altura: guardo para rolar quando ela aparecer, e marco que chegou coisa nova
   const A = abaDe(P);
@@ -2554,7 +2606,8 @@ function scroll(P, force) {
   }
   if (!force && P.noFim === false) return;   // ele subiu para ler: fica onde está
   if (window.MV && window.MV.rolando(P.chat)) return;   // telefone: a mensagem dele está subindo; quando ela para, a tela desce sozinha
-  if (force || atBottom(P)) rolarProFim(P);
+  // estava no fim e chegou algo mais alto que a folga (print, lista): acompanha, menos se foi ele que acabou de abrir
+  if (force || atBottom(P) || P.noFim && !clicouAgora(P)) rolarProFim(P);
   P.noFim = atBottom(P);
 }
 // o fim da conversa; chat ainda sem conversa fica no topo (no time, a tela de início começa pelo nome e pelos projetos)
@@ -4724,11 +4777,13 @@ function agendarFila(P, espera) {
     P.busy = true; P.comecouEm = Date.now(); setDot(P, 'busy');
     comecarTurno(P); limparContinuar(P); trabalhando(P);
     const escolhasDoEnvio = prepararEscolhasEnvio(P);
+    // parou a primeira enquanto ligava: o que a IA nova precisa saber da conversa vai com esta
+    const contexto = P.passarContexto || ''; P.passarContexto = null;
     try {
       const q = pacote;
       if (escolhasDoEnvio) escolhasDoEnvio.phase = 'sending';
       const ok = await window.api.paneSend({ paneId: P.id, engine: P.engine,
-        text: q.text || '', attachments: q.attachments || [],
+        text: contexto + (q.text || ''), attachments: q.attachments || [],
         ...(escolhasDoEnvio ? escolhasDoEnvio.desired : {}) });
       if (!painelAindaAtual(P, revisao)) return;
       if (ok === false || ok && (ok.error || ok.ok === false)) throw new Error('não foi entregue');
@@ -4737,7 +4792,7 @@ function agendarFila(P, espera) {
     } catch (e) {
       if (!painelAindaAtual(P, revisao)) return;
       concluirEscolhasEnvio(P, escolhasDoEnvio, false);
-      P.busy = false; P.started = false;
+      P.busy = false; P.started = false; P.passarContexto = P.passarContexto || contexto || null;
       // Falha do motor devolve também as mensagens recebidas enquanto ele caía.
       const devolver = [pacote, ...(P.queued || [])]; P.queued = null;
       P.filaMsgs = [...fila, ...(P.filaMsgs || [])];
@@ -4749,13 +4804,19 @@ function agendarFila(P, espera) {
 }
 async function send(P, textoProgramatico, opcoes = {}) {
   const retorno = (ok, error, naFila = false) => opcoes.ajustes ? { ok, error, naFila } : undefined;
-  if (P.trocando || P.carregandoHistorico || motoresTrocandoConta.has(P.engine) || panes.get(P.id) !== P) return retorno(false, 'Aguarde a conversa terminar de abrir e tente novamente.');
+  const temAlgo = () => typeof textoProgramatico === 'string' ? !!textoProgramatico.trim()
+    : !!((($('.p-input', P.el) || {}).value || '').trim()) || !!(P.anexos && P.anexos.length) || !!P.quadroColado;
+  if (P.trocando || P.carregandoHistorico || motoresTrocandoConta.has(P.engine) || panes.get(P.id) !== P) {
+    // o texto fica na caixa: sem recado, o Enter parecia não ter funcionado
+    if (typeof textoProgramatico !== 'string' && panes.get(P.id) === P && temAlgo()) avisoTemp(P, motoresTrocandoConta.has(P.engine) ? 'Trocando de conta. Mande de novo em instantes.' : 'A conversa ainda está abrindo. Mande de novo em instantes.');
+    return retorno(false, 'Aguarde a conversa terminar de abrir e tente novamente.');
+  }
+  // está aberta no Terminal: mandar daqui poria dois agentes na mesma conversa
+  if (P.g6NoTerminal) { if (temAlgo()) avisoTemp(P, 'A conversa está no Terminal. Traga de volta para escrever aqui.'); return retorno(false, 'A conversa está aberta no Terminal.'); }
   // g2-estudar: "a conversa toda" do Codex ainda sendo ramificada; o fork adiado sai no 1º envio que tem o que mandar
   if (P.estudo && P.estudo.preparando) { avisoTemp(P, 'Preparando a conversa toda…'); return retorno(false, 'Preparando a conversa toda.'); }
   if (P.estudo && P.estudo.forkAdiado && typeof prepararForkDoEstudo === 'function') {
-    const temAlgo = typeof textoProgramatico === 'string' ? !!textoProgramatico.trim()
-      : !!((($('.p-input', P.el) || {}).value || '').trim()) || !!(P.anexos && P.anexos.length) || !!P.quadroColado;
-    if (temAlgo) {
+    if (temAlgo()) {
       if (!(await prepararForkDoEstudo(P))) return retorno(false, 'O estudo mudou.');
       if (P.trocando || panes.get(P.id) !== P) return retorno(false, 'O estudo mudou.');
     }
@@ -4883,6 +4944,7 @@ async function send(P, textoProgramatico, opcoes = {}) {
   if (!P.started) {
     P.busy = true;
     setDot(P, 'busy');
+    escondePerm(P);   // o motor de antes já não existe: o pedido dele não tem mais quem ouça a resposta
     note(P, 'Ligando o ' + nomeDoMotor(P.engine) + '…');   // [EDITA 12.4] no ACP dizia "Ligando o Claude…"
     try {
       /* O FIO da conversa (o id que vai no --resume) nao pode ser jogado fora enquanto o motor
@@ -4957,6 +5019,14 @@ async function send(P, textoProgramatico, opcoes = {}) {
       }
       P.started = true; P.ultraAvisado = false;   // processo novo: liberar o ultracode de novo
       P.forkPendente = false;   // o ramo já nasceu no start; não pode forkar de novo
+      // apertou Parar enquanto ligava: a mensagem não sai, volta para a caixa
+      if (P.paradoPorMim) {
+        resolvido(); P.busy = false; concluirEscolhasEnvio(P, escolhasDoEnvio, false);
+        const fila = P.queued; P.queued = null;   // o que ele mandou depois segue na fila: agora é a vez dela
+        recuperarEnvio(P, bolha, text, anexos, repor());
+        P.queued = fila; setDot(P, 'idle'); agendarFila(P);
+        return retorno(false, 'Você parou antes de a mensagem sair.');
+      }
     } catch (e) {
       resolvido();
       if (!painelAindaAtual(P, revisao)) return retorno(false, 'Esta conversa mudou. Reabra o arquivo.');
@@ -5129,21 +5199,33 @@ if (window.api.onErroApp) {
   });
 }
 let ultimoAvisoErro = 0;
+// o detalhe técnico vai para o cockpit.log (uma vez cada); na tela fica só o recado
+const errosDaTela = new Set();
+function anotarErroDaTela(e) {
+  // no Safari a pilha vem sem a mensagem do erro
+  const msg = String((e && e.message) || e || 'sem detalhe'), pilha = String((e && e.stack) || '');
+  const t = (pilha.includes(msg) ? pilha : (e && e.name ? e.name + ': ' : '') + msg + '\n' + pilha).trim().slice(0, 600);
+  if (errosDaTela.has(t) || errosDaTela.size > 30) return;
+  errosDaTela.add(t);
+  try { window.api.telaErro?.(t)?.catch?.(() => {}); } catch {}
+}
 window.addEventListener('error', (e) => {
   // o navegador avisa por aqui quando uma medida de tamanho fica para o quadro seguinte (abrir a lateral com dois chats): não é erro
   if (/^ResizeObserver loop/.test((e && e.message) || '')) return;
   console.error('erro na tela:', e && (e.error || e.message));
+  anotarErroDaTela(e && (e.error || e.message));
   // no maximo um aviso a cada 15s, senao um erro em laco enche o chat de tarja
   const agora = Date.now();
   if (agora - ultimoAvisoErro < 15000) return;
   ultimoAvisoErro = agora;
   try {
     const alvo = focusPane || panes.values().next().value;
-    if (alvo) avisoTemp(alvo, 'Deu um erro na tela: ' + ((e && (e.message || (e.error && e.error.message))) || 'sem detalhe') + '. Se algo travou, feche e abra o chat.');
+    if (alvo) avisoTemp(alvo, 'Deu um erro na tela. Se algo travou, feche e abra o chat.');
   } catch {}
 });
 window.addEventListener('unhandledrejection', (e) => {
   console.error('promessa rejeitada na tela:', e && e.reason);
+  anotarErroDaTela(e && e.reason);
 });
 
 function receberEventoPane(ev) {
@@ -5171,7 +5253,7 @@ function receberEventoPane(ev) {
     case 'busy': P.busy = true; setDot(P, 'busy'); comecarTurno(P); trabalhando(P); break;
     // o motor abriu (ou reabriu) a conversa: este id passa a ser o fio guardado
     case 'sessao': {
-      const mudou = P.sessaoId !== ev.id;
+      const mudou = P.sessaoId !== ev.id, daAnterior = P.parteAnterior && P.parteAnterior.id;
       P.sessaoId = ev.id; P.resumeId = ev.id; P.sessaoFile = ev.file || '';
       // 25/09: primeira conversa do motor depois de uma troca de IA: costura com a de antes
       if (P.parteAnterior) ligarParteAnterior(P);
@@ -5183,7 +5265,7 @@ function receberEventoPane(ev) {
       // grava o fio no disco NA HORA. Antes so ia junto do proximo salvamento por outro motivo:
       // fechar o app logo depois de a conversa nascer perdia o numero dela, e ao reabrir o chat
       // voltava sem fio — a mesma armadilha de continuar o trabalho de outra conversa.
-      if (mudou) { savePanes(); try { window.Notas && window.Notas.sessao(P); } catch {} }
+      if (mudou) { savePanes(); try { window.Notas && window.Notas.sessao(P, daAnterior); } catch {} }
       // g2-estudar: o estudo ganhou a conversa dele (entra no registro); o chat comum que ganhou número refaz as marcas
       if (P.estudo && typeof estudoAoAnunciarSessao === 'function') estudoAoAnunciarSessao(P);
       else if (mudou && typeof marcasAgendar === 'function') marcasAgendar(P);
@@ -5198,6 +5280,7 @@ function receberEventoPane(ev) {
         P.parteAnterior = P.partesAnteriores[P.partesAnteriores.length - 1];
         P.partesAnteriores = P.partesAnteriores.slice(0, -1);
       }
+      try { window.Notas && window.Notas.soltar(P); } catch {}
       P.sessaoId = null; P.resumeId = null; P.fioSolto = Date.now();
       zerarContexto(P);         // a conversa velha sumiu: o medidor nao pode continuar com o numero dela
       P.forkPendente = false;   // leva 8.3: fio solto, a intencao de ramificar morre junto
@@ -5323,7 +5406,7 @@ function receberEventoPane(ev) {
       // se o aviso de "esta conversa nao existe mais" acabou de sair, nao repetir outro recado
       // dizendo a mesma coisa com outras palavras
       // o cartão de erro de conta já diz o que houve
-      if (!(P.fioSolto && Date.now() - P.fioSolto < 5000) && !contaNoFim(P)) {
+      if (!(P.fioSolto && Date.now() - P.fioSolto < 5000) && !contaNoFim(P) && !ev.calado) {
         note(P, P.resumeId
           ? 'A conexão caiu. A próxima mensagem religa e CONTINUA esta mesma conversa.'
           : 'A conexão caiu antes de a conversa ficar salva. A próxima mensagem começa uma nova.', true);
@@ -5417,12 +5500,15 @@ function fecharAvisoConta() {
    tarja no fim do turno, na queda e na troca de motor, ela ficava pendurada pedindo autorizacao
    para um processo que ja morreu — e responder "sim" ali derrubava o chat que estava no lugar. */
 function escondePerm(P, encerrarTodas = true) {
-  if (P) { P.aprovacaoAtual = null; P.aprovacoesPendentes = []; }
+  // fim da resposta: o pedido de um ajudante em segundo plano fica (ele segue parado, esperando a resposta)
+  const fica = (x) => !!x && !encerrarTodas && x.ajudante === true;
+  if (P) { if (!fica(P.aprovacaoAtual)) P.aprovacaoAtual = null; P.aprovacoesPendentes = (P.aprovacoesPendentes || []).filter(fica); }
   // as perguntas e o plano do Claude também morrem com o turno (o motor não espera mais por eles)
   if (P && P.perguntasAtual && (encerrarTodas || !P.perguntasAtual.persiste)) fecharPerguntas(P);
   if (P && P.planoPendente && (encerrarTodas || !P.planoPendente.persiste)) fecharPlano(P);
   const bar = P && P.el && $('.pane-perm', P.el);
-  if (bar) bar.classList.add('hidden');
+  if (bar && !P.aprovacaoAtual) bar.classList.add('hidden');
+  if (P && !P.aprovacaoAtual && P.aprovacoesPendentes.length) showApproval(P, P.aprovacoesPendentes.shift());
   if (P && P.questions) for (const q of P.questions.values()) {
     if (!q.done && (encerrarTodas || !q.persisteEntreTurnos)) { q.done = true; q.el.classList.add('encerrada');
       $$('.cxq-input, button, input, select, textarea', q.el).forEach(x => { x.disabled = true; });
@@ -5527,7 +5613,7 @@ function showApproval(P, ev) {
     return;
   }
   const bar = $('.pane-perm', P.el);
-  const pedido = { key: ev.key, desde: Date.now() }; P.aprovacaoAtual = pedido;
+  const pedido = { key: ev.key, desde: Date.now(), ajudante: ev.ajudante === true }; P.aprovacaoAtual = pedido;
   pintarPedido(P, bar, ev);
   bar.classList.remove('hidden');
   chegadaDoPedido(bar);
@@ -5544,7 +5630,7 @@ function showApproval(P, ev) {
     if (P.aprovacaoAtual !== pedido || botoes[0].disabled) return;
     botoes.forEach(b => { b.disabled = true; });
     try {
-      const r = await window.api.approve(ehSempre ? { key: ev.key, allow, sempre: true } : { key: ev.key, allow });
+      const r = await window.api.approve({ key: ev.key, allow, paneId: P.id, ...(ehSempre ? { sempre: true } : {}) });
       if (r === false || r && (r.error || r.ok === false)) throw new Error(r && r.error || 'A resposta não chegou. Tente novamente.');
       if (P.aprovacaoAtual !== pedido) return;
       P.aprovacaoAtual = null;
@@ -8137,7 +8223,7 @@ async function menuSkills(P, filtroInicial, focar) {
   const acoes = [
     { sec: 'Conversa', ic: 'search', nome: 'Buscar nesta conversa', desc: '⌘F', act: () => abrirBuscaConversa(P) },
     { sec: 'Conversa', ic: 'file-text', nome: 'Resumir a conversa', desc: 'libera espaço sem perder o fio', act: () => compactarConversa(P) },
-    { sec: 'Conversa', ic: 'eraser', nome: 'Limpar a tela', desc: 'a conversa continua · ⌘K', act: () => { P.chat.innerHTML = ''; P.blocks.clear(); P.tools.clear(); P.rolagem = null; voltarVazio(P); } },
+    { sec: 'Conversa', ic: 'eraser', nome: 'Limpar a tela', desc: 'a conversa continua · ⌘K', act: () => limparTela(P) },
     { sec: 'Conversa', ic: 'lock', nome: 'Modo foco', desc: 'esconde os passos, deixa só pergunta e resposta · ⌘⇧F', tag: document.body.classList.contains('foco') ? 'ligado' : '', act: () => alternarFoco() },
     { sec: 'Conversa', ic: 'rotate-cw', nome: 'Reabrir o último chat fechado', desc: '⌘⇧W', act: () => reabrirUltimoFechado() },
     { sec: 'Conversa', ic: 'columns-2', nome: 'Perguntar aos outros motores', desc: 'a mesma pergunta nos outros chats desta aba · ⌘D', act: () => perguntarAosOutros(P) },
@@ -13590,13 +13676,13 @@ function naConfirmar(dois) {
     const P = newPane({ engine: 'claude', aba: A });
     newPane({ engine: 'codex', aba: A });
     setFocus(P);
-    setTimeout(() => $('.p-input', P.el).focus(), 80);
+    setTimeout(() => { if (focusPane === P) $('.p-input', P.el).focus(); }, 80);   // já clicou noutro chat: não puxa de volta
     return;
   }
   const P = newPane({ engine: naEstado.motor, aba: A });
   avisarInstalacaoMotor(P);
   cfg.lastEngine = naEstado.motor; window.api.setConfig(cfg);
-  setTimeout(() => $('.p-input', P.el).focus(), 80);
+  setTimeout(() => { if (focusPane === P) $('.p-input', P.el).focus(); }, 80);   // já clicou noutro chat: não puxa de volta
 }
 
 // chat novo dentro da aba que esta aberta (mesma pasta, sem perguntar nada)
@@ -13610,7 +13696,7 @@ function novoChatNaAba(engine, aba) {
   const P = newPane({ engine, aba: A });
   avisarInstalacaoMotor(P);
   igualarChats();
-  setTimeout(() => $('.p-input', P.el).focus(), 60);
+  setTimeout(() => { if (focusPane === P) $('.p-input', P.el).focus(); }, 60);
   return P;
 }
 
@@ -14622,13 +14708,15 @@ function acaoDeMenu(a) {
   if (a === 'buscarConversa') return abrirBuscaDeConversa();
   if (a === 'perguntarAosDois') return focusPane && !focusPane.estudo && perguntarAosOutros(focusPane);   // g2-estudar: ⌘D não vale no estudo
   if (a === 'ditar') return focusPane && alternarDitado(focusPane);
-  if (a === 'quadro') {
+  if (a === 'quadro' || a.startsWith('quadro:')) {   // "quadro:p3": o chat que desenhou
     // R2-025: avisa o main.js se abriu de verdade — sem painel em foco, focusPane e null e nada abre
     // R3-007: Quadro.abrir e assincrona (Promise sempre truthy); so avisa quando ela
     // resolver de verdade, com o valor booleano real (nao mais !!Promise)
-    if (focusPane && window.Quadro) {
-      Promise.resolve(window.Quadro.abrir(focusPane)).then((abriu) => {
-        if (window.api && window.api.quadroAbriu) window.api.quadroAbriu(!!abriu);
+    const P = panes.get(a.slice(7)) || focusPane;
+    if (P && window.Quadro) {
+      const jaNaTela = window.Quadro.aberto();   // com desenho dele: fica como está, e o pedido não se repete
+      Promise.resolve(window.Quadro.abrir(P, a !== 'quadro')).then((abriu) => {
+        if (window.api && window.api.quadroAbriu) window.api.quadroAbriu(!!abriu || jaNaTela);
       });
       return true;
     }
@@ -14653,11 +14741,7 @@ function acaoDeMenu(a) {
     const rT = termEmFoco();
     if (rT) { try { rT.term.clear(); } catch (_) {} return; }
     if (!focusPane) return;
-    focusPane.chat.innerHTML = ''; focusPane.blocks.clear(); focusPane.tools.clear(); focusPane.rolagem = null;
-    /* o note() so escreve na tela quando e ERRO: com ⌘K ele apagava tudo e nao punha nada no
-       lugar — retangulo em branco, sem logo e sem uma palavra. Volta a tela de chat vazio que
-       o app ja tem, e o recado vai por cima dela e some sozinho. */
-    voltarVazio(focusPane);
+    limparTela(focusPane);
     avisoTemp(focusPane, 'Tela limpa. A conversa continua de onde estava.');
   }
 }
@@ -14699,7 +14783,7 @@ document.addEventListener('keydown', (e) => {
     window.LINK_CELULAR = pe.linkCelular || '';
     if (pe.versao) $('#verLine').textContent = pe.versao;   // a linha dos Ajustes já se chama "Versão"
     $$('.na-onde[data-onde="vps"]').forEach(b => b.classList.toggle('hidden', !pe.servidor));
-    cfg = await window.api.getConfig();
+    cfg = await window.api.getConfig(); cfgLido = true;
     // janela extra: as abas dela vêm do main (nada do config.json), vazias ou com o chat/aba que foi arrastado
     if (JANELA_N && window.api.janelaInicial) {
       const ini = await window.api.janelaInicial().catch(() => null);

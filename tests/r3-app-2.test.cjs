@@ -264,7 +264,7 @@ test('R3-012: send() só passa "primeira-tentativa" quando NENHUMA resposta real
     modeloSemOrigem: (x) => x, modeloPorCreditos: () => false, mensagensDele: () => [],
     nomeDaConversa: () => 'Conversa', ENTRA_MSG: 'ENTRA:',
     montarContexto: (P, retomada, motivo) => { chamadasContexto.push(motivo); return 'CONTEXTO:'; },
-    note() {}, avisoEnvio: () => element(), guardarPrompt() {}, pintarNome() {}, nomearCurto() {},
+    note() {}, escondePerm() {}, avisoEnvio: () => element(), guardarPrompt() {}, pintarNome() {}, nomearCurto() {},
     pintarAnexos() {}, limparSugestoes() {}, vozSoltar() {}, pararBuscaDeArquivos() {}, soltarNavArquivos() {},
     prepararEscolhasEnvio: () => null, concluirEscolhasEnvio() {}, recuperarEnvio() {}, setDot() {},
     comecarTurno() {}, limparContinuar() {}, trabalhando() {}, podeContinuar: () => false,

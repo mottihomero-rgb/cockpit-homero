@@ -603,21 +603,24 @@ function vbFalhou(cartao, motivo) {
 /* rolagem: quem estava no fim da conversa continua no fim depois que o desenho cresce;
    quem rolou para cima não é puxado (o Chromium segura o resto com o scroll anchoring) */
 const vbRolador = (el) => el.closest && el.closest('.pane-chat, .md-corpo, .p-chat');
-const vbNoFundo = (r) => !!r && r.scrollHeight - r.scrollTop - r.clientHeight < 100;
+const vbNoFundo = (r, folga = 100) => !!r && r.scrollHeight - r.scrollTop - r.clientHeight < folga;
 
 function desenharUm(cartao) {
   const tipo = cartao.dataset.vb;
   // G3: tipo de fora (mini página) se monta sozinho; aqui só não deixa o erro dele escapar
   if (VB_EXTRAS[tipo]) return Promise.resolve().then(() => VB_EXTRAS[tipo].montar(cartao)).catch(() => false);
   const rolador = vbRolador(cartao);
-  const estavaNoFundo = vbNoFundo(rolador);
-  const fim = () => { if (estavaNoFundo && rolador) rolador.scrollTop = rolador.scrollHeight; };
   vbBotoes(cartao);
   if (cartao.classList.contains('vb-aberto')) {
     // o texto acabou com o bloco aberto (resposta cortada): não adivinha o que faltou
     vbFalhou(cartao, 'o bloco ficou sem fechar');
     return Promise.resolve(false);
   }
+  // subiu para ler enquanto o desenho carregava: fica onde está
+  let noFundo = vbNoFundo(rolador);
+  const olha = () => { noFundo = vbNoFundo(rolador, 2); };
+  if (rolador) rolador.addEventListener('scroll', olha, { passive: true });
+  const fim = () => { if (!rolador) return; rolador.removeEventListener('scroll', olha); if (noFundo) rolador.scrollTop = rolador.scrollHeight; };
   let trabalho;
   if (tipo === 'grafico') {
     const v = validarGrafico(vbFonte(cartao));

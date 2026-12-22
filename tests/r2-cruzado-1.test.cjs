@@ -179,7 +179,7 @@ test('R2-025 renderer/app.js: acaoDeMenu("quadro") avisa main.js se abriu (focus
   // conferia que a LINHA existia, não o comportamento; agora casa com o fluxo por
   // Promise/.then que espera o valor booleano de verdade antes de avisar main.js
   // (o comportamento em si tem teste próprio em tests/r3-cruzado-2.test.cjs)
-  const m = appSrc.match(/if \(a === 'quadro'\) \{[\s\S]*?window\.Quadro\.abrir\(focusPane\)\)\.then\(\(abriu\) => \{[\s\S]*?window\.api\.quadroAbriu\(!!abriu\);/);
+  const m = appSrc.match(/if \(a === 'quadro' \|\| a\.startsWith\('quadro:'\)\) \{[\s\S]*?window\.Quadro\.abrir\(P, a !== 'quadro'\)\)\.then\(\(abriu\) => \{[\s\S]*?window\.api\.quadroAbriu\(!!abriu \|\| jaNaTela\);/);
   assert.ok(m, 'acaoDeMenu não está mais confirmando pro main.js se o quadro abriu de verdade — atualizar main.js/preload.js junto');
 });
 

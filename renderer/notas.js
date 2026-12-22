@@ -59,25 +59,35 @@
   }
   function chaveDoBotao(b) {
     const { el, P } = painelDe(b);
-    if (!P) return 'p:' + ((el && el.dataset.id) || 'solto');
-    const sid = P.sessaoId || P.resumeId;
-    return sid ? 's:' + sid : 'p:' + (P.notasId || P.id);
+    return P ? chaveDe(P, P.sessaoId || P.resumeId) : 'p:' + ((el && el.dataset.id) || 'solto');
   }
+  // sem conversa própria mas depois de trocar de IA, vale a de antes: a conversa é a mesma, as notas também
+  const chaveDe = (P, sid) => { const s = sid || (P.parteAnterior && P.parteAnterior.id); return s ? 's:' + s : 'p:' + (P.notasId || P.id); };
   // notas de antes desta versão não tinham dono: ficam com a primeira conversa que abrir o popup
   function adotarSemDono() {
     let mexeu = false;
     for (const n of notas) if (!n.chat) { n.chat = chave; mexeu = true; }
     if (mexeu) agendar();
   }
-  // a conversa ganhou o id de verdade (1ª mensagem): as notas dela mudam de chave junto
-  async function sessao(P) {
+  async function mudarChave(de, para) {
+    if (de === para) return;
+    for (const n of notas) if (n.chat === de) n.chat = para;   // a cópia desta tela vai junto: gravar depois não desfaz a mudança
     try {
-      const sid = P && (P.sessaoId || P.resumeId);
-      if (!P || !P.notasId || !sid) return;
-      const de = 'p:' + P.notasId, para = 's:' + sid;
-      if (aberta() && chave === de) { for (const n of notas) if (n.chat === de) n.chat = para; chave = para; agendar(); salvarJa(); }
+      if (aberta() && chave === de) { chave = para; agendar(); salvarJa(); }
       else if (api.notasMover) await api.notasMover({ origem: ORIGEM, de, para });
     } catch { /* sem isso as notas só ficam na chave antiga, nada se perde */ }
+  }
+  // a conversa ganhou o id de verdade (1ª mensagem, ou a 1ª depois de trocar de IA): as notas dela mudam de chave junto
+  async function sessao(P, anterior) {
+    const sid = P && (P.sessaoId || P.resumeId);
+    if (!sid) return;
+    if (P.notasId) await mudarChave('p:' + P.notasId, 's:' + sid);
+    if (anterior) await mudarChave('s:' + anterior, 's:' + sid);
+  }
+  // a conversa sumiu do motor: as notas voltam para o chat (ou para a parte de antes) e seguem com a próxima
+  function soltar(P) {
+    const sid = P && (P.sessaoId || P.resumeId);
+    if (sid) return mudarChave('s:' + sid, chaveDe(P));
   }
 
   /* ---------- texto e datas ---------- */
@@ -424,5 +434,5 @@
     e.preventDefault(); e.stopPropagation(); fechar();
   }, true);
 
-  window.Notas = { abrir, fechar, alternar, aberta, sessao };
+  window.Notas = { abrir, fechar, alternar, aberta, sessao, soltar };
 })();

@@ -27,6 +27,7 @@ const PERMITIDOS = new Set([
   'cano:feito',   // 22/12: 'aquele numero ja foi feito?' (quem responde e o atenderPedido)
   'voz:estado', 'voz:celular',   // 30/11: ouvir com a voz clonada no celular
   'catalogo:estado',   // 22/12: a lista de modelos do Mac, só leitura
+  'tela:erro',   // 22/12: um erro da tela do celular vira uma linha no cockpit.log
   'config:get', 'sys:home', 'sys:pessoal', 'fs:list', 'fs:read', 'fs:buscarArquivos',
   'pane:start', 'pane:send', 'pane:respond', 'pane:perguntas', 'pane:plano', 'sessions:tempo', 'pane:settings', 'pane:steer',
   'pane:compactar', 'pane:interrupt', 'pane:stop', 'pane:approve',
@@ -881,6 +882,7 @@ function paginaSenha(errou, detalhe = '') {
 <meta name="theme-color" content="#161617" media="(prefers-color-scheme: dark)">
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
 <link rel="manifest" href="/manifest.json"><link rel="apple-touch-icon" href="/icone-180.png">
+<script>try{if(/^#(chat=|revisao$)/.test(location.hash))sessionStorage.setItem('cockpit:longe',location.hash)}catch(e){}</script>
 <title>Cockpit</title><style>
 /* As cores eram cravadas no escuro: quem usa o tema Claro tomava uma tela preta na cara e o
    app saltava para o branco logo depois. Agora a porta de entrada segue o aparelho, com a

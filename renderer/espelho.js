@@ -219,11 +219,22 @@
       for (const i of caminho || []) { el = el.children[i]; if (!el) return null; }
       return el;
     }
-    async function enviarNoPainel(P, texto, anexos) {
-      const inp = qs('.p-input', P.el);
+    async function enviarNoPainel(P, texto, anexos, depois) {
+      if (P.g6NoTerminal) return { error: 'a conversa está aberta no Terminal. Traga de volta para escrever aqui.' };
+      const inp = qs('.p-input', P.el), antes = inp ? inp.value : '';
+      // abrindo ou trocando de conta: espera, em vez de deixar a mensagem parada na caixa do Mac
+      const presa = () => P.trocando || P.carregandoHistorico || motoresTrocandoConta.has(P.engine);
+      for (let i = 0; i < 100 && presa(); i++) await new Promise(ok => setTimeout(ok, 200));
+      if (panes.get(P.id) !== P) return { error: 'este chat não está mais aberto no Mac.' };
+      if (presa()) return { error: 'a conversa ainda está abrindo. Mande de novo em instantes.' };
       if (Array.isArray(anexos) && anexos.length) await anexar(P, anexos.filter(a => typeof a === 'string'));
-      if (inp) { inp.value = String(texto || ''); inp.dispatchEvent(new Event('input', { bubbles: true })); }
-      await send(P);
+      const escrever = (t) => { inp.value = t; inp.dispatchEvent(new Event('input', { bubbles: true })); };
+      // o que ele já escreve depois desta (na caixa do celular quando ela saiu de lá, ou enquanto ela esperava aqui) volta para a caixa
+      let proxima = inp && ![antes, String(texto || '')].includes(inp.value) ? inp.value : String(depois || '');
+      const devolver = () => { if (proxima && !inp.value) { const t = proxima; proxima = ''; escrever(t); } };
+      if (inp) escrever(String(texto || ''));
+      const foi = send(P); devolver();
+      await foi; devolver();
       return { ok: true };
     }
 
@@ -276,7 +287,7 @@
       switch (c.tipo) {
         case 'ligar': ligar(); return { ok: true };
         case 'desligar': desligar(); return { ok: true };
-        case 'enviar': return P ? enviarNoPainel(P, c.texto, c.anexos) : semChat;
+        case 'enviar': return P ? enviarNoPainel(P, c.texto, c.anexos, c.depois) : semChat;
         // o cartão de erro de conta tocado no celular: quem tem as contas é o Mac
         case 'contas': { const e = await api.contasClaudeEstado(false); return { ok: true, contas: ((e && e.contas) || []).map(x => ({ id: x.id, email: x.email, ativa: x.ativa, estado: x.estado })) }; }
         case 'usarConta': return (await api.contasClaudeUsar(String(c.conta || ''))) || { ok: true };
@@ -325,7 +336,9 @@
           const A = abaDoCaminho(c.cwd || HOME, true);
           const Q = newPane({ engine: c.engine, cwd: c.cwd || A.cwd, aba: A, model: c.model, effort: c.effort, mode: c.mode, collaborationMode: c.collaborationMode });
           if (c.envio === 'entra' || c.envio === 'fila') { Q.envio = c.envio; Q.pintarEnvio(); }
-          if (c.texto || (c.anexos || []).length) await enviarNoPainel(Q, c.texto, c.anexos);
+          const foi = c.texto || (c.anexos || []).length ? await enviarNoPainel(Q, c.texto, c.anexos) : null;
+          if (foi && foi.error) { await closePane(Q.id, true); return foi; }   // o celular manda de novo e o Mac abre outro
+          if (panes.get(Q.id) !== Q) return { error: 'este chat foi fechado no Mac.' };
           return { ok: true, paneId: Q.id };
         }
         case 'abrirSessao': {
@@ -333,8 +346,8 @@
           if (!s.id || !s.engine) return { error: 'Conversa sem identificação.' };
           await openSession(s);
           const Q = [...panes.values()].find(q => q.engine === s.engine && (q.resumeId === s.id || q.sessaoId === s.id)) || focusPane;
-          if (Q && (c.texto || (c.anexos || []).length)) await enviarNoPainel(Q, c.texto, c.anexos);
-          return { ok: true, paneId: Q ? Q.id : '' };
+          const foi = Q && (c.texto || (c.anexos || []).length) ? await enviarNoPainel(Q, c.texto, c.anexos) : null;
+          return foi && foi.error ? foi : { ok: true, paneId: Q && panes.get(Q.id) === Q ? Q.id : '' };
         }
       }
       return { error: 'Pedido desconhecido.' };
@@ -363,6 +376,7 @@
     let versao = 0, emSinc = false, sincDeNovo = false, pronto = false;
     let escondidoDesde = 0, focoPendente = '', locaisPorTrocar = new Map();
     let criando = false, ultimaMeta = null;
+    let abrindo = 0, quieto = 0;   // chats daqui que o Mac ainda abre; até quando um chat do Mac nasce por trás
     const ultimoRascunhoMac = new Map(), digitouEm = new Map();
     const esperando = new Set();   // 22/12: envios sem resposta: { P, texto, anexos, bolha }
     // parar, fechar e trocar de motor nao tem quem olhe a resposta: se o cano cair, ele precisa saber
@@ -430,6 +444,8 @@
         try { closePane(P.id, true); } catch {}
       }
       // 2) abas e chats na mesma ordem do Mac
+      // enquanto ele escreve, ou enquanto o chat que ele abriu aqui não virou o do Mac, o novo nasce por trás: na frente, partia o texto em dois
+      const porTras = !!focusPane && (abrindo > 0 || Date.now() < quieto);
       criando = true;
       try {
         for (const a of meta.abas || []) {
@@ -441,7 +457,7 @@
             if (P && A && abaDe(P) !== A) { mapa.delete(mid); try { closePane(P.id, true); } catch {} P = null; }
             if (!P) {
               if (!A) A = novaAbaProjeto(a.cwd || m.cwd || HOME);
-              P = newPane({ engine: m.engine, aba: A, cwd: m.cwd || a.cwd, model: m.model, effort: m.effort, mode: m.mode, titulo: m.titulo });
+              P = newPane({ engine: m.engine, aba: A, cwd: m.cwd || a.cwd, model: m.model, effort: m.effort, mode: m.mode, titulo: m.titulo, porTras });
               P.espelho = mid;
               P.el.classList.add('espelho');
               mapa.set(mid, P);
@@ -452,7 +468,11 @@
             const ordem = a.chats.map(mid => mapa.get(mid)).filter(Boolean).map(P => P.id);
             const extras = A.ordem.filter(id => !ordem.includes(id));   // chat novo feito aqui, ainda local
             const nova = [...ordem, ...extras];
-            if (nova.join() !== A.ordem.join()) { A.ordem = nova; try { remontarEspaco(A); } catch {} }
+            if (nova.join() !== A.ordem.join() && !(porTras && extras.length)) {
+              const meio = innerWidth / 2, naTela = A === abaAtiva && A.ordem.map(id => panes.get(id)).find(q => { const c = q?.el.getBoundingClientRect(); return c && c.left <= meio && c.right > meio; });
+              A.ordem = nova; try { remontarEspaco(A); } catch {}
+              if (naTela) enquadrarChatComProximo(naTela);   // entrou um à esquerda: o que ele está vendo segue na tela
+            }
             const at = mapa.get(a.ativo); if (at && !A.ativo) A.ativo = at.id;
             try { pintarAba(A); } catch {}
           }
@@ -480,18 +500,7 @@
         const A = abaDe(P); if (A) { try { pintarAba(A); } catch {} }
         aplicarRascunho(mid, P, m.rascunho || '');
       }
-      // 4) chat criado aqui que o Mac acabou de abrir: troca o local pelo espelhado
-      for (const [mid, local] of [...locaisPorTrocar]) {
-        const P = mapa.get(mid); if (!P) continue;
-        locaisPorTrocar.delete(mid);
-        if (local?._fila) {   // o que ainda espera resposta muda de chat junto
-          P._fila = local._fila;
-          for (const it of esperando) if (it.P === local) { it.P = P; if (it.bolha) P.chat.appendChild(it.bolha); }
-        }
-        if (local && panes.get(local.id) === local) { try { closePane(local.id, true); } catch {} }
-        focoPendente = mid;
-      }
-      if (focoPendente && mapa.has(focoPendente)) { focar(mapa.get(focoPendente)); focoPendente = ''; }
+      trocarLocais();   // 4)
       // primeira vez: abre no chat que esta na frente no Mac
       if (!pronto) {
         pronto = true;
@@ -501,6 +510,30 @@
         // os chats do Mac ja estao na tela: o mobile.js repoe o anexo guardado e o envio pendente
         window.dispatchEvent(new CustomEvent('cockpit:espelho-pronto'));
       }
+    }
+    // chat criado aqui que o Mac acabou de abrir: troca o local pelo espelhado. Roda também na resposta do Mac: o desenho pode ter vindo antes dela, e sem mudança não vem outro
+    function trocarLocais() {
+      for (const [mid, local] of [...locaisPorTrocar]) {
+        const P = mapa.get(mid); if (!P) continue;
+        locaisPorTrocar.delete(mid);
+        if (local?._fila) {   // o que ainda espera resposta muda de chat junto
+          P._fila = local._fila;
+          for (const it of esperando) if (it.P === local) { it.P = P; if (it.bolha) { it.bolha.jaVista = true; P.chat.appendChild(it.bolha); } }
+          for (const el of P.chat.querySelectorAll(':scope > .msg.user[data-ek]')) darLugar(P, el);   // a de verdade pode ter chegado antes
+        }
+        const naFrente = !focusPane || focusPane === local;   // ele já foi para outro chat: não puxa de volta
+        if (local && panes.get(local.id) === local) { levarRascunho(local, P); try { closePane(local.id, true); } catch {} }
+        if (naFrente) focoPendente = mid;
+      }
+      if (focoPendente && mapa.has(focoPendente)) { focar(mapa.get(focoPendente)); focoPendente = ''; }
+    }
+    // a próxima, que ele já começou a escrever no chat daqui, vai para o do Mac sem fechar o teclado. A foto também, até a que ainda sobe (movimento.js)
+    function levarRascunho(de, para) {
+      const r = rascunhoDoChat(de), cx = qs('.p-input', de.el), digitava = document.activeElement === cx, subindo = qs('.mv-subindo', de.el);
+      de.virou = para;
+      if (r) { cx.value = ''; de.anexos = []; reporRascunho(para, r); }
+      if (subindo) qs('.pane-cmp', para.el)?.prepend(subindo);
+      if (digitava) { focar(para); qs('.p-input', para.el)?.focus({ preventScroll: true }); }
     }
     function focar(P) {
       if (!P || panes.get(P.id) !== P) return;
@@ -661,16 +694,19 @@
     // ---- mandar ----
     /* 22/12: sem conexao a mensagem sai da caixa e fica na conversa com o relogio, num balao
        provisorio, ate o do Mac chegar. Varias vao na ordem: cada chat tem a sua fila. */
+    const semCano = () => !!window.CANO && !window.CANO.ligado();
     function mostrarEsperando(it) {
       const P = it.P;
-      if (panes.get(P.id) !== P || (it.bolha && it.bolha.isConnected)) return;
+      if (panes.get(P.id) !== P) return;
+      if (it.bolha && semCano()) window.marcarEsperandoConexao?.(it.bolha);
+      if (it.bolha && it.bolha.isConnected) return;
       if (!it.bolha) {
         const d = document.createElement('div'); d.className = 'msg user ck-provisorio';
         d.innerHTML = '<div class="msg-role">Você<span class="msg-hora"></span></div><div class="msg-anx hidden"></div><div class="msg-body"></div>';
         qs('.msg-hora', d).textContent = horaCurta(Date.now());
         for (const a of it.anexos) { const cx = qs('.msg-anx', d); cx.classList.remove('hidden'); cx.appendChild(fichaAnexo(a, false, null, P)); }
         const corpo = qs('.msg-body', d); corpo.textContent = it.texto; corpo.classList.toggle('hidden', !it.texto);
-        window.marcarEsperandoConexao?.(d);
+        if (semCano()) window.marcarEsperandoConexao?.(d);
         it.bolha = d;
       }
       const vazio = qs('.pane-empty', P.chat); if (vazio && !vazio.dataset.ek) vazio.remove();
@@ -685,6 +721,7 @@
         if (it.P !== P || !it.bolha) continue;
         if (it.texto.trim() ? !dito.includes(it.texto.trim()) : !qs('.msg-anx:not(.hidden)', el)) continue;
         if (P._mvFixa === it.bolha) P._mvFixa = el;
+        el.jaVista = true;
         tirarEsperando(it);
         return;
       }
@@ -714,20 +751,23 @@
       }
       if (temAlgo && !programatico) {
         esperando.add(item);
-        if (window.CANO && !window.CANO.ligado()) mostrarEsperando(item);
+        if (!doMac(P) || semCano()) mostrarEsperando(item);   // em chat novo ela aparece na hora: o Mac pode demorar a abrir
       }
       const mandar = async () => {
         const Q = item.P, mid = Q.espelho || Q._mid;
-        if (mid) return cmd({ tipo: 'enviar', paneId: mid, texto, anexos }, pendente?.vez);
+        if (mid) return cmd({ tipo: 'enviar', paneId: mid, texto, anexos, depois: Q.espelho ? qs('.p-input', Q.el)?.value : '' }, pendente?.vez);
         const fio = Q.sessaoId || Q.resumeId;
+        abrindo++;
         const r = await cmd(fio
           ? { tipo: 'abrirSessao', s: { id: fio, engine: Q.engine, cwd: Q.cwd, file: Q.sessaoFile || '' }, texto, anexos }
           : { tipo: 'novoChat', engine: Q.engine, cwd: Q.cwd, model: Q.model, effort: Q.effort, mode: Q.mode,
             collaborationMode: Q.collaborationMode, envio: Q.envioEscolhido ? Q.envio : undefined, texto, anexos }, pendente?.vez);
+        abrindo--; quieto = Date.now() + 3000;   // a troca vem logo atrás
         if (!r || r.error) return r;
         if (!r.paneId) return { error: 'sem resposta' };
         Q._mid = r.paneId;
         locaisPorTrocar.set(r.paneId, Q);
+        trocarLocais();
         sincronizar();
         return r;
       };
@@ -828,10 +868,11 @@
       document.body.classList.remove('gaveta');
       if (ja) { focar(ja); return; }
       const limpo = { id: s.id, engine: s.engine, cwd: s.cwd, file: s.file || '', remoto: !!s.remoto, titulo: s.titulo || '' };
+      quieto = 0;   // esta ele pediu: vem para a frente
       if (Array.isArray(s.partes)) limpo.partes = s.partes.map(p => ({ engine: p.engine, id: p.id, file: p.file || '', cwd: p.cwd }));
       const r = await cmd({ tipo: 'abrirSessao', s: limpo });
       if (!r || r.error) { alert('Não consegui abrir no Mac: ' + ((r && r.error) || 'sem resposta')); return; }
-      if (r.paneId) { focoPendente = r.paneId; sincronizar(); }
+      if (r.paneId) { focoPendente = r.paneId; trocarLocais(); sincronizar(); }
     };
 
     // rascunho daqui para o Mac, enquanto ele digita
@@ -839,6 +880,7 @@
     document.addEventListener('input', (e) => {
       const t = e.target;
       if (!t || !t.matches) return;
+      if (t.matches('.p-input')) quieto = Date.now() + 3000;
       const paneEl = t.closest('.pane.espelho'); if (!paneEl) return;
       const P = painelDoEl(paneEl); if (!doMac(P)) return;
       if (t.matches('.p-input')) {
@@ -943,6 +985,7 @@
         return;
       }
       para();
+      quieto = 0;   // o chat que este botão abrir vem para a frente
       pedir(P, { tipo: 'clique', paneId: P.espelho, zona: raiz.zona, ek: raiz.el.dataset.ek, caminho: caminhoDe(alvo, raiz.el) });
     }, true);
 
@@ -980,7 +1023,7 @@
           if (acao === 'desfazer' && d.n && !confirm('Desfazer no Mac ' + (d.n === 1 ? '1 edição' : d.n + ' edições') + ' de código?')) return;
           const r = await fim(acao);
           if (r && r.msg) avisoTemp(P, r.msg);
-          if (r && r.paneId) { focoPendente = r.paneId; sincronizar(); }
+          if (r && r.paneId) { focoPendente = r.paneId; trocarLocais(); sincronizar(); }
         } }));
       }
       if ((n = no('.bt-exportar'))) {

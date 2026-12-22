@@ -203,7 +203,7 @@ process.on('uncaughtException', (e) => {
   try { anota('ERRO NAO TRATADO no main:', e); } catch {}
   try {
     if (win && !win.isDestroyed()) {
-      enviarATodas('app:erro', { texto: 'Um erro interno aconteceu, mas o Cockpit continua aberto: ' + (e && e.message || e) });
+      enviarATodas('app:erro', { texto: 'Um erro interno aconteceu, mas o Cockpit continua aberto.' });   // o detalhe está no cockpit.log
     }
   } catch {}
 });
@@ -216,11 +216,16 @@ let win = null;
    Janela principal = `win` (a de sempre, dona do config.json e do que roda sozinho). Janelas extras
    (Dock > Nova janela, ou arrastar um chat/aba para fora) nascem com ?j=N: la os ids de chat e
    terminal ganham o prefixo "jN_" (j2_p1, j2_t1), e e por esse prefixo que o main sabe QUAL janela
-   recebe cada evento. Extra NAO grava o config (so guarda o proprio estado na memoria, para o
-   ⌘R devolver as abas dela): quem manda no config.json continua sendo so a principal. */
+   recebe cada evento. As abas das extras moram no janelas.json: fechou a principal no X (ou o Mac
+   reiniciou), elas voltam junto. Das preferencias, a extra grava so o que ELA mudou, e as outras
+   janelas passam a usar na hora (janelas.js). */
+const janelas = require('./janelas');
+const falaPerdida = require('./fala-perdida'), { linhaComoFala } = falaPerdida;
+const JANELAS_PATH = () => path.join(app.getPath('userData'), 'janelas.json');
 const janelasExtras = new Map();        // n -> BrowserWindow
 const estadoDaJanela = new Map();       // webContents.id -> { abas, abaAberta }
-let proximaJanela = 2;
+const prefsDaJanela = new Map();        // webContents.id da extra -> retrato das preferencias que ela tem agora
+let proximaJanela = 2, fechandoTudo = false, janelasNoDisco = '';
 const janelaViva = (w) => !!(w && !w.isDestroyed());
 function todasAsJanelas() { return [win, ...janelasExtras.values()].filter(janelaViva); }
 function janelaDoId(id) {
@@ -243,7 +248,45 @@ function mostrarJanelaDoChat(paneId, acao) {
   w.show(); w.focus();
   w.webContents.send('menu', acao);
 }
-const ehJanelaExtra = (e) => !!(e && e.sender && janelaViva(win) && e.sender !== win.webContents);
+const ehJanelaExtra = (e) => !!(e && e.sender) && [...janelasExtras.values()].some((w) => janelaViva(w) && w.webContents === e.sender);
+const lerJanelas = () => { try { return janelas.ler(fs.readFileSync(JANELAS_PATH(), 'utf8')); } catch { return []; } };
+function guardarJanelas() {
+  if (fechandoTudo) return;   // a principal já fechou: vale a lista de quando ela fechou
+  const txt = janelas.texto([...janelasExtras].filter(([, w]) => janelaViva(w))
+    .map(([n, w]) => ({ n, limites: w.getNormalBounds(), ...estadoDaJanela.get(w.webContents.id) })));
+  if (txt !== janelasNoDisco && gravarSeguro(JANELAS_PATH(), txt)) janelasNoDisco = txt;
+}
+function voltarJanelas() {
+  for (const j of lerJanelas()) if (!janelasExtras.has(j.n)) criarJanelaExtra(j, j);
+  if (janelasExtras.size) guardarJanelas();
+}
+/* A extra mandou o config dela: entra no disco e nas outras janelas so o que mudou NELA. A principal, avisada, grava
+   o arquivo inteiro logo depois (e quem segura as abas), entao um retrato antigo dela nao desfaz a mudanca. */
+function somarPrefs(quem, c) {
+  const antes = prefsDaJanela.get(quem.id), agora = janelas.retrato(c, CHAVES_DO_MAIN), m = antes && janelas.mudou(antes, agora);
+  if (!m) return { ok: true };
+  const d = loadConfig();
+  for (const k of m.tira) delete d[k];
+  if (Object.keys(d).length && saveConfig(Object.assign(d, m.poe)) < 0) return { ok: false, error: 'Não consegui salvar no disco.' };
+  prefsDaJanela.set(quem.id, agora);
+  if (m.poe.tema) aplicarAparenciaNativa(m.poe.tema);
+  for (const w of todasAsJanelas()) {
+    const id = w.webContents.id, dela = prefsDaJanela.get(id);
+    if (id === quem.id) continue;
+    if (dela) prefsDaJanela.set(id, janelas.juntar(dela, m));
+    w.webContents.send('config:mudou', m);
+  }
+  return { ok: true };
+}
+// a principal gravou: o que mudou nela vale na hora nas extras
+function avisarExtras(cfg) {
+  if (!janelasExtras.size) return;
+  const agora = janelas.retrato(cfg, CHAVES_DO_MAIN);
+  for (const w of janelasExtras.values()) {
+    const antes = janelaViva(w) && prefsDaJanela.get(w.webContents.id), m = antes && janelas.mudou(antes, agora);
+    if (m) { prefsDaJanela.set(w.webContents.id, agora); w.webContents.send('config:mudou', m); }
+  }
+}
 const HANDLERS = {};                    // os mesmos comandos, tambem servidos pelo Wi-Fi
 /* A tela chama o DeepSeek/MiMo/Muse de "engine" próprio (logo, conta, limite), mas por baixo é o
    Claude Code: aqui, na porta de entrada, o pedido vira engine 'claude' + provedor. Só os canais
@@ -404,9 +447,10 @@ function abrirLimpoSeEncerrou() {
     fs.unlinkSync(MARCA_ABRIR_LIMPO());
     const cfg = loadConfig();
     const tinha = listaDeAbas(cfg).length;
-    if (!tinha) return false;
     // 22/12: encerrou para entrar a versao nova: as abas voltam, como no X
-    if (pacoteMudou()) { anota('versao nova: abri com as ' + tinha + ' abas de antes'); return false; }
+    if (pacoteMudou()) { if (tinha) anota('versao nova: abri com as ' + tinha + ' abas de antes'); return false; }
+    try { fs.unlinkSync(JANELAS_PATH()); } catch {}   // as janelas extras que estavam abertas (se tinha)
+    if (!tinha) return false;
     cfg.abas = []; cfg.abaAberta = 0;
     // `fechou`: foi ele quem mandou encerrar, entao esta gravacao pode diminuir a lista de abas
     // (e o retrato de antes fica em config.json.anterior, como em qualquer aba fechada)
@@ -442,7 +486,8 @@ function emit(paneId, kind, data) {
   if (kind === 'engine-down') ultimoContexto.delete(paneId);
   if (kind === 'turn-end' || kind === 'engine-down') {
     for (const [k, a] of pendingApprovals) {
-      const continua = a && (a.kind === 'async' || a.kind === 'elicitation' || a.kind === 'input' && a.isBlocking === false);
+      // `ajudante`: quem espera a resposta é um agente em segundo plano, que segue trabalhando depois do fim da resposta principal
+      const continua = a && (a.ajudante || a.kind === 'async' || a.kind === 'elicitation' || a.kind === 'input' && a.isBlocking === false);
       if (a && a.paneId === paneId && (kind === 'engine-down' || !continua)) pendingApprovals.delete(k);
     }
   }
@@ -661,9 +706,11 @@ function conexaoCodex(destino) {
 function limparPaineisCodex(destino, avisar = true) {
   for (const [paneId, d] of codexPaneDest) {
     if (d !== destino) continue;
-    if (avisar) emit(paneId, 'engine-down', {});
+    // com função, é troca de conta: o chat parado fica sabendo sem recado na conversa (a próxima mensagem continua dela)
+    const daTroca = typeof avisar === 'function';
     // g3-debate — sem aviso (troca de conta) o debate precisa saber, senao a fala esperava o prazo inteiro
-    else if (debateListeners.has(paneId)) emit(paneId, 'engine-down', { deProposito: true, tipo: 'proposito' });
+    if (avisar !== true && debateListeners.has(paneId)) emit(paneId, 'engine-down', { deProposito: true, tipo: 'proposito' });
+    else if (daTroca ? avisar(paneId) : avisar) emit(paneId, 'engine-down', daTroca && !codex.paneTurn.has(paneId) ? { calado: true } : {});
     const tid = codex.paneToThread.get(paneId);
     if (tid) codex.threadToPane.delete(tid);
     codex.paneToThread.delete(paneId);
@@ -1570,9 +1617,7 @@ function claudeStart(paneId, opts) {
   // levando junto todas as abas e todos os chats. Este ouvinte e o que impede isso.
   proc.stdin.on('error', (e) => {
     anota('stdin do claude caiu:', e && e.message);
-    if (claudePanes.get(paneId) !== st) return;
-    claudePanes.delete(paneId);
-    if (!st.parandoDeProposito) emit(paneId, 'engine-down', {});
+    quedaDoClaude(paneId, st);
   });
   // handshake que liga o canal de permissao (e devolve a lista de skills)
   try { proc.stdin.write(JSON.stringify({ type: 'control_request', request_id: 'init-' + paneId, request: { subtype: 'initialize', hooks: {} } }) + '\n'); } catch {}
@@ -1590,12 +1635,14 @@ function claudeStart(paneId, opts) {
     // conversa nao existe mais. Em toda outra queda (limite de uso, internet, ssh) o id
     // continua valendo e a proxima mensagem TEM de voltar para ela.
     if (st.erro && /No conversation found with session ID/i.test(st.erro)) emit(paneId, 'sessao-sumiu', {});
+    else guardarFalasPerdidas(paneId, st);
     emit(paneId, 'engine-down', {});
   });
   proc.on('error', (e) => {
     const meu = claudePanes.get(paneId) === st;
     if (!meu || st.parandoDeProposito) return;
     if (meu) claudePanes.delete(paneId);
+    guardarFalasPerdidas(paneId, st);
     emit(paneId, 'note', { text: 'Erro: ' + e.message, error: true });
     // o 'close' que vem em seguida sai calado (a guarda ve que o registro ja nao e deste
     // processo), entao o aviso que DESTRAVA a tela precisa sair daqui: sem ele o chat fica
@@ -1605,9 +1652,67 @@ function claudeStart(paneId, opts) {
   return true;
 }
 
+/* 22/12: escrever num Claude que acabou de morrer dava só "A conexão caiu", sem o motivo. Quem sabe o
+   motivo é o 'close' do processo, que chega logo atrás com a última frase que ele escreveu: apagar o
+   registro aqui calava o 'close'. Agora ele cuida da queda; se em 2 s não vier, vale o aviso simples. */
+const ESPERA_DO_MOTIVO_MS = 2000;
+function quedaDoClaude(paneId, st) {
+  if (claudePanes.get(paneId) !== st || st.caindo) return;
+  st.caindo = setTimeout(() => {
+    if (claudePanes.get(paneId) !== st) return;
+    claudePanes.delete(paneId);
+    if (st.parandoDeProposito) return;
+    guardarFalasPerdidas(paneId, st);
+    emit(paneId, 'engine-down', {});
+  }, ESPERA_DO_MOTIVO_MS);
+}
+
+/* 22/12: a mensagem mandada no instante em que ele morre fica na tela como entregue, mas não chegou. Ela espera
+   aqui e vai na frente da próxima, se a conversa gravada mostrar que não chegou mesmo (fala-perdida.js). */
+const falasPerdidas = new Map();   // conversa -> { paneId, em, falas }
+const sessaoDoClaude = (st) => st.sessionId || (st.opts.fork ? '' : st.opts.resumeId) || '';
+// pela conversa, e não pelo número do chat: no time, religar troca o número. Lá ele começa pela pessoa (ana~m1), e a perdida de uma não sai na fala de outra
+const chaveDaPerdida = (paneId, st) => sessaoDoClaude(st) && (/^.+?~|$/.exec(String(paneId))[0] + sessaoDoClaude(st));
+function conversaGravada(paneId, sessao) {   // onde está e quanto tem; {} = sem como conferir
+  const cwd = claudeCwd.get(paneId) || HOME;
+  if (!sessao || ehRemoto(cwd)) return {};
+  const arq = path.join(CLAUDE_PROJ, encodeCwd(cwd), sessao + '.jsonl');
+  try { return { arq, total: fs.statSync(arq).size }; } catch { return {}; }
+}
+const mandouParaClaude = (paneId, st, content, meio) => falaPerdida.mandou(st, content, meio, conversaGravada(paneId, sessaoDoClaude(st)).total);
+function guardarFalasPerdidas(paneId, st) {
+  const falas = falaPerdida.semResposta(st), chave = chaveDaPerdida(paneId, st);
+  if (!falas.length || !chave) return;
+  const antes = falasPerdidas.get(chave);   // a que ainda esperava a próxima (depois dela só foi um comando)
+  falasPerdidas.delete(chave);
+  falasPerdidas.set(chave, { paneId, em: Date.now(), falas: [...(antes ? antes.falas : []), ...falas] });
+  if (falasPerdidas.size > 20) falasPerdidas.delete(falasPerdidas.keys().next().value);   // conversa que ficou sem próxima mensagem
+}
+const PERDIDA_NOUTRO_CHAT_MS = 3600000;   // aberta de novo dias depois, ele já não espera por ela (nem a vê na tela)
+function comAsPerdidas(paneId, content) {
+  const st = claudePanes.get(paneId), p = st && falasPerdidas.get(chaveDaPerdida(paneId, st));
+  if (!p || (p.paneId !== paneId && Date.now() - p.em > PERDIDA_NOUTRO_CHAT_MS)) return content;
+  // lê desde que a primeira saiu: numa resposta longa passam muitos MB depois dela
+  const { arq, total } = conversaGravada(paneId, sessaoDoClaude(st)), desde = Math.min(...p.falas.map((f) => f.de || 0));
+  const gravado = arq ? tailRead(arq, total >= desde ? total - desde : total) : null;
+  const igual = JSON.stringify(content);   // ele mesmo mandou de novo: vai uma vez só
+  const faltam = p.falas.filter((f) => JSON.stringify(f.content) !== igual && falaPerdida.faltou(f, gravado));
+  if (faltam.length) anota('mensagem que não tinha chegado vai junto com a de agora:', paneId, faltam.length);
+  return falaPerdida.juntar(faltam, content);
+}
+
 function descartarPendenciasClaude(paneId) {
   for (const [key, a] of pendingApprovals) {
     if (a.paneId === paneId && /^claude(?:-|$)/.test(a.kind)) pendingApprovals.delete(key);
+  }
+}
+/* 22/12: o Claude retirou um pedido que tinha feito (parou o ajudante, ou a resposta já não serve).
+   O cartão sai da tela: responder a ele não chegaria a ninguém. */
+function pedidoRetiradoClaude(paneId, reqId) {
+  for (const [key, a] of [...pendingApprovals]) {
+    if (!a || a.paneId !== paneId || a.reqId !== reqId || !/^claude(?:-|$)/.test(a.kind)) continue;
+    pendingApprovals.delete(key);
+    emit(paneId, a.kind === 'claude-perguntas' ? 'question-resolved' : 'pedido-respondido', { key });
   }
 }
 function pedidoClaudeAtual(a) {
@@ -1648,8 +1753,8 @@ function escreverClaude(paneId, obj) {
   if (!st || !st.proc || !st.proc.stdin || st.proc.stdin.destroyed || !st.proc.stdin.writable) {
     // Nao basta devolver false: sem o 'engine-down' a tela mantem "ja esta ligado" e o envio
     // seguinte pula o religar. O chat repetia "manda de novo que ele religa" para sempre.
-    if (st && claudePanes.get(paneId) === st) claudePanes.delete(paneId);
-    if (!st || !st.parandoDeProposito) emit(paneId, 'engine-down', {});
+    if (st) quedaDoClaude(paneId, st);
+    else if (!paneStarts.has(paneId)) emit(paneId, 'engine-down', {});   // Parar com ele ainda ligando: nada caiu
     return false;
   }
   try {
@@ -1657,8 +1762,7 @@ function escreverClaude(paneId, obj) {
     return true;
   } catch (e) {
     anota('nao consegui falar com o claude:', e && e.message);
-    if (claudePanes.get(paneId) === st) claudePanes.delete(paneId);
-    emit(paneId, 'engine-down', {});
+    quedaDoClaude(paneId, st);
     return false;
   }
 }
@@ -1709,6 +1813,7 @@ function claudeMessage(paneId, m) {
 
   if (m.type === 'control_response' && g6RespostaDeControle(paneId, m)) return;   // g6-automacao (diagnóstico dos conectores)
   if (m.type === 'control_response') return;
+  if (m.type === 'control_cancel_request') { pedidoRetiradoClaude(paneId, m.request_id); return; }
   if (m.type === 'control_request' && m.request && m.request.subtype === 'can_use_tool') {
     const atual = claudePanes.get(paneId);
     const key = 'cl_' + paneId + '_' + (atual ? atual.geracao : 'encerrado') + '_' + m.request_id;
@@ -1763,8 +1868,9 @@ function claudeMessage(paneId, m) {
     const trocaModo = podeSempre && sugestoes.find(s => s.type === 'setMode' && typeof s.mode === 'string');
     const modoDaTela = trocaModo && Object.keys(CLAUDE_MODE).find(k => CLAUDE_MODE[k] === trocaModo.mode);
     if (modoDaTela) dadosEvento.sempreModo = modoDaTela;
+    if (m.request.agent_id) dadosEvento.ajudante = true;   // o cartão fica quando a resposta principal termina
     // evento guardado igual ao emit: e o que 'pane:estado' devolve pro celular reconectar sem perder a tarja
-    pendingApprovals.set(key, { kind: 'claude', paneId, processo: claudePanes.get(paneId), reqId: m.request_id, input: m.request.input, sugestoes: podeSempre ? sugestoes : null, evento: { tipo: 'approval', dados: dadosEvento } });
+    pendingApprovals.set(key, { kind: 'claude', paneId, ajudante: !!m.request.agent_id, processo: claudePanes.get(paneId), reqId: m.request_id, input: m.request.input, sugestoes: podeSempre ? sugestoes : null, evento: { tipo: 'approval', dados: dadosEvento } });
     emit(paneId, 'approval', dadosEvento);
     return;
   }
@@ -1773,7 +1879,7 @@ function claudeMessage(paneId, m) {
     if (ev.type === 'message_start' && !m.parent_tool_use_id) {
       somConclusao.evento(paneId, 'turn-activity');
       const st = claudePanes.get(paneId);
-      if (st) { if (!st.rodando) st.desde = Date.now(); st.rodando = true; cancelarSono(paneId); }   // vale também para o turno que ele começa sozinho
+      if (st) { if (!st.rodando) st.desde = Date.now(); st.rodando = true; cancelarSono(paneId); falaPerdida.respondendo(st); }   // vale também para o turno que ele começa sozinho
     }
     if (ev.type === 'message_start' && ev.message && ev.message.id) streamMsgId.set(paneId, ev.message.id);
     if (ev.type === 'content_block_delta') {
@@ -1936,7 +2042,7 @@ function claudeMessage(paneId, m) {
     const entradaDoTurno = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0);
     const saidaDoTurno = u.output_tokens || 0;
     if (entradaDoTurno || saidaDoTurno) emit(paneId, 'turno-uso', { entrada: entradaDoTurno, saida: saidaDoTurno });
-    if (st) { st.rodando = false; agendarSono(paneId); }   // acabou: some do aviso de fechar
+    if (st) { st.rodando = false; falaPerdida.terminou(st); agendarSono(paneId); }   // acabou: some do aviso de fechar
     emit(paneId, 'turn-end', { turnId: st && st.somTurno,
       resultado: !m.is_error && (m.is_error === false || m.subtype === 'success') ? 'sucesso' : 'erro' });
     if (st && st.trocaConta) {
@@ -3208,7 +3314,7 @@ function textoLegivel(file) {
     if (!linha || linha[0] !== '{') continue;
     let t = '';
     try {
-      const d = JSON.parse(linha);
+      const d = linhaComoFala(JSON.parse(linha));
       /* 3a alternativa (leva 12.5): a transcrição do ACP é {role, text} solto. Sem esta linha
          a conversa do ACP indexava VAZIA — e o índice guarda o vazio em cache, então ela nunca
          mais seria achada pela busca, mesmo depois de arrumar. */
@@ -3488,7 +3594,7 @@ async function claudeHistory(file, maxFalas, maxTools) {
   const msgs = [];
   await varrerLinhasSessao(file, (line) => {
     if (!line.startsWith('{')) return;
-    let d; try { d = JSON.parse(line); } catch { return; }
+    let d; try { d = linhaComoFala(JSON.parse(line)); } catch { return; }
     // isMeta marca o que o proprio Claude Code escreveu se passando por usuario: prompt de
     // subagente, texto de skill, aviso de imagem colada. Nada disso e conversa.
     if (d.isMeta) return;
@@ -3497,7 +3603,7 @@ async function claudeHistory(file, maxFalas, maxTools) {
       const c = d.message.content;
       let t = typeof c === 'string' ? c : Array.isArray(c) ? c.filter(x => x && x.type === 'text').map(x => x.text).join('\n') : '';
       t = semResumoDaSessao(tiraBlocos(t));
-      if (t && !ehTecnico(t)) msgs.push(falaComAnexos(t, d.timestamp));
+      if (t && !ehTecnico(t)) for (const x of falaPerdida.separar(t)) msgs.push(falaComAnexos(x, d.timestamp));
     } else if (d.type === 'assistant' && d.message) {
       const c = d.message.content || [];
       // erro de conta gravado pelo Claude (fala <synthetic>): o mesmo cartão do ao vivo, nunca resposta em inglês
@@ -3970,14 +4076,14 @@ function claudeHistoryTexto(data, maxFalas, maxTools) {
   const msgs = [];
   for (const line of String(data || '').split('\n')) {
     if (!line.startsWith('{')) continue;
-    let d; try { d = JSON.parse(line); } catch { continue; }
+    let d; try { d = linhaComoFala(JSON.parse(line)); } catch { continue; }
     if (d.isMeta) continue;
     if (d.isCompactSummary) { msgs.push({ role: 'compactou' }); continue; }
     if (d.type === 'user' && d.message) {
       const c = d.message.content;
       let t = typeof c === 'string' ? c : Array.isArray(c) ? c.filter(x => x && x.type === 'text').map(x => x.text).join('\n') : '';
       t = semResumoDaSessao(tiraBlocos(t));
-      if (t && !ehTecnico(t)) msgs.push(falaComAnexos(t, d.timestamp));
+      if (t && !ehTecnico(t)) for (const x of falaPerdida.separar(t)) msgs.push(falaComAnexos(x, d.timestamp));
     } else if (d.type === 'assistant' && d.message) {
       const c = d.message.content || [];
       // erro de conta gravado pelo Claude (fala <synthetic>): o mesmo cartão do ao vivo, nunca resposta em inglês
@@ -5480,8 +5586,9 @@ handle('codex:reiniciar', async (_e) => {
   /* pedido de permissao do processo VELHO: o rpcId dele nao existe no novo, e responder depois
      so' devolveria erro. Some junto com o processo. */
   for (const [k, a] of pendingApprovals) if (a && a.destino === 'local') pendingApprovals.delete(k);
-  // painel que vivia no processo velho perde a thread: a proxima mensagem abre outra
-  limparPaineisCodex('local', false);
+  /* painel que vivia no processo velho perde a thread: a proxima mensagem abre outra. A janela que trocou a conta
+     ja desligou os paineis dela; os das OUTRAS janelas, e quem ainda estava no meio de uma resposta, so ficam sabendo por aqui. */
+  limparPaineisCodex('local', (paneId) => { const w = janelaDoId(paneId); return !!(w && _e && _e.sender && (w.webContents !== _e.sender || codex.paneTurn.has(paneId))); });
   if (!p) return { ok: true };
   /* O 'close' registrado no codexStart nao confere se quem caiu ainda e' o processo atual: se
      ele disparasse depois de o Codex NOVO ja estar de pe, apagaria o processo novo e o chat
@@ -5721,7 +5828,11 @@ function vigiarPedidoDoQuadro() {
       anota('quadro NAO abriu a pedido do Claude (sem painel em foco por 5 min) — pedido descartado', pedido);
       return;
     }
-    win.webContents.send('menu', 'quadro');
+    /* o pedido traz a conversa que desenhou: o quadro abre no chat dela, na janela em que ela esta.
+       Pedido sem conversa conhecida: vale o chat em foco, como sempre foi. */
+    const dono = donoDoFio.get(fs.readFileSync(pedido, 'utf8').trim());
+    const w = dono && paneVivo(dono.paneId) && !/^w/.test(dono.paneId) ? janelaDoId(dono.paneId) : null;
+    if (w) w.webContents.send('menu', 'quadro:' + dono.paneId); else win.webContents.send('menu', 'quadro');
   } catch {}
   }, 1500);
 }
@@ -6067,6 +6178,8 @@ function ligarMenuELinks(w) {
 function createWindow() {
   if (!saindoDoApp) somConclusao.reabrir();
   janelaJaAbriu = true;
+  for (const w of [...janelasExtras.values()]) w.destroy();   // sobra da vez passada, se ainda estava fechando
+  fechandoTudo = false;
   // antes da janela nascer: assim o prefers-color-scheme da pagina ja chega certo no 1o quadro
   try { aplicarAparenciaNativa(loadConfig().tema); } catch {}
   win = new BrowserWindow({
@@ -6103,6 +6216,7 @@ function createWindow() {
   // ⌘R: a tela nova ainda nao ouve, e nao tem como fechar terminal que ja ficou pra tras (pty orfao)
   win.webContents.on('did-start-loading', () => { subirGeracaoDaTela(win); inboxOuvinte = false; for (const id of [...terms.keys()]) if (janelaDoId(id) === win) termMatar(id); });
   win.webContents.on('did-finish-load', () => { inboxVistos.clear(); });      // e o que sobrou volta a ser anunciado quando ela avisar
+  win.webContents.once('did-finish-load', voltarJanelas);
 
   ligarMenuELinks(win);
   /* Fechar a janela mata na hora TODOS os agentes, sem perguntar: quem estava no meio de uma
@@ -6129,7 +6243,11 @@ function createWindow() {
   });
   win.on('closed', () => {
     win = null;
-    for (const w of [...janelasExtras.values()]) { w._pronta = true; try { w.destroy(); } catch {} }
+    guardarJanelas(); fechandoTudo = true;   // elas fecham junto, mas voltam com a principal
+    for (const w of [...janelasExtras.values()]) {   // close, e não destroy: antes de ir, a tela delas guarda o que esperava na fila
+      w._pronta = true; try { w.close(); } catch {}
+      setTimeout(() => { if (!w.isDestroyed()) w.destroy(); }, 1500);
+    }
     shutdown();
   });
 }
@@ -6155,13 +6273,17 @@ function agentesDaJanela(n) {
   try { for (const id of codex.paneTurn.keys()) if (String(id).startsWith(pref)) q++; } catch {}
   return q;
 }
-function criarJanelaExtra(inicial) {
+// `volta`: a janela que estava aberta antes, no mesmo lugar, com o mesmo numero (o rascunho dela e guardado por numero) e sem tomar a frente
+function criarJanelaExtra(inicial, volta) {
   if (!janelaViva(win)) return null;
-  const n = proximaJanela++;
+  while (janelasExtras.has(proximaJanela)) proximaJanela++;
+  const n = volta ? volta.n : proximaJanela++;
   const ref = (BrowserWindow.getFocusedWindow() && todasAsJanelas().includes(BrowserWindow.getFocusedWindow())) ? BrowserWindow.getFocusedWindow() : win;
   const b = ref.getBounds();
+  const lugar = volta && janelas.cabe(volta.limites, require('electron').screen.getAllDisplays().map((t) => t.workArea)) ? volta.limites
+    : { width: Math.min(b.width, 1400), height: Math.min(b.height, 900), x: b.x + 36, y: b.y + 36 };
   const w = new BrowserWindow({
-    width: Math.min(b.width, 1400), height: Math.min(b.height, 900), x: b.x + 36, y: b.y + 36,
+    ...lugar, show: !volta,
     minWidth: 900, minHeight: 560, backgroundColor: fundoDaJanela(),
     titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 19, y: 13 },
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, spellcheck: false, webviewTag: true },
@@ -6169,6 +6291,7 @@ function criarJanelaExtra(inicial) {
   const wcId = w.webContents.id;
   janelasExtras.set(n, w);
   estadoDaJanela.set(wcId, inicial && typeof inicial === 'object' ? { abas: inicial.abas || [], abaAberta: inicial.abaAberta || 0 } : { abas: [], abaAberta: 0 });
+  if (volta) w.once('ready-to-show', () => { if (w.isDestroyed()) return; w.showInactive(); if (janelaViva(win)) win.moveTop(); }); else guardarJanelas();
   ligarNavegadorInterno(w);
   ligarMenuELinks(w);
   w.loadFile(path.join(pastaDaTela(), 'index.html'), { query: { j: String(n) } });
@@ -6195,7 +6318,10 @@ function criarJanelaExtra(inicial) {
     try { w.webContents.send('janela:encerrar'); } catch {}
     setTimeout(() => { w._pronta = true; if (!w.isDestroyed()) w.close(); }, 4000);
   });
-  w.on('closed', () => { janelasExtras.delete(n); estadoDaJanela.delete(wcId); });
+  w.on('closed', () => {
+    janelasExtras.delete(n); estadoDaJanela.delete(wcId); prefsDaJanela.delete(wcId);
+    if (!saindoDoApp) guardarJanelas();   // ele fechou so esta: ela nao volta
+  });
   return w;
 }
 handle('janela:nova', (e, payload) => {
@@ -6263,6 +6389,7 @@ handle('config:get', (_e) => {
   // espelho (16/11): o celular fica sabendo que este Mac espelha os chats sem pedir nada a mais
   if (_e && _e.remoto) d.espelhoDoMac = true;
   corrigirPastasSumidas(d);
+  if (ehJanelaExtra(_e)) prefsDaJanela.set(_e.sender.id, janelas.retrato(d));
   return d;
 });
 /* 26/09: recupera somente a mudança conhecida de ~/Desktop/Projetos-claude para ~/Projetos.
@@ -6303,9 +6430,9 @@ handle('config:set', (_e, c, origem) => {
      tem de estar AQUI: uma aba velha do Safari em cache continuava conseguindo gravar.
      Responde "ok" e nao grava nada. */
   if (souRemoto(_e)) return true;
-  if (ehJanelaExtra(_e)) {   // janela extra: guarda as abas dela na memoria, sem tocar no config.json
-    if (c && Array.isArray(c.abas)) estadoDaJanela.set(_e.sender.id, { abas: c.abas, abaAberta: c.abaAberta || 0 });
-    return true;
+  if (ehJanelaExtra(_e)) {   // janela extra: as abas dela vao para o janelas.json; do resto, so o que ela mudou
+    if (c && Array.isArray(c.abas)) { estadoDaJanela.set(_e.sender.id, { abas: c.abas, abaAberta: c.abaAberta || 0 }); guardarJanelas(); }
+    return somarPrefs(_e.sender, c);
   }
   const novo = (c && typeof c === 'object') ? { ...c } : {};
   const donas = lerChavesDoMain();
@@ -6319,6 +6446,7 @@ handle('config:set', (_e, c, origem) => {
   if (devolvidas < 0) return { ok: false, error: 'Não consegui salvar as abas e preferências no disco. O arquivo anterior foi preservado.' };
   // a Aparencia escolhida nos Ajustes vale tambem para o que e nativo (so troca se mudou)
   aplicarAparenciaNativa(novo.tema);
+  avisarExtras(novo);
   return { ok: true, abasDevolvidas: devolvidas };
 });
 handle('sys:home', () => HOME);
@@ -6688,15 +6816,18 @@ handle('config:claude', () => {
    precisar de sintaxe de link) — inclusive um .command criado por conteudo externo malicioso.
    Tipo que roda codigo (extensao conhecida OU bit de execucao ligado) pergunta antes de abrir;
    o resto (imagem, pdf, pasta, doc) continua abrindo direto, sem fricção nova. */
-const EXTENSOES_EXECUTAVEIS = new Set(['.command', '.app', '.pkg', '.scpt', '.workflow', '.applescript']);
+function rodaAoAbrir(p) {
+  try { p = fs.realpathSync(p); } catch {}   // atalho: vale o arquivo para onde ele aponta, não o nome que ele tem
+  const { decidirAbertura, extensaoDe, ehOfficeAntigoOuMacro, EXT_REVELAR } = require('./abrir-seguro');
+  let st = null;
+  try { st = fs.statSync(p); } catch {}
+  if (st && st.isDirectory()) return decidirAbertura(p, { pasta: true, pacote: fs.existsSync(path.join(p, 'Contents', 'MacOS')) }) === 'revelar';
+  if (ehOfficeAntigoOuMacro(p)) return false;   // o proprio Word/Excel pergunta da macro
+  if (EXT_REVELAR.has(extensaoDe(p))) return true;
+  return !!(st && st.mode & 0o111) && decidirAbertura(p, { executavel: true }) === 'revelar';   // foto e PDF de pen drive vem com o bit ligado e nao rodam nada
+}
 async function abrirComCuidado(p) {
-  let roda = false;
-  try {
-    const ext = path.extname(String(p || '')).toLowerCase();
-    roda = EXTENSOES_EXECUTAVEIS.has(ext);
-    if (!roda) { try { roda = !!(fs.statSync(p).mode & 0o111); } catch {} }
-  } catch {}
-  if (roda) {
+  if (rodaAoAbrir(String(p || ''))) {
     // R2-043: dialogo em try PROPRIO — antes, se ele falhasse (janela fechando no meio),
     // caia no catch de fora e abria o arquivo perigoso direto, sem aviso nenhum.
     try {
@@ -6704,7 +6835,7 @@ async function abrirComCuidado(p) {
         type: 'warning',
         buttons: ['Cancelar', 'Abrir mesmo assim'],
         defaultId: 0, cancelId: 0,
-        message: 'Este arquivo roda código quando aberto.',
+        message: 'Este arquivo pode rodar um programa ao abrir.',
         detail: p,
       });
       if (r.response !== 1) return '';
@@ -6712,6 +6843,7 @@ async function abrirComCuidado(p) {
   }
   return shell.openPath(p);
 }
+handle('tela:erro', (_e, t) => { anota('erro na tela' + (souRemoto(_e) ? ' (celular)' : '') + ':', String(t || '').replace(/\s*[\r\n\u2028\u2029]+\s*/g, ' | ').slice(0, 600)); return true; });
 handle('shell:open', (_e, p) => abrirComCuidado(p));
 handle('shell:link', (_e, url) => {
   if (/^https?:\/\//i.test(url)) return abrirLinkExterno(url);
@@ -7371,12 +7503,15 @@ handle('pane:send', async (_e, data) => {
     modoDaVezClaudeG4(paneId, data.planejar === true);   // g4-seguranca: "Planejar primeiro" só nesta mensagem
     // No Mac a interface continua usando o texto com a lista de caminhos; na VPS a foto vai
     // embutida em base64 (R2-013), porque o processo remoto nao enxerga o disco do Mac.
-    const content = claudeAttachmentContent(text, attachments, ehRemoto(claudeCwd.get(paneId)));
+    const daVez = claudeAttachmentContent(text, attachments, ehRemoto(claudeCwd.get(paneId)));
+    const comando = /^\s*\//.test(String(text || ''));   // comando da barra só vale sozinho (a perdida espera a próxima), e o Claude não grava o texto dele
+    const content = comando ? daVez : comAsPerdidas(paneId, daVez);
     const foi = escreverClaude(paneId, { type: 'user', message: { role: 'user', content } });
     // marca que este painel esta no meio de um turno: e isso que o aviso de fechar a janela le
     if (foi) {
       const st = claudePanes.get(paneId);
       if (st) {
+        if (!comando) { falasPerdidas.delete(chaveDaPerdida(paneId, st)); mandouParaClaude(paneId, st, content); }
         if (!st.rodando) st.desde = Date.now();   // começo do turno: a tela que volta mostra o tempo certo
         st.rodando = true; st.interrompido = false; st.somTurno = crypto.randomUUID();
         somConclusao.iniciar(paneId, st.somTurno);
@@ -7464,6 +7599,8 @@ handle('pane:steer', async (_e, data) => {
     // mandava o caminho local do Mac, que o Claude remoto nao consegue abrir.
     const content = claudeAttachmentContent(text, attachments, ehRemoto(claudeCwd.get(paneId)));
     if (!escreverClaude(paneId, { type: 'user', message: { role: 'user', content } })) return { error: 'sessão fora do ar' };
+    const st = claudePanes.get(paneId);
+    if (st) mandouParaClaude(paneId, st, content, true);
     return { ok: true };
   }
   const tid = codex.paneToThread.get(paneId);
@@ -7484,6 +7621,7 @@ handle('pane:interrupt', async (_e, { paneId, engine }) => {
   if (engine === 'claude') {
     const st = claudePanes.get(paneId);
     if (st && st.rodando) st.interrompido = true;   // o 'result' que vem a seguir não é erro: foi o Parar
+    if (st) st.falas = [];   // parou: o que ele tinha mandado não volta sozinho
     escreverClaude(paneId, { type: 'control_request', request_id: 'i' + Date.now(), request: { subtype: 'interrupt' } });
     return true;
   }
@@ -8917,6 +9055,7 @@ app.on('before-quit', (event) => {
   saindoDoApp = true;
   webDesejado = false;
   marcarAbrirLimpo();
+  try { guardarJanelas(); } catch {}
   event.preventDefault();
   shutdown().finally(() => {
     fecharWeb(webPendente); fecharWeb(web);
@@ -9030,7 +9169,7 @@ function somarAbasDasExtrasDoConcurso(o) {
   const idsAtivos = Array.isArray(o.idsAtivos) ? o.idsAtivos.slice() : [];
   const pasta = (x) => { if (typeof x === 'string' && x) emUso.push(x); };
   const numero = (x) => { if (typeof x === 'string' && x) idsAtivos.push(x); };
-  for (const st of estadoDaJanela.values()) {
+  for (const st of [...estadoDaJanela.values(), ...lerJanelas()]) {
     for (const a of (st && Array.isArray(st.abas) ? st.abas : [])) {
       pasta(a && a.cwd);
       for (const c of (a && Array.isArray(a.chats) ? a.chats : [])) {
@@ -9599,7 +9738,8 @@ function cartaoDaTravaClaudeG4(paneId, key, m) {
   };
   if (dadosEvento.mudanca && !ehRemoto(claudeCwd.get(paneId))) numerarPedidoDeEdicao(rq.tool_name, rq.input, dadosEvento.mudanca);
   marcarTravadoG4(dadosEvento, motivo);
-  pendingApprovals.set(key, { kind: 'claude', paneId, processo: claudePanes.get(paneId), reqId: m.request_id, input: rq.input, sugestoes: null, evento: { tipo: 'approval', dados: dadosEvento } });
+  if (rq.agent_id) dadosEvento.ajudante = true;
+  pendingApprovals.set(key, { kind: 'claude', paneId, ajudante: !!rq.agent_id, processo: claudePanes.get(paneId), reqId: m.request_id, input: rq.input, sugestoes: null, evento: { tipo: 'approval', dados: dadosEvento } });
   emit(paneId, 'approval', dadosEvento);
   return true;
 }

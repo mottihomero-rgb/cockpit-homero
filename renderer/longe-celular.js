@@ -35,8 +35,9 @@
   function lerAlvo() {
     let a = L.lerLinkDireto(location.hash);
     try {
-      if (!a) a = L.lerLinkDireto(sessionStorage.getItem('cockpit:longe') || '');
-      sessionStorage.removeItem('cockpit:longe');
+      const veio = a ? '' : sessionStorage.getItem('cockpit:longe') || '';   // guardado pela página da senha (servidor-web.js)
+      if (!a) a = L.lerLinkDireto(veio);
+      if (veio !== '#revisao') sessionStorage.removeItem('cockpit:longe');   // esse é da caixa de revisão
     } catch (_) { /* aba privada: fica só o #trecho */ }
     // o trecho sai do endereço: recarregar a página não reabre um pedido velho
     if (a && /^#chat=/.test(location.hash)) { try { history.replaceState(null, '', location.pathname + location.search); } catch (_) {} }

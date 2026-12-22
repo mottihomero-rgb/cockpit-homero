@@ -246,9 +246,10 @@
     // o vencedor virou trabalho dele: sai do registro de lados a limpar
     if (!c.semGit && c.caminho && window.api.concursoEscolhido) window.api.concursoEscolhido({ caminho: c.caminho }).catch(() => {});
     if (V._cartaoConcurso) { V._cartaoConcurso.remove(); V._cartaoConcurso = null; }
-    note(V, c.semGit ? 'Você ficou com o ' + nv + '.'
-      : 'Você ficou com o ' + nv + '. O trabalho dele está na branch ' + c.branch + '; a pasta principal não mudou. '
-        + 'Para levar para a principal, peça aqui: “faça o merge desta branch na principal”.');
+    if (c.semGit) avisoTemp(V, 'Você ficou com o ' + nv + '.');
+    else mostrarAviso({ id: 'concurso-ficou:' + c.branch, tipo: 'info', fixo: true, acao: 'Levar para a principal',
+      texto: ['O trabalho do ' + nv + ' está na branch ', { mono: c.branch }, '. A pasta principal não mudou.'],
+      aoClicar: () => { if (!panes.has(V.id)) return; irAoChat(V); send(V, 'Faça o merge desta branch (' + c.branch + ') na principal.'); } });
     savePanes();
     return true;
   }

@@ -77,10 +77,11 @@ test('R3-007 renderer/app.js: acaoDeMenu("quadro") só avisa main.js DEPOIS que 
   const chamadas = [];
   let focusPane = { id: 'painel-1' };
   const window = {
-    Quadro: { abrir: () => Promise.resolve(false) },   // simula o quadro recusando (bug do R2-025 reproduzido)
+    Quadro: { aberto: () => false, abrir: (P) => { abertos.push(P.id); return Promise.resolve(false); } },   // simula o quadro recusando (bug do R2-025 reproduzido)
     api: { quadroAbriu: (ok) => chamadas.push(ok) },
   };
-  const ctx = vm.createContext({ window, focusPane, console });
+  const abertos = [], panes = new Map([['painel-2', { id: 'painel-2' }]]);
+  const ctx = vm.createContext({ window, focusPane, panes, console });
   vm.runInContext(src, ctx);
   const acaoDeMenu = vm.runInContext('acaoDeMenu', ctx);
 
@@ -89,6 +90,9 @@ test('R3-007 renderer/app.js: acaoDeMenu("quadro") só avisa main.js DEPOIS que 
   assert.deepEqual(chamadas, [], 'não pode avisar main.js antes da Promise resolver');
   await new Promise((r) => setTimeout(r, 0));   // flush dos microtasks do .then() encadeado
   assert.deepEqual(chamadas, [false], 'com abrir() recusando (false), quadroAbriu tem que receber false — não true');
+  // 22/12: o pedido traz o chat que desenhou; chat que não existe mais: vale o que está em foco
+  acaoDeMenu('quadro:painel-2'); acaoDeMenu('quadro:sumiu');
+  assert.deepEqual(abertos, ['painel-1', 'painel-2', 'painel-1']);
 });
 
 /* ===================== R3-043: quadro no iPhone perde sincronia depois da 1ª leitura ===================== */

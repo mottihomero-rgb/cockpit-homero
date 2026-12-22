@@ -164,8 +164,8 @@ test('⌘K devolve a tela de chat vazio e diz o que aconteceu', () => {
   const i = app.indexOf("a === 'clearPane'");
   assert.ok(i > 0, 'o atalho de limpar a tela tem de existir');
   const bloco = app.slice(i, i + 900);
-  assert.ok(bloco.includes('voltarVazio(focusPane)'), 'sem isto sobra um retangulo em branco');
+  assert.ok(bloco.includes('limparTela(focusPane)') && pegar('limparTela').includes('else voltarVazio(P)'), 'sem isto sobra um retangulo em branco');
   assert.ok(bloco.includes("avisoTemp(focusPane, 'Tela limpa"), 'o recado tem de aparecer de verdade');
-  assert.ok(bloco.indexOf('voltarVazio(focusPane)') < bloco.indexOf('avisoTemp(focusPane'),
+  assert.ok(bloco.indexOf('limparTela(focusPane)') < bloco.indexOf('avisoTemp(focusPane'),
     'primeiro a tela de vazio, depois o recado por cima dela');
 });

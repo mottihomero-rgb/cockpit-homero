@@ -211,14 +211,14 @@ test('cartão: "Sempre permitir" só aparece quando o motor oferece, e manda sem
   assert.equal(bar.nodes['.pp-sempre'].classList.contains('hidden'), false);
   await bar.nodes['.pp-sempre'].onclick();
   const simples = (x) => JSON.parse(JSON.stringify(x));   // objeto criado dentro do vm
-  assert.deepEqual(simples(pedidos), [{ key: 'k2', allow: true, sempre: true }]);
+  assert.deepEqual(simples(pedidos), [{ key: 'k2', allow: true, paneId: 'p1', sempre: true }]);
   assert.equal(P.mode, 'auto-edit', 'o botão de permissão acompanha o modo que o "sempre" ligou');
   assert.ok(ctx.pintouModo);
   // permitir e negar continuam mandando só allow (sem o campo novo)
   ({ ctx, P, bar, pedidos } = cartaoDoPedido());
   ctx.show(P, { key: 'k3', title: 'Pode?', allowAlways: true });
   await bar.nodes['.pp-yes'].onclick();
-  assert.deepEqual(simples(pedidos), [{ key: 'k3', allow: true }]);
+  assert.deepEqual(simples(pedidos), [{ key: 'k3', allow: true, paneId: 'p1' }]);
   assert.equal(P.mode, 'manual');
 });
 

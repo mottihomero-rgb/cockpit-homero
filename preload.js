@@ -82,6 +82,8 @@ contextBridge.exposeInMainWorld('api', {
   // "Tela cheia" de uma peça aberta no visor: a janela entra e sai junto
   telaCheia: (sim) => ipcRenderer.invoke('janela:telaCheia', sim),
   onJanelaEncerrar: (cb) => ipcRenderer.on('janela:encerrar', () => cb()),
+  // outra janela mudou uma preferência: { poe, tira }
+  onConfigMudou: (cb) => ipcRenderer.on('config:mudou', (_e, m) => cb(m)),
   // uso do computador (CPU, memoria, disco) para os aneis do topo
   sistemaUso: () => ipcRenderer.invoke('sistema:uso'),
   sistemaTop: () => ipcRenderer.invoke('sistema:top'),
@@ -252,6 +254,7 @@ contextBridge.exposeInMainWorld('api', {
   onMenu: (cb) => ipcRenderer.on('menu', (_e, action) => cb(action)),
   // erro interno do processo principal: em vez de o app sumir da tela, aparece um aviso
   onErroApp: (cb) => ipcRenderer.on('app:erro', (_e, p) => cb(p)),
+  telaErro: (t) => ipcRenderer.invoke('tela:erro', t),
 
   /* g3-debate — debate entre motores (Codex e Claude discutem lendo o projeto, só leitura) e
      concurso de agentes (worktree do Claude e do Codex). Rodam IA de verdade e mexem no git:

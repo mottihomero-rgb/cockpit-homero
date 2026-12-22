@@ -40,3 +40,7 @@ test('no telefone as regras ficam presas à medida: o time no computador carrega
   const css = ler('renderer/lousa.css'), i = css.indexOf('@media (max-width: 820px)'), j = css.indexOf('celular.css"');
   assert.ok(i > 0 && j > i);
 });
+test('selecionar mostra só o ícone; a janelinha abre no clique dele', () => {
+  const js = ler('renderer/lousa.js'), olha = js.slice(js.indexOf('function lsOlharSelecao'), js.indexOf('function lsPosicionar'));
+  assert.ok(olha.includes('V.icone.hidden = false') && !olha.includes('V.caixa.hidden = false'));
+});

@@ -254,7 +254,7 @@ function lsTela(P) {
   const el = document.createElement('section');
   el.className = 'p-lousa'; el.setAttribute('aria-label', 'Lousa');
   const bt = (cl, ic, nome) => '<button type="button" class="ls-bt ' + cl + '" title="' + nome + '" aria-label="' + nome + '">' + ico(ic) + '</button>';
-  el.innerHTML = '<header class="ls-topo"><span class="ls-titulo"></span>' + bt('ls-volta', 'rewind', 'Desfazer (⌘Z)') + bt('ls-refaz', 'redo', 'Refazer (⇧⌘Z)') + bt('ls-copia', 'copy', 'Copiar tudo') + bt('ls-fecha', 'x', 'Fechar') + '</header>'
+  el.innerHTML = '<header class="ls-topo">' + ico('file-text') + '<span class="ls-titulo"></span>' + bt('ls-volta', 'rewind', 'Desfazer (⌘Z)') + bt('ls-refaz', 'redo', 'Refazer (⇧⌘Z)') + bt('ls-copia', 'copy', 'Copiar tudo') + bt('ls-fecha', 'x', 'Fechar') + '</header>'
     + '<div class="ls-rolo"><div class="ls-texto msg-body" role="textbox" aria-multiline="true" aria-label="Texto da lousa" spellcheck="true" lang="pt-BR"></div></div>';
   const V = P.lsTela = { P, el, L: null, texto: $('.ls-texto', el), rolo: $('.ls-rolo', el), suja: false, ultimaMao: 0 };
   lsCaixa(V); P.el.appendChild(el);
@@ -293,7 +293,7 @@ function lsTela(P) {
   el.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape' || e.isComposing) return;
     e.preventDefault(); e.stopPropagation();
-    if (V.caixa.hidden) lousaFechar(P, true); else lsCancelar(V, true);
+    if (!V.trecho) lousaFechar(P, true); else lsCancelar(V, true);
   });
   V.ro = new ResizeObserver(() => lsCaber(V)); V.ro.observe(P.el); V.ro.observe(P.chat); lsCaber(V);
   return V;
@@ -302,7 +302,7 @@ function lsCaber(V) {
   const p = V.P.el, w = p.offsetWidth, lado = w >= LS_LARGO; if (!w) return;
   p.classList.toggle('ls-lado', lado); V.lado = lado;
   if (lado) { p.style.setProperty('--ls-w', Math.round(Math.min(w * 0.58, w - 380)) + 'px'); V.el.style.top = V.el.style.bottom = ''; }
-  else { const c = V.P.chat; V.el.style.top = c.offsetTop + 'px'; V.el.style.bottom = Math.max(0, p.clientHeight - c.offsetTop - c.offsetHeight) + 'px'; }
+  else { const c = V.P.chat; V.el.style.top = c.offsetTop + 4 + 'px'; V.el.style.bottom = Math.max(0, p.clientHeight - c.offsetTop - c.offsetHeight) + 6 + 'px'; }
   lsPosicionar(V);
 }
 function lsPintar(V) {
@@ -414,31 +414,38 @@ function lsCaixa(V) {
   f.addEventListener('paste', (e) => e.stopPropagation());
   f.addEventListener('submit', (e) => { e.preventDefault(); if (V.pedindo) return; if (V.voz && V.voz.falta(V.lugar)) { mandar = true; return; } lsMudar(V); });
   new ResizeObserver(() => lsPosicionar(V)).observe(f);
-  V.el.appendChild(f);
+  // selecionou: aparece só o ícone; a janelinha abre quando ele clica (o mousedown não pode tirar a seleção)
+  const i = V.icone = document.createElement('button'); i.type = 'button'; i.className = 'ls-pedir'; i.hidden = true; i.title = 'Pedir mudança'; i.setAttribute('aria-label', 'Pedir mudança neste trecho'); i.innerHTML = ico('chat');
+  i.addEventListener('mousedown', (e) => e.preventDefault());
+  i.onclick = () => {
+    if (!V.trecho) return;
+    i.hidden = true; f.hidden = false; V.pedido.value = ''; V.pedido.style.height = ''; V.aviso.textContent = '';
+    lsLuz('ls-trecho', V.trecho); lsPosicionar(V); V.pedido.focus({ preventScroll: true });
+  };
+  V.el.append(f, i);
 }
 const lsLuz = (nome, r) => { try { if (r) CSS.highlights.set(nome, new Highlight(r)); else CSS.highlights.delete(nome); } catch {} };
 function lsOlharSelecao(V) {
   if (!V.el.isConnected || !V.L || V.pedindo || V.caixa.contains(document.activeElement)) return;
   const s = getSelection(), r = s && s.rangeCount ? s.getRangeAt(0) : null;
-  if (!r || !V.texto.contains(r.commonAncestorContainer)) { if (V.trecho && document.activeElement === V.texto) lsSoltarTrecho(V); return; }
+  if (!r || !V.texto.contains(r.commonAncestorContainer)) { if (V.trecho && (!V.icone.hidden || document.activeElement === V.texto)) lsSoltarTrecho(V); return; }
   if (r.collapsed || !s.toString().trim()) { lsSoltarTrecho(V); return; }
-  const novo = V.caixa.hidden; V.trecho = r.cloneRange(); V.caixa.hidden = false; lsLuz('ls-trecho', V.trecho);
-  if (novo) { V.pedido.value = ''; V.pedido.style.height = ''; V.aviso.textContent = ''; }
+  V.trecho = r.cloneRange(); if (V.caixa.hidden) V.icone.hidden = false; else lsLuz('ls-trecho', V.trecho);
   lsPosicionar(V);
 }
 function lsPosicionar(V) {
-  const f = V.caixa; if (!f || f.hidden || !V.trecho) return;
-  const W = V.el.clientWidth, H = V.el.clientHeight, baixo = W < 480; f.classList.toggle('ls-baixo', baixo);
+  const so = V.icone && !V.icone.hidden, f = so ? V.icone : V.caixa; if (!f || f.hidden || !V.trecho) return;
+  const W = V.el.clientWidth, H = V.el.clientHeight, baixo = !so && W < 480; f.classList.toggle('ls-baixo', baixo);
   if (baixo) { f.style.left = f.style.top = ''; return; }
   const o = V.el.getBoundingClientRect(), qs = [...V.trecho.getClientRects()].filter((q) => q.width > 0.5); if (!qs.length) return;
   const a = qs[0], b = qs[qs.length - 1], w = f.offsetWidth, h = f.offsetHeight, topo = V.rolo.offsetTop + 4;
-  const x = Math.max(8, Math.min(Math.min(...qs.map((q) => q.left)) - o.left, W - w - 8));
+  const x = Math.max(8, Math.min((so ? b.right : Math.min(...qs.map((q) => q.left))) - o.left, W - w - 8));
   let y = b.bottom - o.top + 8; if (y + h > H - 8) { const acima = a.top - o.top - h - 8; y = acima >= topo ? acima : H - h - 8; }
   f.style.left = Math.round(x) + 'px'; f.style.top = Math.round(Math.max(topo, y)) + 'px';
 }
 function lsSoltarTrecho(V) {
-  if (V.caixa.hidden) return;
-  V.voz && V.voz.soltar(V.lugar); V.caixa.hidden = true; V.trecho = null; V.pedido.value = ''; V.aviso.textContent = ''; lsLuz('ls-trecho');
+  if (V.caixa.hidden && V.icone.hidden) return;
+  V.voz && V.voz.soltar(V.lugar); V.caixa.hidden = V.icone.hidden = true; V.trecho = null; V.pedido.value = ''; V.aviso.textContent = ''; lsLuz('ls-trecho');
 }
 function lsPedindo(V, sim) {
   V.pedindo = sim; const f = V.caixa; f.classList.toggle('ls-pedindo', !!sim); V.pedido.readOnly = !!sim; $('.rev-salvar', f).disabled = !!sim; $('.rev-salvar', f).textContent = sim ? 'Mudando…' : 'Mudar'; $('.rev-mic', f).disabled = !!sim;

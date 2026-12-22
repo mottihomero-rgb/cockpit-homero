@@ -6,10 +6,19 @@
 .ls-nome{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .vb-aberto .ls-cartao .ic:first-child{animation:vb-pulso 1.4s ease-in-out infinite}
 
+/* 22/12 (pedido dele: "parece um chat novo"): a lousa é uma folha solta por cima da conversa. Mais clara que o fundo, com sobra em volta e sombra; entra deslizando e sobe um pouco com o mouse em cima */
 .pane.ls-lado{padding-right:var(--ls-w)}
-.p-lousa{position:absolute;z-index:40;left:2px;right:2px;top:0;bottom:0;display:flex;flex-direction:column;min-width:0;background:var(--bg-content);color:var(--label-1);container-type:inline-size}
-.ls-lado > .p-lousa{left:auto;top:2px;bottom:2px;width:calc(var(--ls-w) - 2px);border-radius:0 12px 12px 0;border-left:1px solid var(--separator)}
-.ls-topo{flex:none;display:flex;align-items:center;gap:2px;height:44px;padding:0 8px 0 20px;border-bottom:1px solid var(--separator)}
+.p-lousa{position:absolute;z-index:40;left:32px;right:10px;top:0;bottom:0;display:flex;flex-direction:column;min-width:0;border-radius:14px;overflow:hidden;
+  background:var(--bg-elevated);color:var(--label-1);box-shadow:var(--shadow-float);container-type:inline-size;
+  transition:translate var(--dur-base) var(--ease-out),box-shadow var(--dur-base) var(--ease-out);animation:ls-entra var(--dur-slow) var(--ease-out)}
+.ls-lado > .p-lousa{left:auto;right:14px;top:14px;bottom:14px;width:calc(var(--ls-w) - 22px)}
+@keyframes ls-entra{from{opacity:0;transform:translateX(36px) rotate(.6deg)}}
+@media (hover:hover){.p-lousa:hover{translate:0 -4px;box-shadow:var(--shadow-window)}}
+.pane:has(> .p-lousa) > .pane-chat{transition:opacity var(--dur-base)}
+.pane:has(> .p-lousa):not(.ls-lado) > .pane-chat{opacity:.35}
+:root[data-theme^="light"] .pane:has(> .p-lousa){background:var(--bg-window)}
+.ls-topo{flex:none;display:flex;align-items:center;gap:2px;height:48px;padding:0 10px 0 18px;border-bottom:1px solid var(--separator)}
+.ls-topo > .ic{flex:none;width:16px;height:16px;margin-right:8px;color:var(--label-2)}
 .ls-titulo{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:600 13px/18px var(--font-sans)}
 .ls-bt{flex:none;display:grid;place-items:center;width:28px;height:28px;padding:0;border:0;border-radius:7px;background:none;color:var(--label-2);cursor:default}
 .ls-bt .ic{width:15px;height:15px}
@@ -23,7 +32,16 @@
 .ls-escrevendo .ls-texto{cursor:default}
 @container (max-width:560px){.ls-texto.msg-body{padding:20px 20px 100px}}
 
+.ls-pedir{position:absolute;z-index:3;display:grid;place-items:center;width:30px;height:30px;padding:0;border:0;border-radius:50%;background:var(--accent);color:#fff;box-shadow:var(--shadow-float);cursor:default;
+  transition:scale var(--dur-fast) var(--ease-out);animation:ls-pula var(--dur-base) var(--ease-spring)}
+.ls-pedir[hidden]{display:none}
+.ls-pedir .ic{width:16px;height:16px}
+.ls-pedir:hover{scale:1.12}
+.ls-pedir:focus-visible{outline:none;box-shadow:var(--anel-foco,0 0 0 2px var(--accent))}
+@keyframes ls-pula{from{opacity:0;transform:scale(.5)}}
+@media (prefers-reduced-motion:reduce){.p-lousa,.ls-pedir{animation:none;transition:none}.p-lousa:hover{translate:none}.ls-pedir:hover{scale:none}}
 .ls-caixa{z-index:3}
+:root[data-theme^="dark"] .ls-caixa{background:color-mix(in srgb,var(--bg-elevated) 92%,#fff)}   /* um degrau acima da folha */
 .ls-caixa[hidden]{display:none}
 .ls-caixa .rev-pedido{min-height:33px}
 .ls-caixa .rev-salvar:disabled{opacity:.6}
@@ -33,10 +51,11 @@
 ::highlight(ls-novo){background-color:color-mix(in srgb,var(--status-ok,#2e9e5b) 24%,transparent)}
 /* telefone. O time no computador também carrega celular.css, por isso a medida */
 @media (max-width: 820px), (pointer: coarse) and (max-width: 1100px) {
-  :root:has(> head > link[href="celular.css"]) .p-lousa{left:0;right:0}
+  :root:has(> head > link[href="celular.css"]) .p-lousa{left:10px;right:10px}
   :root:has(> head > link[href="celular.css"]) .p-lousa:is(:focus-within,:has(> .ls-caixa:not([hidden]))){bottom:0 !important}   /* escrevendo nela, a caixa do chat dá lugar ao texto; com a janelinha aberta fica assim até fechar (sem isso o toque em Mudar tirava o foco, tudo descia e o botão escapava do dedo) */
   :root:has(> head > link[href="celular.css"]):has(.espaco:not(.oculta) .pane.focus > .p-lousa:not(.hidden)) .mv-pontos{display:none}
-  :root:has(> head > link[href="celular.css"]) .ls-topo{height:52px}
+  :root:has(> head > link[href="celular.css"]) .ls-topo{height:52px;padding-left:14px}
+  :root:has(> head > link[href="celular.css"]) .ls-pedir{width:44px;height:44px}
   :root:has(> head > link[href="celular.css"]) .ls-bt{width:40px;height:40px}
   :root:has(> head > link[href="celular.css"]) .ls-texto.msg-body{font-size:16px}
 }

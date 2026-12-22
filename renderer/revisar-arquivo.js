@@ -175,7 +175,7 @@
     dialogo.append(luz, caixa); root.appendChild(dialogo);
     /* onde a fala cai (o ditado é o mesmo do chat, em app.js). mandar = ele falou "manda" */
     let mandarAoFim = false;
-    const lugarDaVoz = { inp: pedido, mic, topo: campo, avisar: s => { avisoVoz.textContent = s; },
+    const lugarDaVoz = { caixa, inp: pedido, mic, topo: campo, avisar: s => { avisoVoz.textContent = s; },
       mandar: () => caixa.requestSubmit(), fim: () => { if (mandarAoFim) { mandarAoFim = false; if (!dialogo.hidden) caixa.requestSubmit(); } } };
     function ditar() { if (!voz || dialogo.hidden) return false; avisoVoz.textContent = ''; mandarAoFim = false; voz.alternar(lugarDaVoz); pedido.focus(); return true; }
     function calarVoz() { mandarAoFim = false; avisoVoz.textContent = ''; voz?.soltar(lugarDaVoz); }

@@ -6631,6 +6631,8 @@ handle('vault:salvar', (_e, { titulo, cwd, motor, texto }) => {
 /* ---------- ditar: o audio vira texto aqui no Mac ----------
    whisper.cpp com o modelo small. Sem internet, sem conta, sem custo por minuto. */
 const VOZ_MODELO = path.join(HOME, '.cockpit', 'modelos', 'ggml-small.bin');
+// o microfone estilo WhatsApp só vale no Mac que consegue transcrever; sem isto, fica o ditado ao vivo
+handle('voz:pronta', () => fs.existsSync(VOZ_MODELO) && !!acharBin('whisper-cli') && !!acharBin('ffmpeg'));
 handle('voz:transcrever', async (_e, { audio }) => {
   try {
     // o audio do celular viaja no MESMO quadro de 8 MB do ws: mesmo teto do anexo

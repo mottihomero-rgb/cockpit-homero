@@ -548,6 +548,7 @@ function ativarAbaProjeto(A) {
      rouba o foco no meio da troca de aba. */
   if (VIVO.P && abaDe(VIVO.P) !== A) vozSoltar(VIVO.P, { guardarTexto: true });
   if (DITADO.P && abaDe(DITADO.P) !== A) vozSoltar(DITADO.P, { guardarTexto: true });
+  if (!window.SEM_ELECTRON && abaAtiva && abaAtiva !== A) for (const pid of abaAtiva.ordem) window.AudioZap?.soltar(panes.get(pid), { guardarAudio: true });   // o áudio espera na barra
   if (typeof esconderEstudosDeOutraAba === 'function') esconderEstudosDeOutraAba(A);   // g2-estudar: o pop-up do estudo é da aba de origem
   // ultimo instante em que a aba que sai ainda tem altura: e agora ou nunca pra anotar
   // onde cada conversa dela estava sendo lida (escondida, a medida vale 0)
@@ -3395,10 +3396,10 @@ function vozAvisar(P, txt, dica) { return P.vozEm ? P.vozEm.avisar(txt) : avisoE
 function vozAvisarTemp(P, txt, erro) { return P.vozEm ? P.vozEm.avisar(txt) : avisoTemp(P, txt, erro); }
 function vozDoAjuste(P) {
   return {
-    alternar(lugar) { if (P.vozEm !== lugar) { vozSoltar(P); P.vozEm = lugar; } alternarDitado(P); },
-    soltar(lugar) { if (P.vozEm !== lugar) return; vozSoltar(P, { guardarTexto: true }); P.vozEm = null; lugar.vez = (lugar.vez || 0) + 1; },
+    alternar(lugar) { if (P.vozEm !== lugar) { vozSoltar(P, { guardarAudio: true }); P.vozEm = lugar; } alternarDitado(P); },
+    soltar(lugar) { if (P.vozEm !== lugar) return; vozSoltar(P, { guardarTexto: true, guardarAudio: true }); window.AudioZap?.soltar(P, { onde: lugar }); P.vozEm = null; lugar.vez = (lugar.vez || 0) + 1; },
     // gravação que só vira texto no fim: para de gravar e diz que ainda falta
-    falta(lugar) { if (P.vozEm !== lugar || !(DITADO.P === P || lugar.transcrevendo)) return false; pararDitado(); return true; },
+    falta(lugar) { if (window.AudioZap?.falta(P, lugar)) return true; if (P.vozEm !== lugar || !(DITADO.P === P || lugar.transcrevendo)) return false; pararDitado(); return true; },
   };
 }
 
@@ -3682,6 +3683,8 @@ function vozZerar() {
 }
 function vozSoltar(P, opts) {
   const o = opts || {};
+  // gravação estilo WhatsApp (audio-zap.js): `guardarAudio` = o chat só saiu da vista, o áudio espera na barra
+  if (typeof window !== 'undefined') window.AudioZap?.soltar(P, { guardarAudio: o.guardarAudio });
   if (VIVO.P && (!P || VIVO.P === P)) {
     const Q = VIVO.P;
     const texto = o.texto != null ? o.texto : vozTextoAgora();
@@ -11822,6 +11825,7 @@ function recadoVisor(corpo, linhas) {
 
 async function verArquivo(P, caminho) {
   const v = $('.p-visor', P.el);
+  vozSoltar(P, { guardarTexto: true, guardarAudio: true });   // o arquivo cobre o microfone aceso
   if (P.revisorArquivo) { P.revisorArquivo.destroy(); P.revisorArquivo = null; }
   const pedido = {}; v.pedidoArquivo = pedido;
   const corpo = $('.visor-corpo', v);
@@ -11917,6 +11921,7 @@ async function verArquivo(P, caminho) {
    (webview). Selecionar texto ou marcar uma área → "Ajustar" → o pedido vai para a conversa que abriu. */
 async function verSite(P, url) {
   const v = $('.p-visor', P.el);
+  vozSoltar(P, { guardarTexto: true, guardarAudio: true });   // a página cobre o microfone aceso
   if (P.revisorArquivo) { P.revisorArquivo.destroy(); P.revisorArquivo = null; }
   const pedido = {}; v.pedidoArquivo = pedido;
   const corpo = $('.visor-corpo', v);
@@ -15402,7 +15407,7 @@ async function mandarImagemMarcada(P, png, info) {
   if (!inp) return { error: 'Este chat não tem caixa de escrever.' };
   P.anexos = P.anexos || [];
   const caixaLivre = !inp.value.trim() && !P.anexos.length && !P.citacao && !P.planoPendente && !P.quadroColado
-    && !(typeof VIVO !== 'undefined' && VIVO.P === P) && !(typeof DITADO !== 'undefined' && DITADO.P === P);
+    && !(typeof VIVO !== 'undefined' && VIVO.P === P) && !(typeof DITADO !== 'undefined' && DITADO.P === P) && !window.AudioZap?.em(P);
   if (!P.anexos.some((x) => x.path === a.path)) P.anexos.push(a);
   pintarAnexos(P);
   if (caixaLivre) {

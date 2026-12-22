@@ -155,6 +155,7 @@ function leitorReceberFoco() {
 function leitorSoltarDitado() {
   if (typeof VIVO === 'undefined' || typeof DITADO === 'undefined' || typeof vozSoltar !== 'function') return;
   for (const Q of [VIVO.P, DITADO.P]) if (Q && leitorCobre(Q)) vozSoltar(Q, { guardarTexto: true });
+  if (window.AudioZap) for (const Q of panes.values()) if (leitorCobre(Q)) window.AudioZap.soltar(Q, { guardarAudio: true });
 }
 // recado curto no cabeçalho do Leitor (o que iria para o chat coberto não seria visto)
 function leitorAvisar(D, texto) { $('.lt-aviso', D._leitor.el).textContent = texto; }

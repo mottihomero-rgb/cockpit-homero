@@ -47,7 +47,7 @@ test('cada ícone da tela tem nome e o que faz', () => {
     [{ classes: ['p-close'] }, 'Fechar chat'],
     [{ classes: ['cb', 'p-plus'] }, 'Anexar'],
     [{ classes: ['cb', 'p-slash'] }, 'Ações'],
-    [{ classes: ['cb', 'p-mic'] }, 'Ditar'],
+    [{ classes: ['cb', 'p-mic'] }, 'Áudio'],
     [{ classes: ['cb', 'p-modoenvio'], aria: { 'aria-label': 'Fila' } }, 'Fila'],
     [{ classes: ['cb', 'p-cwd'], titulo: 'Pasta: Pedro · clique para trocar a pasta deste chat' }, 'Pasta do chat'],
     [{ classes: ['cb', 'p-quadro'] }, 'Quadro'],

@@ -196,6 +196,7 @@ contextBridge.exposeInMainWorld('api', {
   salvarNoVault: (o) => ipcRenderer.invoke('vault:salvar', o),
   ditar: (o) => ipcRenderer.invoke('voz:transcrever', o),
   // ditado ao vivo: o texto volta pelo mesmo cano dos outros avisos do painel (pane:event)
+  vozPronta: () => ipcRenderer.invoke('voz:pronta'),
   vozVivo: (o) => ipcRenderer.invoke('voz:vivo', o),
   vozParar: (o) => ipcRenderer.invoke('voz:parar', o),
   // atalho global de ditar (⌃⌥Espaço): vale com o Cockpit atrás

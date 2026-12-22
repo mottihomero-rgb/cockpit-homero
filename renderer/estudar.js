@@ -127,7 +127,7 @@ function estacionarEstudo(Q, minimizar) {
     const menu = $('.p-modal', Q.el);
     if (menu && menu.classList.contains('como-menu') && !menu.classList.contains('hidden')) fecharMenus();
   }
-  vozSoltar(Q, { guardarTexto: true });
+  vozSoltar(Q, { guardarTexto: true, guardarAudio: true });
   limparFolhasDoEstudo(Q);
   try { Q.fecharMini?.(); } catch (_) {}
   if (typeof Q.desligarBaralho === 'function') { try { Q.desligarBaralho(); } catch (_) {} Q.desligarBaralho = null; }
@@ -690,7 +690,7 @@ function aplicarVisibilidadeDoEstudo(Q) {
   const eraVisivel = !pop.classList.contains('hidden');
   if (eraVisivel && !visivel) {
     guardarRolagem(Q);
-    vozSoltar(Q, { guardarTexto: true });   // o microfone do estudo apaga junto com o pop-up
+    vozSoltar(Q, { guardarTexto: true, guardarAudio: true });   // o microfone do estudo apaga junto com o pop-up
     const menu = $('.p-modal', Q.el);
     if (menu && menu.classList.contains('como-menu') && !menu.classList.contains('hidden')) fecharMenus();
     limparFolhasDoEstudo(Q);

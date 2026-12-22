@@ -34,7 +34,7 @@
     ['.pn-edit', 'Renomear', 'Muda o nome desta conversa.'],
     ['.p-plus', 'Anexar', 'Arquivo, pasta, imagem ou foto da câmera.'],
     ['.p-slash', 'Ações', 'Comandos, skills e prompts salvos. Também abre digitando /'],
-    ['.p-mic', 'Ditar', 'Fale e o texto aparece na caixa. ⌘⇧D'],
+    ['.p-mic', 'Áudio', 'Fale em vez de digitar. ⌘⇧D'],
     ['.p-modoenvio', (el) => el.getAttribute('aria-label') || 'Entra ou Fila', (el) =>
       (el.getAttribute('aria-label') === 'Fila'
         ? 'Mandou com ele trabalhando: a mensagem espera ele terminar.'

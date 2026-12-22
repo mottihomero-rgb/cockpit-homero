@@ -60,7 +60,7 @@ test('bloco de código: a linguagem do marked vai para o data-lang do <pre> (a b
 
 test('miniatura da entrega entra DEPOIS do parágrafo do link (o "." não cai embaixo da imagem)', () => {
   const inseridos = [];
-  const mk = (nome) => ({ nome, classList: { contains: (x) => nome.startsWith('mini') && x === 'entrega-img' },
+  const mk = (nome) => ({ nome, dataset: {}, classList: { contains: (x) => nome.startsWith('mini') && x === 'entrega-img' },
     nextElementSibling: null, after(x) { inseridos.push([this.nome, x]); this.nextElementSibling = x; } });
   const par = mk('par'); par.parentNode = {};
   const a = { textContent: 'Downloads/x.png', closest: (s) => (s === 'p' ? par : null), after(x) { inseridos.push(['link', x]); } };

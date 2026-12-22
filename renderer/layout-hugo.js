@@ -237,16 +237,16 @@ function desenharPlano(P, itens) {
   }
   if (P.planoAberto === undefined) P.planoAberto = true;
   const feitos = P.plano.filter(x => x.estado === 'feito').length;
-  const cab = document.createElement('button'); cab.className = 'pl-cab';
+  const cab = document.createElement('button'); cab.className = 'pl-cab' + (P.planoParou ? ' pl-parou' : '');
   cab.setAttribute('aria-expanded', String(P.planoAberto));
   cab.innerHTML = '<span class="pl-seta"></span><span class="pl-tit">Plano</span><span class="pl-conta"></span><span class="pl-barra"><span class="pl-cheio"></span></span>';
   $('.pl-seta', cab).innerHTML = ico(P.planoAberto ? 'chevron-down' : 'chevron-right');
-  $('.pl-conta', cab).textContent = feitos + '/' + P.plano.length;
+  $('.pl-conta', cab).textContent = P.planoParou ? 'parou em ' + feitos + ' de ' + P.plano.length : feitos + '/' + P.plano.length;
   const barra = $('.pl-barra', cab); barra.setAttribute('role', 'progressbar');
   barra.setAttribute('aria-label', 'Tarefas concluídas'); barra.setAttribute('aria-valuemin', '0');
   barra.setAttribute('aria-valuemax', String(P.plano.length)); barra.setAttribute('aria-valuenow', String(feitos));
   $('.pl-cheio', cab).style.width = (100 * feitos / P.plano.length) + '%';
-  cab.onclick = () => { P.planoAberto = !P.planoAberto; desenharPlano(P, P.plano); savePanes(); };
+  cab.onclick = () => { P.planoAberto = !P.planoAberto; P.planoFechou = false; desenharPlano(P, P.plano); savePanes(); };
   cx.replaceChildren(cab);
   if (P.planoAberto) {
     const corpo = document.createElement('div'); corpo.className = 'pl-corpo';
@@ -261,7 +261,25 @@ function desenharPlano(P, itens) {
   }
 }
 
-function limparPlano(P) { P.plano = []; const cx = $('.pane-plano', P.el); if (cx) { P.tamanhoObserver?.unobserve(cx); cx.remove(); } }
+// plano que chega do motor: reabre o que o fim do turno fechou (o que ele fechou na mão fica fechado)
+function planoChegou(P, itens) {
+  if (P.planoFechou) { P.planoAberto = true; P.planoFechou = false; }
+  P.planoParou = false; P.planoVivo = true;
+  desenharPlano(P, itens);
+}
+// turno acabou: o plano se fecha. Acabou certo, todos feitos; senão, diz onde parou.
+function fecharPlanoDoTurno(P, resultado) {
+  // sem resultado é o segundo 'turn-end' do Codex; com ajudante trabalhando o plano ainda anda
+  if (!P.planoVivo || !resultado || !(P.plano && P.plano.length) || (P.ag && P.ag.vivos && P.ag.vivos.size)) return;
+  P.planoVivo = false;
+  const certo = resultado === 'sucesso' && !P.paradoPorMim && !P.plano.some(x => x.estado === 'pendente');
+  for (const x of P.plano) if (x.estado === 'fazendo') x.estado = certo ? 'feito' : 'pendente';
+  P.planoParou = !certo && P.plano.some(x => x.estado !== 'feito');
+  if (P.planoAberto !== false) { P.planoAberto = false; P.planoFechou = true; }
+  desenharPlano(P, P.plano); savePanes();
+}
+
+function limparPlano(P) { P.plano = []; P.planoVivo = P.planoParou = P.planoFechou = false; const cx = $('.pane-plano', P.el); if (cx) { P.tamanhoObserver?.unobserve(cx); cx.remove(); } }
 function limparSugestoes(P) { P.sugestoesPendentes = null; $('.p-sugs', P.el)?.remove(); }
 function mostrarSugestoes(P, itens) {
   if (cfg.sugestoes === false) { limparSugestoes(P); return; }

@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
+const zlib = require('zlib');
 
 const cacheArq = new Map();
 const TIPOS = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
@@ -23,7 +24,9 @@ Object.assign(TIPOS, { '.mjs': 'text/javascript; charset=utf-8', '.wasm': 'appli
 const PERMITIDOS = new Set([
   // espelho do Mac (16/11): ler o retrato dos chats e pedir que o MAC faca (enviar, parar...)
   'espelho:estado', 'espelho:cmd',
+  'cano:feito',   // 22/12: 'aquele numero ja foi feito?' (quem responde e o atenderPedido)
   'voz:estado', 'voz:celular',   // 30/11: ouvir com a voz clonada no celular
+  'catalogo:estado',   // 22/12: a lista de modelos do Mac, só leitura
   'config:get', 'sys:home', 'sys:pessoal', 'fs:list', 'fs:read', 'fs:buscarArquivos',
   'pane:start', 'pane:send', 'pane:respond', 'pane:perguntas', 'pane:plano', 'sessions:tempo', 'pane:settings', 'pane:steer',
   'pane:compactar', 'pane:interrupt', 'pane:stop', 'pane:approve',
@@ -190,7 +193,7 @@ const mesmaOrigem = (req, endereco = '') => {
    (fetch('/upload', { method: 'POST', body: arquivo })) ou um formulario multipart com o
    arquivo no primeiro campo. Devolve { arquivo: "/caminho/no/mac" } — o mesmo formato do
    imagem:salvar, para o renderer/web.js so' trocar de porta de entrada. */
-function receberUpload(req, res, { temSessao, pasta, endereco }) {
+function receberUpload(req, res, { temSessao, pasta, endereco, prefixo = 'celular', qualquer = false, paraTela = (x) => x }) {
   const responder = (status, corpo, fechar) => {
     if (res.headersSent) return;
     const cab = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' };
@@ -211,6 +214,7 @@ function receberUpload(req, res, { temSessao, pasta, endereco }) {
 
   const grande = 'arquivo grande demais (o limite é 500 MB)';
   const soFotoVideo = 'só foto ou vídeo, ou documento (pdf, docx, xlsx, pptx, txt, md, csv)';
+  const naoGravou = 'não consegui gravar o arquivo' + (qualquer ? '' : ' no Mac');
   let extNome = '', apelido = '';
   try {
     const nomeDeFora = decodeURIComponent(String(req.headers['x-nome'] || new URL(req.url, 'http://x').searchParams.get('nome') || ''));
@@ -246,12 +250,18 @@ function receberUpload(req, res, { temSessao, pasta, endereco }) {
     if (!fluxo) {
       cabeca = cabeca.length ? Buffer.concat([cabeca, dados]) : dados;
       if (cabeca.length < 12) return;                        // ainda nao da para saber o que e'
-      if (!abrirDestino(tipoPelosBytes(cabeca) || tipoDocumento(cabeca, extNome))) return;
+      if (!abrirDestino(tipoDe(cabeca))) return;
       dados = cabeca; cabeca = Buffer.alloc(0);
     }
     // segura a torneira quando o disco fica para tras (video grande)
     if (!fluxo.write(dados)) { req.pause(); fluxo.once('drain', () => { try { req.resume(); } catch {} }); }
   });
+  // `qualquer` (versão da equipe): aceita todo arquivo, com a extensão do nome quando os bytes não dizem
+  function tipoDe(b) {
+    const t = tipoPelosBytes(b);
+    if (!qualquer) return t || tipoDocumento(b, extNome);
+    return t && !(t === 'mp4' && extNome === 'm4a') ? t : (extNome || tipoDocumento(b, extNome) || 'bin');
+  }
   function abrirDestino(ext) {
       if (!ext) { desistir(415, soFotoVideo); return false; }
       try {
@@ -259,7 +269,7 @@ function receberUpload(req, res, { temSessao, pasta, endereco }) {
         const raiz = fs.realpathSync(pasta);
         // o nome nasce AQUI. Nada do que veio do telefone entra nele: e' por nome de fora que
         // se escapa da pasta com ../../
-        const nome = 'celular-' + Date.now() + '-' + crypto.randomBytes(4).toString('hex') + (apelido ? '-' + apelido : '') + '.' + ext;
+        const nome = prefixo + '-' + Date.now() + '-' + crypto.randomBytes(4).toString('hex') + (apelido ? '-' + apelido : '') + '.' + ext;
         const caminho = path.resolve(raiz, nome);
         // e ainda assim confere DEPOIS de resolver: tem de cair dentro de colados/
         if (path.dirname(caminho) !== raiz) return desistir(400, 'caminho inválido');
@@ -269,8 +279,8 @@ function receberUpload(req, res, { temSessao, pasta, endereco }) {
         const fd = fs.openSync(caminho, 'wx');
         destino = caminho;
         fluxo = fs.createWriteStream(destino, { fd });
-        fluxo.on('error', () => desistir(500, 'não consegui gravar o arquivo no Mac'));
-      } catch { desistir(500, 'não consegui gravar o arquivo no Mac'); return false; }
+        fluxo.on('error', () => desistir(500, naoGravou));
+      } catch { desistir(500, naoGravou); return false; }
       return true;
   }
 
@@ -279,19 +289,64 @@ function receberUpload(req, res, { temSessao, pasta, endereco }) {
     if (cortar.terminou && !cortar.terminou()) return desistir(400, 'o arquivo chegou incompleto; tente anexar de novo');
     // arquivo de texto pequeno (menos de 12 bytes) so se resolve aqui no fim
     if (!fluxo && cabeca.length) {
-      if (!abrirDestino(tipoDocumento(cabeca, extNome))) return;
+      if (!abrirDestino(tipoDe(cabeca))) return;
       fluxo.write(cabeca); cabeca = Buffer.alloc(0);
     }
     if (!fluxo) return desistir(400, 'não chegou nenhum arquivo');
     pronto = true;
     const f = fluxo, caminho = destino; fluxo = null;
-    f.end(() => responder(200, { arquivo: caminho, bytes: total }));
+    f.end(() => responder(200, paraTela({ arquivo: caminho, bytes: total })));
   });
 
   const abortou = () => { if (pronto || falhou) return; falhou = true; limpar(); };
   req.on('aborted', abortou);
   req.on('error', abortou);
   res.on('close', abortou);
+}
+
+/* ===================== um pedido, uma vez (22/12) =====================
+   A tela que cai e volta manda o mesmo pedido com o MESMO numero. Aqui fica guardado o que aquele
+   numero deu (ou a espera dele, se ainda esta rodando), e ele nunca executa de novo. Serve ao
+   celular (daqui) e ao time (equipe-servidor.js). */
+function memoriaDePedidos() {
+  const feitos = new Map();   // dono\nvez -> { em, promessa, rodando }
+  const TETO = 2000, PRAZO = 12 * 60 * 60 * 1000, GRANDE = 64 * 1024;
+  const faxina = () => {
+    const velho = Date.now() - PRAZO;
+    for (const [chave, item] of feitos) {
+      if (feitos.size <= TETO && item.em > velho) break;   // o Map guarda na ordem de chegada
+      if (!item.rodando) feitos.delete(chave);
+    }
+  };
+  return {
+    ver(chave) { faxina(); const ja = feitos.get(chave); return ja ? ja.promessa : null; },
+    rodar(chave, fazer) {
+      const ja = this.ver(chave);
+      if (ja) return ja;
+      const item = { em: Date.now(), rodando: true, promessa: null };
+      item.promessa = Promise.resolve().then(fazer).then((r) => {
+        item.rodando = false;
+        let tamanho = 0; try { tamanho = (JSON.stringify(r.resposta) || '').length; } catch {}
+        // resposta grande nao fica na memoria: so a marca de que ja foi
+        if (tamanho > GRANDE) item.promessa = Promise.resolve({ resposta: { ok: true, jaFeito: true }, erro: r.erro });
+        return r;
+      });
+      feitos.set(chave, item);
+      return item.promessa;
+    },
+  };
+}
+// atende um pedido do cano: a batida, o "aquele numero ja foi feito?" e o pedido numerado
+async function atenderPedido(memoria, dono, m, fazer) {
+  if (m.nome === 'cano:batida') return { resposta: true, erro: null };
+  if (m.nome === 'cano:feito') {
+    const ja = memoria.ver(dono + '\n' + String(m.arg && m.arg.vez));
+    if (!ja) return { resposta: { feito: false }, erro: null };
+    const r = await ja;
+    return { resposta: { feito: true, resposta: r.resposta, erro: r.erro }, erro: null };
+  }
+  if (typeof m.vez !== 'string' || !m.vez || m.vez.length > 64) return fazer();
+  return memoria.rodar(dono + '\n' + m.vez, fazer);
 }
 
 function criar({ pastaRenderer, handlers, ouvintes, rotas = {}, porta, senha, aoLog, somenteTailscale = false, endereco = '', pastaColados = '', arquivoSessoes }) {
@@ -309,7 +364,7 @@ function criar({ pastaRenderer, handlers, ouvintes, rotas = {}, porta, senha, ao
     catch { arquivoSessoes = ''; } // testes fora do Electron podem usar memoria ou um arquivo isolado
   }
   const hash = (v) => crypto.createHash('sha256').update(String(v)).digest('hex');
-  const senhaHash = hash(senha);
+  let senhaHash = hash(senha);
   const sessoes = new Set();
   if (arquivoSessoes) {
     try {
@@ -469,8 +524,9 @@ function criar({ pastaRenderer, handlers, ouvintes, rotas = {}, porta, senha, ao
     }
     if (!t || !sessaoValida(t)) return paginaLogin(res, 200, false);
     res.setHeader('Set-Cookie', cookieLogin(t));
-    // espelho (16/11): foto/video que aparece num chat do Mac. Só imagem e video, só arquivo que existe.
+    // espelho (16/11): o que aparece num chat do Mac. Só mídia e PDF, só arquivo que existe.
     if (url.pathname === '/espelho-arquivo') return mandarMidiaDoMac(req, res, url.searchParams.get('c') || '');
+    if (url.pathname === '/mini-casca') return mandarMiniCasca(res);
     // rotas extras do main (30/11: /voz, o áudio da voz clonada), só com sessão válida
     if (rotas && Object.prototype.hasOwnProperty.call(rotas, url.pathname) && typeof rotas[url.pathname] === 'function') {
       try { return rotas[url.pathname](req, res, url); } catch (e) { res.writeHead(500); return res.end(); }
@@ -491,6 +547,7 @@ function criar({ pastaRenderer, handlers, ouvintes, rotas = {}, porta, senha, ao
     catch { res.writeHead(400); return res.end('endereco invalido'); }
     const alvo = arquivoDaTela(arq);
     if (!alvo) { res.writeHead(404); return res.end('nao achei'); }
+    if (path.basename(alvo) === 'index-web.html') return mandarPagina(req, res, alvo, 'celular');
     mandarArquivo(req, res, alvo);
   });
 
@@ -502,6 +559,10 @@ function criar({ pastaRenderer, handlers, ouvintes, rotas = {}, porta, senha, ao
   // recusa e' sempre o main, com frase em portugues. Foto e video grandes nem passam por
   // aqui: vao pela rota /upload, que grava direto no disco.
   const wss = new WebSocketServer({ server: servidor, path: '/ws', maxPayload: 12 * 1024 * 1024 });
+  /* Desligar e ligar o acesso (ou reabrir o app) zera a memoria dos pedidos: a tela precisa saber
+     que e outro servidor. O dono e um so (quem tem a senha), entao a chave e o numero do pedido. */
+  const instancia = crypto.randomBytes(6).toString('hex');
+  const memoria = memoriaDePedidos();
   wss.on('connection', (ws, req) => {
     const contexto = { remoto: true, ip: ip(req), conexaoId: crypto.randomBytes(16).toString('hex') };
     const detalhes = new Set();
@@ -512,8 +573,11 @@ function criar({ pastaRenderer, handlers, ouvintes, rotas = {}, porta, senha, ao
     if (!mesmaOrigem(req, enderecoAtual)) { ws.close(1008, 'origem invalida'); return; }
     const t = pegarSessao(req.headers.cookie);
     if (!t || !sessaoValida(t)) { ws.close(1008, 'sem sessao'); return; }
+    if (paginaVelha(req, pastaRenderer)) { ws.close(1008, 'sessao: a tela mudou de versao'); return; }
     ws.ck = t;                       // guarda a sessao deste telefone para reconferir depois
     clientes.add(ws); ouvintes.add(ws);
+    // 22/12: quem pede (?ola) ouve quem e este servidor, para nao repetir pedido depois de um reinicio
+    if (String(req.url).includes('?ola')) { try { ws.send(JSON.stringify({ tipo: 'ola', instancia })); } catch {} }
     aoLog && aoLog('telefone conectado');
     ws.on('close', () => {
       for (const requestId of detalhes) {
@@ -529,23 +593,25 @@ function criar({ pastaRenderer, handlers, ouvintes, rotas = {}, porta, senha, ao
       let m; try { m = JSON.parse(bruto.toString()); } catch { return; }
       if (!m || typeof m !== 'object' || Array.isArray(m) || m.tipo !== 'chamada' || typeof m.nome !== 'string'
         || !(Number.isSafeInteger(m.id) || typeof m.id === 'string')) return;
-      // So passa o que esta na lista PERMITIDOS la de cima. O resto nem chega no comando.
-      if (!PERMITIDOS.has(m.nome)) {
-        aoLog && aoLog('telefone pediu comando fora da lista: ' + m.nome);
-        // mesma resposta que o renderer/web.js ja da nos comandos so do Mac: a tela avisa na
-        // hora, em vez de o toque ficar dois minutos esperando uma resposta que nao vem
-        try { ws.send(JSON.stringify({ tipo: 'resposta', id: m.id, resposta: { error: 'Este comando só funciona no Mac.' }, erro: null })); } catch {}
-        return;
-      }
-      const fn = handlers[m.nome];
-      let resposta = null, erro = null;
-      const requestId = m.nome === 'detalhe:perguntar' && m.arg && m.arg.requestId;
-      const jaRastreado = detalhes.has(requestId);
-      if (typeof requestId === 'string') detalhes.add(requestId);
-      try { resposta = fn ? await fn(contexto, m.arg) : null; if (!fn) erro = 'comando desconhecido: ' + m.nome; }
-      catch (e) { erro = String(e && e.message || e); }
-      finally { if (typeof requestId === 'string' && !jaRastreado) detalhes.delete(requestId); }
-      try { ws.send(JSON.stringify({ tipo: 'resposta', id: m.id, resposta, erro })); } catch {}
+      const r = await atenderPedido(memoria, '', m, async () => {
+        // So passa o que esta na lista PERMITIDOS la de cima. O resto nem chega no comando.
+        if (!PERMITIDOS.has(m.nome)) {
+          aoLog && aoLog('telefone pediu comando fora da lista: ' + m.nome);
+          // mesma resposta que o renderer/web.js ja da nos comandos so do Mac: a tela avisa na
+          // hora, em vez de o toque ficar dois minutos esperando uma resposta que nao vem
+          return { resposta: { error: 'Este comando só funciona no Mac.' }, erro: null };
+        }
+        const fn = handlers[m.nome];
+        let resposta = null, erro = null;
+        const requestId = m.nome === 'detalhe:perguntar' && m.arg && m.arg.requestId;
+        const jaRastreado = detalhes.has(requestId);
+        if (typeof requestId === 'string') detalhes.add(requestId);
+        try { resposta = fn ? await fn(contexto, m.arg) : null; if (!fn) erro = 'comando desconhecido: ' + m.nome; }
+        catch (e) { erro = String(e && e.message || e); }
+        finally { if (typeof requestId === 'string' && !jaRastreado) detalhes.delete(requestId); }
+        return { resposta, erro };
+      });
+      try { ws.send(JSON.stringify({ tipo: 'resposta', id: m.id, resposta: r.resposta, erro: r.erro })); } catch {}
     });
   });
 
@@ -638,8 +704,15 @@ function criar({ pastaRenderer, handlers, ouvintes, rotas = {}, porta, senha, ao
     try { servidor.closeAllConnections(); } catch {}
   };
 
+  // "Desconectar aparelhos": passa a valer a senha nova e nenhum login antigo serve mais
+  const trocarSenha = (nova) => {
+    senha = nova; senhaHash = hash(nova); sessoes.clear();
+    try { guardarSessoes(); } catch { aoLog && aoLog('Nao consegui gravar os logins do celular.'); }
+    for (const ws of [...clientes]) { try { ws.close(1008, 'sessao encerrada'); } catch {} ouvintes.delete(ws); }
+  };
+
   return {
-    servidor, fechar, pronto,
+    servidor, fechar, pronto, trocarSenha,
     // get/set em vez de campo fixo: main.js faz 'web.endereco = end' quando o tailscale
     // responde, e essa escrita precisa chegar em mesmaOrigem()/receberUpload() acima.
     get endereco() { return enderecoAtual; },
@@ -647,14 +720,28 @@ function criar({ pastaRenderer, handlers, ouvintes, rotas = {}, porta, senha, ao
   };
 }
 
+/* A casca da mini página (celular e time). Sem dado nenhum; trancada pela CSP: sandbox, sem rede, sem
+   formulário, sem quadro dentro. O HTML da página chega por postMessage (mini-pagina.js). */
+function mandarMiniCasca(res) {
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex',
+    'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
+    'Content-Security-Policy': "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; frame-src 'none'; worker-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'" });
+  return res.end('<!doctype html><meta charset="utf-8"><body style="margin:0;font:14px system-ui;color:#888;display:grid;place-items:center;height:100vh">carregando…</body>'
+    + '<script>addEventListener("message",function m(e){if(e.source!==parent||!e.data||typeof e.data.miniPagina!=="string")return;removeEventListener("message",m);'
+    + 'var h=e.data.miniPagina.replace(/<meta[^>]*viewport[^>]*>/gi,"");document.open();document.write(h);document.close();});</script>');
+}
+
 const TIPOS_MIDIA = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif',
-  '.webp': 'image/webp', '.heic': 'image/heic', '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm', '.m4v': 'video/mp4' };
+  '.webp': 'image/webp', '.heic': 'image/heic', '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm', '.m4v': 'video/mp4',
+  '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.opus': 'audio/ogg', '.pdf': 'application/pdf' };
 function mandarMidiaDoMac(req, res, caminho) {
   const tipo = TIPOS_MIDIA[path.extname(String(caminho)).toLowerCase()];
   if (!tipo || !path.isAbsolute(caminho) || caminho.includes('\0')) { res.writeHead(404); return res.end(); }
   let st; try { st = fs.statSync(caminho); } catch { res.writeHead(404); return res.end(); }
   if (!st.isFile()) { res.writeHead(404); return res.end(); }
   const cab = { 'Content-Type': tipo, 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, max-age=600', 'X-Content-Type-Options': 'nosniff' };
+  // PDF só desce como arquivo (botão Baixar): nunca abre como página dentro do endereço do Cockpit
+  if (tipo === 'application/pdf') cab['Content-Disposition'] = "attachment; filename*=UTF-8''" + encodeURIComponent(path.basename(caminho));
   // o Safari so toca video se o servidor entregar pedacos (Range)
   const m = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range || ''));
   if (m && (m[1] || m[2])) {
@@ -666,6 +753,39 @@ function mandarMidiaDoMac(req, res, caminho) {
   }
   res.writeHead(200, { ...cab, 'Content-Length': st.size });
   fs.createReadStream(caminho).on('error', () => res.destroy()).pipe(res);
+}
+
+/* 22/12: texto (js, css, html, svg, json) vai compactado, do jeito que o navegador aceitar. Cada arquivo é
+   compactado UMA vez, fora da linha principal (zlib assíncrono: o motor é o mesmo processo do app) e fica
+   guardado junto da cópia na memória. Imagem, vídeo e PDF seguem como são. */
+const COMPACTA = new Set(['.js', '.mjs', '.css', '.html', '.svg', '.json']);
+function codificacao(req, arq, tamanho) {
+  if (!COMPACTA.has(path.extname(arq)) || tamanho < 1024) return '';
+  const aceita = String((req && req.headers && req.headers['accept-encoding']) || '').toLowerCase().split(',')
+    .filter((x) => !/;\s*q=0(\.0*)?\s*$/.test(x)).map((x) => x.split(';')[0].trim());
+  return aceita.includes('br') ? 'br' : aceita.includes('gzip') ? 'gzip' : '';
+}
+function compactar(item, enc) {
+  if (!item[enc]) item[enc] = new Promise((ok) => {
+    const fim = (e, dados) => ok(e ? null : dados);
+    // qualidade 6: perto do máximo e rápido (o 11 leva segundos no app.js)
+    if (enc === 'br') zlib.brotliCompress(item.dados, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 6, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: item.dados.length } }, fim);
+    else zlib.gzip(item.dados, { level: 9 }, fim);
+  });
+  return item[enc];
+}
+// a mesma etiqueta de sempre; a versão compactada leva W/ (mesmo conteúdo, outros bytes)
+function cabecalhos(arq, etiqueta, enc) {
+  return { ETag: (enc ? 'W/' : '') + etiqueta, 'Cache-Control': 'no-cache', ...(COMPACTA.has(path.extname(arq)) ? { Vary: 'Accept-Encoding' } : {}) };
+}
+function entregar(res, arq, item, tipo, etiqueta, enc) {
+  const vai = (dados, como) => {
+    if (res.destroyed) return;   // desistiu enquanto compactava
+    res.writeHead(200, { 'Content-Type': tipo, 'Content-Length': dados.length, ...(como ? { 'Content-Encoding': como } : {}), ...cabecalhos(arq, etiqueta, como) });
+    res.end(dados);
+  };
+  if (!enc) return vai(item.dados, '');
+  compactar(item, enc).then((z) => vai(z || item.dados, z ? enc : ''));
 }
 
 function mandarArquivo(req, res, arq) {
@@ -681,8 +801,9 @@ function mandarArquivo(req, res, arq) {
      fica com versao velha — mexeu no arquivo, muda a hora, muda o selo, e ele baixa na hora. */
   const etiqueta = '"' + selo + '"';
   const trazida = String((req && req.headers && req.headers['if-none-match']) || '');
+  const enc = codificacao(req, arq, st.size);
   if (trazida && trazida.split(',').some((x) => x.trim().replace(/^W\//, '') === etiqueta)) {
-    res.writeHead(304, { ETag: etiqueta, 'Cache-Control': 'no-cache' });
+    res.writeHead(304, cabecalhos(arq, etiqueta, enc));
     return res.end();
   }
   let item = cacheArq.get(arq);
@@ -690,13 +811,65 @@ function mandarArquivo(req, res, arq) {
     try { item = { selo, dados: fs.readFileSync(arq) }; cacheArq.set(arq, item); }
     catch { res.writeHead(404); return res.end('nao achei'); }
   }
-  res.writeHead(200, {
-    'Content-Type': TIPOS[path.extname(arq)] || 'application/octet-stream',
-    'Content-Length': item.dados.length,
-    ETag: etiqueta,
-    'Cache-Control': 'no-cache',
-  });
-  res.end(item.dados);
+  entregar(res, arq, item, TIPOS[path.extname(arq)] || 'application/octet-stream', etiqueta, enc);
+}
+
+/* A MESMA index-web.html serve o celular (espelho do Mac) e o time (Cockpit da Equipe). O que é só de
+   um lado mora entre <!--so:celular--> e <!--so:time-->: cada servidor tira o pedaço do outro antes de
+   mandar. A classe ck-equipe no <html> é como o app.js sabe, desde a primeira linha, que está no time. */
+function paginaDe(html, lado, nome = 'Cockpit') {
+  const outro = lado === 'time' ? 'celular' : 'time';
+  const s = String(html).replace(new RegExp('<!--so:' + outro + '-->[\\s\\S]*?<!--/so:' + outro + '-->', 'g'), '')
+    .replace(/<!--\/?so:\w+-->/g, '').replace(/@NOME@/g, nome);
+  return lado === 'time' ? s.replace('<html lang="pt-BR"', '<html lang="pt-BR" class="ck-equipe"') : s;
+}
+/* O carimbo da tela sai do conteúdo dos arquivos dela. Vai no <html> da página e volta na ligação (/ws?ola=<carimbo>):
+   página de outra versão é mandada abrir de novo, já atualizada, com o que estava escrito guardado (web.js). */
+const carimbos = new Map();   // pasta -> { v, chave, em }
+function carimboDaTela(pasta) {
+  const c = carimbos.get(pasta);
+  if (c && Date.now() - c.em < 2000) return c.v;
+  const lista = [];
+  const anda = (d, fundo) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+      const f = path.join(d, e.name);
+      if (e.isDirectory()) { if (fundo && e.name !== 'vendor') anda(f, fundo - 1); continue; }
+      const st = fs.statSync(f); lista.push({ f, nome: e.name, chave: e.name + ':' + st.size + ':' + st.mtimeMs });
+    }
+  };
+  let v = '', chave = '';
+  try {
+    anda(pasta, 2); chave = lista.map((a) => a.chave).join('|');
+    if (c && c.v && c.chave === chave) { c.em = Date.now(); return c.v; }
+    const h = crypto.createHash('sha1');
+    for (const a of lista) h.update(a.nome + '|').update(fs.readFileSync(a.f));
+    v = h.digest('hex').slice(0, 12);
+  } catch { v = ''; }   // pasta no meio da troca: sem carimbo ninguém é mandado recarregar
+  carimbos.set(pasta, { v, chave, em: Date.now() });
+  return v;
+}
+function paginaVelha(req, pasta) {
+  const m = /[?&]ola(?:=([a-f0-9]*))?(?:&|$)/.exec(String((req && req.url) || ''));
+  if (m) { const v = m[1] && carimboDaTela(pasta); return !!v && m[1] !== v; }
+  return /Mozilla/.test(String((req && req.headers && req.headers['user-agent']) || ''));   // navegador que não diz nada é página de antes de 22/12
+}
+const cachePagina = new Map();   // arquivo|lado -> { selo, dados }
+function mandarPagina(req, res, arq, lado, nome) {
+  let st; try { st = fs.statSync(arq); } catch { res.writeHead(404); return res.end('nao achei'); }
+  const v = carimboDaTela(path.dirname(arq)), selo = lado + ':' + v + ':' + st.mtimeMs + ':' + st.size, etiqueta = '"' + selo + '"';
+  const trazida = String((req && req.headers && req.headers['if-none-match']) || '');
+  const enc = codificacao(req, arq, st.size);
+  if (trazida && trazida.split(',').some((x) => x.trim().replace(/^W\//, '') === etiqueta)) {
+    res.writeHead(304, cabecalhos(arq, etiqueta, enc));
+    return res.end();
+  }
+  const chave = arq + '|' + lado;
+  let item = cachePagina.get(chave);
+  if (!item || item.selo !== selo) {
+    try { item = { selo, dados: Buffer.from(paginaDe(fs.readFileSync(arq, 'utf8'), lado, nome).replace('<html lang="pt-BR"', '<html data-v="' + v + '" lang="pt-BR"')) }; cachePagina.set(chave, item); }
+    catch { res.writeHead(404); return res.end('nao achei'); }
+  }
+  entregar(res, arq, item, TIPOS['.html'], etiqueta, enc);
 }
 
 function paginaSenha(errou, detalhe = '') {
@@ -738,4 +911,5 @@ details{margin-top:28px;color:var(--ajuda);font-size:13px;line-height:1.6}summar
 </form></body></html>`;
 }
 
-module.exports = { criar, ipDaRede };
+// o Cockpit da Equipe (equipe-servidor.js) usa as MESMAS peças do servidor do celular
+module.exports = { criar, ipDaRede, mandarMiniCasca, receberUpload, mandarArquivo, mandarPagina, paginaDe, paginaVelha, mesmaOrigem, pastaDeColados, memoriaDePedidos, atenderPedido };

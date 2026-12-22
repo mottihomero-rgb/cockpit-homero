@@ -92,7 +92,7 @@ html[data-theme$="-hc"] :is(.na-cx,.at-cx,.p-modal:not(.como-menu) > .modal-cx,.
 #naAtalhosMac{display:contents}
 .na-atalhos{display:flex;flex-wrap:wrap;gap:6px;margin:0}
 .na-atalho{height:26px;max-width:100%;padding:0 10px;border:0;border-radius:7px;
-  display:inline-flex;align-items:center;gap:5px;cursor:pointer;
+  display:block;cursor:pointer;   /* em flex as reticências do nome longo não saem */
   background:var(--fill-3);color:var(--label-1);font:400 13px/16px var(--font-sans);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
   transition:background-color var(--dur-fast) ease-out}
@@ -158,7 +158,7 @@ html[data-theme$="-hc"] :is(.na-cx,.at-cx,.p-modal:not(.como-menu) > .modal-cx,.
 .at-busca-ic .ic{width:12px;height:12px}
 .at-busca input{flex:1;min-width:0;padding:0;border:0;outline:0;background:transparent;
   color:var(--label-1);font:400 12px/16px var(--font-sans)}
-.at-busca input::placeholder{color:var(--label-3)}
+.at-busca input::placeholder{color:var(--label-dica)}
 #atLista{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px 32px;align-items:start}
 .at-gr{margin:0;min-width:0;display:flex;flex-direction:column;gap:2px}
 .at-gr-n{margin:0;padding:0 0 4px;border:0;font:600 11px/16px var(--font-sans);color:var(--label-2);
@@ -275,6 +275,9 @@ html[data-theme$="-hc"] :is(.na-cx,.at-cx,.p-modal:not(.como-menu) > .modal-cx,.
 .cx-conta .ct-e{margin:0;font:400 11px/16px var(--font-sans);color:var(--label-2);
   font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* código e conta da VPS: fora da lista, botões sem moldura de 24 (12, --label-2, ícone de 12) */
+.cx-conta .ct-uso.ruim{color:var(--status-error)}
+.cx-conta .ct-uso.atencao{color:var(--status-wait-text)}
+.cx-conta .ct-linha.conta-suspensa :is(.ct-radio,.ct-txt){opacity:.5}
 .cx-conta .ct-mais{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0 0 -8px}
 .cx-conta .ct-mais:empty{display:none}
 .cx-conta .ct-acao{height:24px;padding:0 8px;border:0;border-radius:6px;background:transparent;cursor:pointer;
@@ -505,7 +508,7 @@ html[data-theme$="-hc"] .cx-terminal .term-link{border-top-color:rgba(255,255,25
      esquerda da área (--visor-x) o app.js mede ao abrir (muda com a coluna lateral). O véu dele
      é SÓ a área dos chats: a barra do topo e a barra de ícones ficam acesas (no desenho, E2, o
      escurecimento começa em 52,52; nas outras sheets ele pega a janela inteira). */
-  .modal.p-visor{position:fixed;top:var(--topo-altura,52px);right:0;bottom:0;left:var(--visor-x,52px);
+  .modal.p-visor{position:fixed;top:calc(var(--topo-altura,52px) + var(--avisos-altura,0px));right:0;bottom:0;left:var(--visor-x,52px);
     z-index:380;display:block;padding:16px 40px}
   /* O visor mora DENTRO do chat dono, e o chat em foco é um nível (z-index:1) menor que o título
      dos outros chats (.pane-nome, z-index:2, que por não ter dono entra no mesmo nível). Resultado:
@@ -604,6 +607,17 @@ html[data-theme$="-hc"] .cx-terminal .term-link{border-top-color:rgba(255,255,25
      "Configuração do…": o título fica inteiro e quem encolhe é o caminho da pasta, que já corta
      com "…" (a pasta inteira continua na dica) */
   :is(.p-modal:not(.como-menu),.modal.global) .cx-config .mo-tit{flex-shrink:0}
+}
+
+/* Visor de arquivo no telefone (22/12): com "Marcar e comentar" e "Baixar" por extenso, o nome do
+   arquivo sumia. Fica o nome; a pasta sai, e os botões têm tamanho de dedo. */
+@media (max-width:820px),(pointer:coarse) and (max-width:1100px){
+  :root:has(> head > link[href="celular.css"]) :is(.visor-caminho,.visor-gap,.visor-marcar .so-largo,.visor-abrir > span){display:none}
+  :root:has(> head > link[href="celular.css"]) .visor-top{height:52px;padding:0 6px 0 14px}
+  :root:has(> head > link[href="celular.css"]) .visor-nome{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  :root:has(> head > link[href="celular.css"]) .visor-marcar{height:36px;border-radius:10px}
+  :root:has(> head > link[href="celular.css"]) :is(.visor-abrir,.visor-x){width:40px;height:40px;padding:0;background:transparent}
+  :root:has(> head > link[href="celular.css"]) :is(.visor-abrir,.visor-x) .ic{width:18px;height:18px}
 }
 
 /* iPhone em pé: o zoom subiu para a barra do quadro e não cabe junto dos 4 botões do topo. No

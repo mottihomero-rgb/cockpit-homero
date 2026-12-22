@@ -74,7 +74,8 @@ function cloneDaFala(fala) {
   [...copia.querySelectorAll('canvas')].forEach((c, i) => {
     const o = originais[i];
     let dados = '';
-    try { dados = o && o.width && o.height ? o.toDataURL('image/png') : ''; } catch (_) { dados = ''; }
+    // gráfico de uma aba escondida mede zero (o celular pede de lá): vai a foto dele
+    try { dados = o && o.width && o.height ? o.toDataURL('image/png') : o && typeof fotoDoGrafico === 'function' ? fotoDoGrafico(o) : ''; } catch (_) { dados = ''; }
     if (!dados) { c.remove(); return; }
     const img = document.createElement('img');
     img.className = 'exp-canvas'; img.alt = ''; img.src = dados;
@@ -175,16 +176,18 @@ function avisarExportado(P, r) {
   return d;
 }
 
-async function exportarResposta(msg, formato, botao) {
+// doCelular: pedido do celular espelho: nada aparece no Mac (sem abrir o Finder, sem linha na conversa)
+async function exportarResposta(msg, formato, botao, doCelular) {
   if (!exportarDisponivel() || !msg) return null;
   const P = chatDaResposta(msg);
   if (botao) { botao.disabled = true; botao.classList.add('exportando'); }
   try {
     const falas = falasDaResposta(msg);
     await esperarResposta(falas);
-    const pedido = { ...instantaneoDaResposta(falas), formato };
+    const pedido = { ...instantaneoDaResposta(falas), formato, semRevelar: !!doCelular };
     let r;
     try { r = await window.api.exportarResposta(pedido); } catch (e) { r = { ok: false, error: (e && e.message) || String(e) }; }
+    if (doCelular) return r;
     if (r && r.ok) avisarExportado(P, r);
     else if (P && typeof avisoTemp === 'function') avisoTemp(P, 'Não consegui exportar: ' + ((r && r.error) || 'erro desconhecido'), true);
     return r;
@@ -203,7 +206,7 @@ function fecharMenuExportar() {
   doc.removeEventListener('mousedown', fora, true);
   doc.removeEventListener('keydown', tecla, true);
 }
-function abrirMenuExportar(msg, bt) {
+function abrirMenuExportar(msg, bt, fazer = exportarResposta) {   // fazer: o celular pede o arquivo ao Mac
   fecharMenuExportar();
   // janela separada (27/10/2026): o menu abre no documento do botão (a janela separada, se o chat estiver solto)
   const doc = (bt && bt.ownerDocument) || document, janela = doc.defaultView || window;
@@ -214,7 +217,7 @@ function abrirMenuExportar(msg, bt) {
     const b = document.createElement('button');
     b.type = 'button'; b.className = 'exp-item'; b.setAttribute('role', 'menuitem'); b.dataset.formato = formato;
     b.innerHTML = (typeof ico === 'function' ? ico(icone) : '') + '<span>' + texto + '</span>';
-    b.addEventListener('click', (e) => { e.stopPropagation(); fecharMenuExportar(); exportarResposta(msg, formato, bt); });
+    b.addEventListener('click', (e) => { e.stopPropagation(); fecharMenuExportar(); fazer(msg, formato, bt); });
     return b;
   };
   menu.append(item('png', 'photo', 'Imagem (PNG)'), item('pdf', 'doc', 'PDF'));
@@ -248,6 +251,7 @@ function botaoExportar(msg) {
     if (expMenuAberto && expMenuAberto.bt === bt) { fecharMenuExportar(); return; }
     abrirMenuExportar(msg, bt);
   });
+  bt.paraCelular = (formato) => exportarResposta(msg, formato, null, true);
   barraDeAcoes(msg).appendChild(bt);
   return bt;
 }

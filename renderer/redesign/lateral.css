@@ -126,7 +126,7 @@
 .side-busca{flex:1;min-width:0;height:100%;margin:0;padding:0;border:0;border-radius:0;background:transparent;
   color:var(--label-1);font:400 12px/15px var(--font-sans);outline:none}
 .side-busca:focus{border-color:transparent}
-.side-busca::placeholder{color:var(--label-3)}
+.side-busca::placeholder{color:var(--label-dica)}
 
 /* a lista de pastas abre como popover logo abaixo da linha (raio 12, padding 6, sombra de
    flutuar). Opaco (--bg-elevated) e não vidro: ele abre POR CIMA da coluna, que já é vidro, e
@@ -524,6 +524,23 @@ html[data-theme$="-hc"] .chave input:not(:checked):focus-visible{box-shadow:inse
   body:has(#btnGaveta) .hist-item.com-onde .hi-w{position:static;display:block;grid-column:3;grid-row:2}
   body:has(#btnGaveta) .hist-item.com-onde .hi-trecho{grid-column:1/-1;grid-row:3;margin-right:0}
   body:has(#btnGaveta) .hist-item.com-onde :is(.hi-fav,.hi-edit,.hi-grupo,.hi-mais){top:8px}
+
+  /* Mais lugar para o nome (21/12): no espelho e no time os quatro botões viram o "…" (as mesmas ações
+     estão no menu dele). Estrela e pasta só ficam quando ligadas, como marca na linha de baixo. */
+  :is(.ck-equipe body,body:has(#titlebar > #btnGaveta)) .hist-item :is(.hi-fav:not(.on),.hi-edit,.hi-grupo:not(.on)){display:none}
+  :is(.ck-equipe body,body:has(#titlebar > #btnGaveta)) .hist-item :is(.hi-fav,.hi-grupo).on{pointer-events:none}
+  :is(.ck-equipe body,body:has(#titlebar > #btnGaveta)) .hist-item .hi-mais{width:34px;height:34px;display:inline-grid;place-items:center;opacity:.75;margin:0}
+  :is(.ck-equipe body,body:has(#titlebar > #btnGaveta)) .hist-item .hi-mais .ic{width:16px;height:16px}
+  :is(.ck-equipe body,body:has(#titlebar > #btnGaveta)) .hist-item:not(.com-trecho):not(.com-onde){grid-template-columns:auto auto minmax(0,1fr) auto auto 34px}
+  :is(.ck-equipe body,body:has(#titlebar > #btnGaveta)) .hist-item:not(.com-trecho):not(.com-onde) :is(.hi-t,.pn-input){grid-column:1/6}
+  :is(.ck-equipe body,body:has(#titlebar > #btnGaveta)) .hist-item:not(.com-trecho):not(.com-onde) .hi-fav{grid-column:4;grid-row:2}
+  :is(.ck-equipe body,body:has(#titlebar > #btnGaveta)) .hist-item:not(.com-trecho):not(.com-onde) .hi-grupo{grid-column:5;grid-row:2}
+  :is(.ck-equipe body,body:has(#titlebar > #btnGaveta)) .hist-item:not(.com-trecho):not(.com-onde) .hi-mais{grid-column:6}
+  :is(.ck-equipe body,body:has(#titlebar > #btnGaveta)) .hist-item.com-onde .hi-t{padding-right:42px}
+  :is(.ck-equipe body,body:has(#titlebar > #btnGaveta)) .hist-item.com-onde:has(:is(.hi-fav,.hi-grupo).on) .hi-t{padding-right:88px}
+  :is(.ck-equipe body,body:has(#titlebar > #btnGaveta)) .hist-item.com-onde .hi-mais{top:2px;right:2px}
+  :is(.ck-equipe body,body:has(#titlebar > #btnGaveta)) .hist-item.com-onde .hi-fav{right:40px}
+  :is(.ck-equipe body,body:has(#titlebar > #btnGaveta)) .hist-item.com-onde .hi-grupo{right:64px}
 }
 
 /* Ajustes › Contas (26/09): logo + IA + conta e UM botão de vincular */

@@ -28,6 +28,12 @@ const JANELA_N = (() => { try { return Number(new URLSearchParams(location.searc
 const ESTA_TELA = (typeof window !== 'undefined' && window.SEM_ELECTRON)
   ? ('w' + Math.random().toString(36).slice(2, 7))
   : (JANELA_N ? 'j' + JANELA_N + '_' : '');
+/* 21/12/2026: UM código só para o Mac, o celular e o time. Quem serve a página marca o <html>:
+   classe "ck-equipe" = Cockpit da Equipe (navegador, servidor no PC do time). O celular é navegador
+   (SEM_ELECTRON) sem essa marca. O que só vale no time fica atrás de EQUIPE, nunca de SEM_ELECTRON. */
+const EQUIPE = !!(typeof document !== 'undefined' && document.documentElement && document.documentElement.classList
+  && document.documentElement.classList.contains('ck-equipe'));
+const NOME_RAIZ = EQUIPE ? 'Minha pasta' : 'Mac inteiro';   // a pasta pessoal de quem está usando
 const panes = new Map();     // id -> objeto do painel
 const motoresTrocandoConta = new Set();
 // cada ABA e uma pasta de projeto; dentro dela ficam os chats lado a lado
@@ -160,12 +166,30 @@ markdownSeguro.html = () => '';
    texto: o Codex entregava "[Baixar arte](/Users/.../arte.png)" e a entrega sumia da conversa,
    sem link, sem imagem e sem caminho. Aqui so marca o caminho; quem liga o clique e a
    miniatura e o linkarArquivos, que sabe de qual painel (Mac ou VPS) a fala veio. */
+/* 17/12/2026: no Windows a IA cita "C:\\Users\\...\\arte.pdf". A tela inteira trabalha com "/": vira "/Users/.../arte.pdf",
+   que o servidor (que roda no C:) abre do mesmo jeito. Antes o link com C: era jogado fora e a entrega virava texto morto. */
+const barraNormal = (c) => { c = String(c || ''); return /^\/?[A-Za-z]:[\\/]/.test(c) ? c.replace(/^\/?[A-Za-z]:/, '').replace(/\\/g, '/') : c; };
+const EXT_DE_ARQUIVO = /\.(png|jpe?g|gif|webp|bmp|svg|heic|pdf|docx?|xlsx?|pptx?|csv|tsv|txt|md|rtf|html?|json|ya?ml|js|ts|jsx|tsx|css|py|sh|sql|zip|mp4|m4v|mov|webm|mp3|m4a|aac|wav|ogg|opus|srt|vtt)$/i;
 const caminhoDoLink = (href) => {
   let h = String(href || '').trim();
   if (/^file:\/\//i.test(h)) h = h.replace(/^file:\/\//i, '');
-  if (!h.startsWith('/') || h.startsWith('//')) return '';
+  h = barraNormal(h);
+  if (!h.startsWith('/') || h.startsWith('//')) {
+    /* 11/12/2026 (Cockpit da Equipe): a IA cita a entrega com caminho curto ("entregas/arte.png").
+       Marca como relativo; o linkarArquivos completa com a pasta da conversa do painel. */
+    try { h = decodeURIComponent(h); } catch {}
+    h = h.replace(/^\.\//, '');
+    if (/^[a-z][a-z0-9+.-]*:/i.test(h) || h.startsWith('#') || h.startsWith('/') || /(^|\/)\.\.(\/|$)/.test(h)) return '';
+    if (/^www\./i.test(h) || !EXT_DE_ARQUIVO.test(h)) return '';
+    return 'rel:' + h;
+  }
   try { h = decodeURIComponent(h); } catch {}
   return h;
+};
+const caminhoCompleto = (P, c) => {
+  c = String(c || '');
+  if (!c.startsWith('rel:')) return c;
+  return (P && P.cwd ? String(P.cwd).replace(/\/+$/, '') + '/' : '') + c.slice(4);
 };
 const linkDeArquivo = (caminho, text, img) => '<a class="arquivo" href="#" data-caminho="' + escaparAtributo(caminho) + '"'
   + (img ? ' data-img="1"' : '') + '>' + (text || escaparAtributo(caminho.split('/').pop())) + '</a>';
@@ -183,8 +207,13 @@ marked.setOptions({ breaks: true, gfm: true, renderer: markdownSeguro });
 /* 26/09: as pastas novas têm espaço no nome ("~/Projetos/Maria/Carrossel da Loja - 26-09-2026")
    e o markdown não aceita espaço dentro de "(...)" do link: a entrega da IA virava texto morto.
    Antes de ler, o caminho de arquivo com espaço vai entre < >, que o markdown aceita. */
-const linksComEspaco = (md) => String(md || '').replace(/\]\(((?:file:\/\/)?\/(?:Users|Volumes|private|tmp|home|opt|srv|var|root)\/[^()\n<>]*?\s[^()\n<>]*?)\)/g,
-  (_m, caminho) => '](<' + caminho + '>)');
+const linksComEspaco = (md) => String(md || '')
+  // caminho do Windows dentro do link: vira "/" ANTES do markdown ler (nele, "\_" e "\-" comem a barra)
+  .replace(/\]\(<?((?:file:\/\/\/?)?[A-Za-z]:[\\/][^\n<>]*?\.[A-Za-z0-9]{1,6})>?\)/g, (_m, c) => '](<' + barraNormal(c.replace(/^file:\/\/\/?/i, '')) + '>)')
+  .replace(/\]\(((?:file:\/\/)?\/(?:Users|Volumes|private|tmp|home|opt|srv|var|root)\/[^()\n<>]*?\s[^()\n<>]*?)\)/g,
+  (_m, caminho) => '](<' + caminho + '>)')
+  // caminho curto com espaço ("entregas/BEM SEU TIPO - arte.png") também vai entre < >
+  .replace(/\]\(((?:\.\/)?(?:entregas|documentos)\/[^()\n<>]*?\s[^()\n<>]*?)\)/g, (_m, caminho) => '](<' + caminho + '>)');
 marked.use({ hooks: { preprocess: linksComEspaco } });
 
 const EF_PT = { minimal: 'Mínimo', low: 'Leve', medium: 'Médio', high: 'Alto',
@@ -206,7 +235,9 @@ const EF_NOVO = 'xhigh';
    conversa" e troca de motor no mesmo chat; conversa restaurada mantém o que estava salvo.
    Se o modelo sumir da lista do motor, cai no padrão dele (fillModels). */
 const PADRAO_NOVO = {
-  claude: { model: 'claude-opus-5-5[1m]', effort: 'high' },
+  // 21/12/2026: Opus 5.6 1M (antes Opus 5.5 1M). No time, o servidor diz qual é (configDe): só vale modelo que o
+  // Claude de lá conhece. O 5.5 daqui é só a reserva para quando ele não disser.
+  claude: { model: EQUIPE ? 'claude-opus-5-5' : 'claude-opus-5-6[1m]', effort: 'high' },
   codex: { model: 'gpt-6-sol', effort: 'high' },
 };
 const modeloNovo = (eng) => {
@@ -230,15 +261,22 @@ const ENTRA_MSG = 'MENSAGEM NOVA NO MEIO DO TRABALHO (ele mandou pelo botão "En
 const ULTRACODE_MSG = 'MODO ULTRACODE LIGADO PELO USUÁRIO: eu autorizo explicitamente, para esta e para todas as tarefas substantivas desta conversa, o uso da ferramenta Workflow (orquestração multi-agente) e de subagentes em paralelo. Busque a resposta mais completa e correta, não a mais rápida ou barata. Isso substitui qualquer regra em contrário sobre não usar workflows sem eu pedir. Continue pedindo meu aval apenas para gastar dinheiro, publicar/enviar para fora, ou apagar o que já funciona.\n\nMODELO POR TAREFA (ao delegar a subagentes ou workflow, passe sempre o parâmetro model conforme a tarefa, para economizar sem perder qualidade): use Haiku (model: "haiku") para triagem, classificação, roteamento e leituras/extrações curtas; Sonnet (model: "sonnet") para execução mecânica — escrever/editar código, produzir conteúdo, buscas amplas em arquivos; reserve Opus para o planejamento e as decisões difíceis (que você, o orquestrador, já faz). Nunca rode em Opus um subagente que só classifica ou lê.\n\n---\n\n';
 
 let MODELOS_CLAUDE = [
-  { id: 'claude-opus-5-5', nome: 'Opus 5.5', desc: 'O mais forte de todos',
+  /* Opus 5.6 e Sonnet 5.6 lançados em 21/12/2026 (CLI 2.1.354 já reconhece). Os 5.5 ficam na lista. */
+  { id: 'claude-opus-5-6', nome: 'Opus 5.6', desc: 'O mais novo e mais forte de todos',
     efforts: ['low','medium','high','xhigh','max'], padraoEffort: 'xhigh', padrao: true },
+  { id: 'claude-opus-5-6[1m]', nome: 'Opus 5.6 (1M)', desc: 'O mais novo · 1 milhão de tokens',
+    efforts: ['low','medium','high','xhigh','max'], padraoEffort: 'xhigh' },
+  { id: 'claude-sonnet-5-6', nome: 'Sonnet 5.6', desc: 'O mais novo rápido, bom para o dia a dia',
+    efforts: ['low','medium','high','xhigh','max'], padraoEffort: 'xhigh' },
+  { id: 'claude-opus-5-5', nome: 'Opus 5.5', desc: 'A versão anterior do Opus',
+    efforts: ['low','medium','high','xhigh','max'], padraoEffort: 'xhigh' },
   { id: 'claude-opus-5-5[1m]', nome: 'Opus 5.5 (1M)', desc: 'Memória de até 1 milhão de tokens',
     efforts: ['low','medium','high','xhigh','max'], padraoEffort: 'xhigh' },
-  { id: 'claude-fable-5-1', nome: 'Fable 5.1', desc: 'Para tarefas mais exigentes',
+  { id: 'claude-fable-5-2', nome: 'Fable 5.2', desc: 'Para tarefas mais exigentes',
     efforts: ['low','medium','high','xhigh','max'], padraoEffort: 'xhigh' },
-  { id: 'claude-sonnet-5-5', nome: 'Sonnet 5.5', desc: 'Rápido e bom para o dia a dia',
+  { id: 'claude-sonnet-5-5', nome: 'Sonnet 5.5', desc: 'A versão anterior do Sonnet',
     efforts: ['low','medium','high','xhigh','max'], padraoEffort: 'xhigh' },
-  { id: 'claude-haiku-4-5-20251001', nome: 'Haiku 4.5', desc: 'O mais barato e veloz',
+  { id: 'claude-haiku-5-5', nome: 'Haiku 5.5', desc: 'O mais barato e veloz',
     efforts: ['low','medium','high'], padraoEffort: 'high' },
 ];
 let MODELOS_CODEX = null;   // vem do proprio Codex
@@ -349,7 +387,7 @@ const shortPath = (p) => (NA_VPS(p) ? 'VPS ' + semPrefixo(p) : String(p || '').r
 const nomePasta = (p) => {
   if (!p) return 'Pasta';
   if (NA_VPS(p)) { const c = semPrefixo(p); return 'VPS: ' + (c.split('/').filter(Boolean).pop() || '/'); }
-  if (p === HOME) return 'Pasta: Mac inteiro';
+  if (p === HOME) return 'Pasta: ' + NOME_RAIZ;
   return 'Pasta: ' + (p.split('/').pop() || p);
 };
 /* Um caminho citado por um painel que roda NA VPS mora na VPS, nao aqui. Sem esta cura, um
@@ -377,8 +415,8 @@ function piscar(P) {
 // nome curto do projeto que aparece na aba
 function nomeProjeto(cwd) {
   if (NA_VPS(cwd)) { const c = semPrefixo(cwd); return c.split('/').filter(Boolean).pop() || 'VPS'; }
-  if (!cwd || cwd === HOME) return 'Mac inteiro';
-  return cwd.split('/').filter(Boolean).pop() || 'Mac inteiro';
+  if (!cwd || cwd === HOME) return NOME_RAIZ;
+  return cwd.split('/').filter(Boolean).pop() || NOME_RAIZ;
 }
 
 // cria a aba de um projeto: uma pasta, e dentro dela os chats lado a lado
@@ -452,18 +490,24 @@ function pintarAba(A) {
 }
 
 /* Tarja na faixa de avisos para o chat que travou esperando ELE e está FORA da vista (outra
-   aba, ou sem foco). No chat que ele está olhando a tarja seria ruído: o pedido já está na
+   aba, rolado para fora, ou janela sem uso). No chat que está na tela a tarja seria ruído: o pedido já está na
    frente dele. O aviso do sistema não resolvia isto — ele só dispara com a janela do Cockpit
    atrás, ou seja, justamente quando ele NÃO está usando o app. */
 function avisarQuemEspera() {
   if (!$('#faixaAvisos')) return;
   const vivos = new Set();
+  const tampado = !!document.querySelector('.espaco:not(.oculta) .p-visor:not(.hidden)');   // arquivo aberto por cima dos chats desta aba
   for (const P of panes.values()) {
     const e = estadoDoPainel(P);
     // episódio novo de espera: o X que ele deu na espera anterior não vale para esta
     if (e.cls !== 'espera') { P.esperaDesde = 0; continue; }
     if (!P.esperaDesde) P.esperaDesde = Date.now();
-    if (P === focusPane && abaDe(P) === abaAtiva) continue;
+    if (!tampado && P === focusPane && abaDe(P) === abaAtiva) continue;
+    // ao lado do que está em foco, mas na aba da frente e à vista, com a janela em uso: também já está vendo
+    if (!tampado && abaDe(P) === abaAtiva && P.el && document.hasFocus && document.hasFocus()) {
+      const r = P.el.getBoundingClientRect();
+      if (r.width > 0 && r.right > 40 && r.left < window.innerWidth - 40) continue;
+    }
     if (P.estudo && typeof estudoVisivel === 'function' && estudoVisivel(P)) continue;   // g2-estudar: pop-up à vista não precisa de tarja
     const id = 'espera-' + P.id + '-' + P.esperaDesde;
     vivos.add(id);
@@ -477,8 +521,16 @@ function avisarQuemEspera() {
   // atendido: some da faixa na hora, sem esperar prazo nenhum
   try { $$('#faixaAvisos [data-aviso^="espera-"]').forEach((t) => { if (!vivos.has(t.dataset.aviso)) t.remove(); }); } catch {}
 }
+// o que está à vista muda sem a espera mudar: janela que ganha ou perde o foco, tamanho e rolagem
+if (window.addEventListener) for (const ev of ['focus', 'blur', 'resize', 'scrollend']) window.addEventListener(ev, () => avisarQuemEspera(), ev === 'scrollend');
 // a espera começou ou acabou: repinta a bolinha da aba daquele chat e refaz a faixa
 function marcarEspera(P) {
+  // o tempo que o motor fica parado esperando ELE não é trabalho: sai do "Levou"
+  if (P && P.t0) {
+    const espera = estadoDoPainel(P).cls === 'espera';
+    if (espera && !P.paradoDesde) P.paradoDesde = Date.now();
+    else if (!espera && P.paradoDesde) { P.paradoMs = (P.paradoMs || 0) + Date.now() - P.paradoDesde; P.paradoDesde = 0; }
+  }
   const A = P && abaDe(P);
   if (A) pintarAba(A);
   pintarPonto(P);          // o ponto do próprio chat muda junto com a bolinha da aba
@@ -528,9 +580,9 @@ function ativarAbaProjeto(A) {
     if (!q) continue;
     if (veioDeOutra) {
       q.precisaRolar = false; q.rolagemPendente = false; q.rolagem = { noFim: true };
-      const fim = () => { if (q.chat && q.chat.isConnected && panes.get(q.id) === q && abaAtiva === A) q.chat.scrollTop = q.chat.scrollHeight; };
+      const fim = () => { if (q.chat && q.chat.isConnected && panes.get(q.id) === q && abaAtiva === A) rolarProFim(q); };
       requestAnimationFrame(fim); setTimeout(fim, 180);
-    } else if (q.precisaRolar) { q.precisaRolar = false; q.rolagemPendente = false; requestAnimationFrame(() => { q.chat.scrollTop = q.chat.scrollHeight; }); }
+    } else if (q.precisaRolar) { q.precisaRolar = false; q.rolagemPendente = false; requestAnimationFrame(() => rolarProFim(q)); }
     else if (q.rolagemPendente) requestAnimationFrame(() => { if (devolverRolagem(q)) q.rolagemPendente = false; });
   }
   // abriu a pasta: os chats que não são o da resposta pendente ficam apagados, o pendente fica aceso
@@ -545,14 +597,16 @@ function ativarAbaProjeto(A) {
   avisarQuemEspera();     // chegou no chat que esperava: a tarja dele sai da faixa
 }
 
+// o X da pasta faz a mesma pergunta no Mac e no celular (espelho.js)
+function perguntaDeFecharPasta(n) {
+  return 'Tem ' + (n === 1 ? 'um chat' : n + ' chats') + ' desta pasta trabalhando.\n\nFechar a pasta joga fora o que '
+    + (n === 1 ? 'ele está' : 'eles estão') + ' fazendo. Fechar mesmo assim?';
+}
 async function fecharAba(A) {
   if (!A) return;
   // mesma regra do chat: fechar a aba inteira com trabalho rodando dentro pergunta antes
   const ocupados = A.ordem.map(id => panes.get(id)).filter(q => q && (q.busy || agTrabalhando(q))).length;
-  if (ocupados) {
-    const q = ocupados === 1 ? 'um chat desta aba está trabalhando' : ocupados + ' chats desta aba estão trabalhando';
-    if (!confirm('Tem ' + q + '.\n\nFechar a aba joga fora o que eles estão fazendo. Fechar mesmo assim?')) return;
-  }
+  if (ocupados && !confirm(perguntaDeFecharPasta(ocupados))) return;
   if (typeof fecharEstudosDaAba === 'function') fecharEstudosDaAba(A);   // g2-estudar: o estudo é satélite da aba
   // A tela sai NA HORA; mandar parar os motores acontece por baixo, em paralelo.
   // Um por um e esperando cada um (o do Codex pode levar ate 1,5s) deixava a aba pendurada
@@ -637,8 +691,8 @@ async function aplicarPastaNaAba(A, p) {
   // só, agregado, e a aba muda inteira ou não muda (evita ficar com metade numa pasta e metade noutra)
   const ocupados = A.ordem.map(id => panes.get(id)).filter(q => q && (q.busy || agTrabalhando(q))).length;
   if (ocupados) {
-    const q = ocupados === 1 ? 'um chat desta aba está trabalhando' : ocupados + ' chats desta aba estão trabalhando';
-    if (!confirm('Tem ' + q + '.\n\nMudar a pasta joga fora o que eles estão fazendo. Mudar mesmo assim?')) return;
+    const [q, faz] = ocupados === 1 ? ['um chat', 'ele está'] : [ocupados + ' chats', 'eles estão'];
+    if (!confirm('Tem ' + q + ' desta aba trabalhando.\n\nMudar a pasta joga fora o que ' + faz + ' fazendo. Mudar mesmo assim?')) return;
   }
   if (typeof fecharEstudosDaAba === 'function') fecharEstudosDaAba(A);   // g2-estudar
   A.cwd = p;
@@ -897,7 +951,7 @@ function guardarRolagem(P) {
 function devolverRolagem(P) {
   const g = P && P.rolagem, c = P && P.chat;
   if (!g || !c || !c.isConnected || !c.clientHeight) return false;
-  if (g.noFim) { c.scrollTop = c.scrollHeight; return true; }
+  if (g.noFim) { rolarProFim(P); return true; }
   /* O passo que o Modo foco esconde (body.foco .exec/.think = display:none) fica SEM retangulo:
      getBoundingClientRect() vem tudo zero e a conta la embaixo viraria um numero solto — a
      leitura pulava telas inteiras ao LIGAR o foco. Nesse caso a ancora anda para o primeiro
@@ -959,6 +1013,7 @@ function newPane(opts = {}) {
     larguraColuna: Math.max(0, Math.min(2400, Number(opts.larguraColuna) || 0)),
     pesoAltura: Math.max(.1, Math.min(10, Number(opts.pesoAltura) || 1)),
     plano: normalizarPlano(opts.plano), planoAberto: opts.planoAberto !== false,
+    planoParou: !!opts.planoParou, planoFechou: !!opts.planoFechou,
     engine: motorDoPainel,
     cwd: opts.cwd || A.cwd,                // a pasta e a da aba
     model: opts.model || modeloNovo(motorDoPainel),
@@ -1041,6 +1096,7 @@ function newPane(opts = {}) {
      nada depois de clicar nela. O -1 deixa focar por clique sem entrar na fila do Tab. */
   const chatEl = $('.pane-chat', el);
   if (chatEl) { chatEl.setAttribute('tabindex', '-1'); chatEl.style.outline = 'none'; }
+  ligarIrAoFim(P);
   const grow = () => { inp.style.height = 'auto'; inp.style.height = Math.min(inp.scrollHeight, 190) + 'px'; };
   inp.addEventListener('input', grow);
   inp.addEventListener('keydown', (e) => {
@@ -1104,7 +1160,7 @@ function newPane(opts = {}) {
   inp.addEventListener('input', () => {
     const v = inp.value;
     const cursor = inp.selectionStart || v.length;
-    // so' abre no comeco da palavra: e-mail (fulano@gmail.com) nao dispara a busca de arquivos
+    // so' abre no comeco da palavra: e-mail (fulano@exemplo.com) nao dispara a busca de arquivos
     const mm = /(?:^|[\s(])@([^\s@]*)$/.exec(v.slice(0, cursor));
     if (mm) menuArquivos(P, mm[1]);
     // apagou o "@": fecha o menu e cancela a busca que ainda vinha pela rede (senao ela
@@ -1131,7 +1187,14 @@ function newPane(opts = {}) {
   const colar = async (e) => {
     const dt = e.clipboardData;
     const temTexto = dt && [...(dt.items || [])].some(i => i.kind === 'string' && i.type === 'text/plain');
-    const arquivos = dt ? [...(dt.files || [])].map(f => f.path).filter(Boolean) : [];
+    // time: a tela é um navegador, o arquivo não tem caminho; sobe pela mesma rota do "+", neste chat
+    if (EQUIPE && dt) {
+      // Excel e Word mandam junto uma foto da seleção ("image.png"): havendo texto, ela não vale
+      const soltos = [...(dt.files || [])].filter(f => !(temTexto && f.name === 'image.png'));
+      if (soltos.length) { e.preventDefault(); setFocus(P); for (const f of soltos) window.subirAnexo(P, f); }
+      return;
+    }
+    const arquivos = dt ? [...(dt.files || [])].map(caminhoDe).filter(Boolean) : [];
     if (arquivos.length) { e.preventDefault(); setFocus(P); await anexar(P, arquivos); return; }
     // Copiar do Excel, do Word ou de um site traz TEXTO e, junto, uma imagem da selecao.
     // Antes o codigo pegava a imagem e grudava um print fantasma na mensagem — e ainda por
@@ -1150,12 +1213,27 @@ function newPane(opts = {}) {
   el.addEventListener('dragleave', () => el.classList.remove('soltando'));
   el.addEventListener('drop', async (e) => {
     e.preventDefault(); el.classList.remove('soltando');
-    const fs = [...(e.dataTransfer.files || [])].map(f => f.path).filter(Boolean);
+    /* 26/11: arrastar imagem nao fazia nada. O Electron novo nao tem mais f.path, o caminho
+       vem pela ponte (caminhoDoArquivo). Imagem arrastada do navegador nao tem caminho:
+       vira arquivo em colados/ e entra como anexo do mesmo jeito. */
+    const lista = [...(e.dataTransfer.files || [])];
+    if (EQUIPE) { if (lista.length) setFocus(P); for (const f of lista) window.subirAnexo(P, f); return; }
+    const fs = [];
+    for (const f of lista) {
+      const c = caminhoDe(f);
+      if (c) { fs.push(c); continue; }
+      if (/^(image|video)\//.test(f.type || '')) {
+        const dados = await new Promise((ok) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => ok(''); r.readAsDataURL(f); });
+        const r = dados ? await window.api.imagemSalvar({ dados, prefixo: 'arrastada' }) : null;
+        if (r && r.arquivo) fs.push(r.arquivo);
+        else avisoTemp(P, 'Não consegui anexar a imagem: ' + ((r && r.error) || 'erro'), true);
+      }
+    }
     if (fs.length) { setFocus(P); await anexar(P, fs); }
   });
 
   $('.p-send', el).addEventListener('click', () => send(P));
-  $('.p-stop', el).addEventListener('click', () => { P.paradoPorMim = true; window.api.paneInterrupt({ paneId: id, engine: P.engine }); });
+  $('.p-stop', el).addEventListener('click', () => { P.paradoPorMim = true; window.api.paneInterrupt({ paneId: id, engine: P.engine })?.catch?.(e => avisoTemp(P, e.message, true)); });
 
   // botao do modo (abre o menu de Modos)
   $('.p-modo', el).addEventListener('click', (e) => { e.stopPropagation(); menuModos(P); });
@@ -1333,6 +1411,7 @@ function serializarChat(P) {
           ? { marco: P.nomeMarco || 0, curto: !!P.nomeCurto } : undefined,
         coluna: P.coluna, larguraColuna: P.larguraColuna, pesoAltura: P.pesoAltura,
         plano: P.plano || [], planoAberto: P.planoAberto,
+        planoParou: P.planoParou || undefined, planoFechou: P.planoFechou || undefined,
         // guarda a conversa para ela voltar cheia, e nao uma caixa vazia
         sessao: P.sessaoId || P.resumeId || '',
         arquivo: P.sessaoFile || '',
@@ -1454,6 +1533,7 @@ async function restaurarAbasCorpo(salvas) {
         serviceTier: c.serviceTier, experimentalContext: c.experimentalContext,
         collaborationMode: c.collaborationMode, notasId: c.notasId,
         coluna: c.coluna, pesoAltura: c.pesoAltura, plano: c.plano, planoAberto: c.planoAberto,
+        planoParou: c.planoParou, planoFechou: c.planoFechou,
         larguraColuna: c.larguraColuna || Number((String(c.larg || '').match(/([\d.]+)px$/) || [])[1]) || 0,
       });
       // o nome volta com o dono: dado por ele fica intocado; o da IA continua acompanhando
@@ -1465,6 +1545,7 @@ async function restaurarAbasCorpo(salvas) {
       // A largura antiga migrou para a coluna; a altura usa proporção.
       // ramo que fechou o app antes da 1a mensagem: continua sendo ramo (leva 8.3)
       if (c.fork) P.forkPendente = true;
+      if (c.rascunho) reporRascunho(P, c.rascunho);   // veio de outra janela com texto por mandar
       // chat que estava numa branch isolada volta nela (leva 10.5); o rotulo "⎇ nome" tem
       // de ser repintado aqui porque o newPane desenhou antes de saber do worktree
       if (c.worktree && !NA_VPS(c.cwd || a.cwd)) { P.worktree = c.worktree; mostrarPastaNoPainel(P); }
@@ -1904,7 +1985,7 @@ async function closePane(id, semPerguntar) {
     if (!confirm('O ' + nomeDoMotor(P.engine) + ' está trabalhando em “' + nome + '”.\n\nFechar agora joga fora o que ele está fazendo. Fechar mesmo assim?')) return;
   }
   // g2-estudar: a origem parada com o estudo dela respondendo também pergunta; depois, o estudo fecha junto
-  if (!P.estudo && !semPerguntar && !(P.busy || agTrabalhando(P)) && estudosOcupadosDe(P).length) {
+  if (!P.estudo && !semPerguntar && !(P.busy || agTrabalhando(P)) && typeof estudosOcupadosDe === 'function' && estudosOcupadosDe(P).length) {
     const nomeE = (P.titulo || '').trim().slice(0, 40) || 'este chat';
     if (!confirm('O estudo de “' + nomeE + '” está trabalhando.\n\nFechar este chat fecha o estudo e joga fora o que ele está fazendo. Fechar mesmo assim?')) return;
   }
@@ -2029,12 +2110,35 @@ function janelaConhecida(P) {
 
 async function compactarConversa(P) {
   if (P.busy) { avisoEnvio(P, 'Espere ele terminar para resumir a conversa.'); return; }
+  // Conversa reaberta: o motor ainda não subiu. Sobe com ELA, como no envio, e só então pede o resumo.
+  const ligar = !P.started && (P.engine === 'claude' || P.engine === 'codex' || EH_PROVEDOR(P.engine));
+  const fio = P.sessaoId || P.resumeId || null;
+  if (ligar && !fio) { avisoEnvio(P, 'Não há o que resumir.'); return; }
+  const falhou = (texto) => {
+    P.busy = false; setDot(P, P.started ? 'idle' : 'off'); pararTrabalho(P);
+    avisoEnvio(P, 'Não deu para resumir: ' + texto);
+  };
   P.busy = true; setDot(P, 'busy'); trabalhando(P, 'resumindo a conversa');
-  const r = await window.api.paneCompactar({ paneId: P.id, engine: P.engine });
-  if (r && r.error) {
-    P.busy = false; setDot(P, 'idle'); pararTrabalho(P);
-    avisoEnvio(P, 'Não deu para resumir: ' + r.error);
-  }
+  try {
+    if (ligar) {
+      const revisao = P.revisaoConversa || 0;
+      P.resumeId = fio; P.sessaoId = null;
+      // o mesmo pedido do envio (send), sem o que é só de mensagem
+      const inicio = await window.api.paneStart({ paneId: P.id, engine: P.engine, cwd: P.cwd,
+        model: modeloSemOrigem(P.model) || undefined, billing: modeloPorCreditos(P.model) ? 'api' : 'plan',
+        approval: modoDe(P).id, effort: esforcoDe(P), resumeId: fio, fork: P.forkPendente || undefined,
+        worktree: (P.engine === 'claude' && !NA_VPS(P.cwd) && P.worktree) || undefined,
+        ...(P.estudo ? { estudo: true } : {}), ...escolhasCodex(P) });
+      if (!painelAindaAtual(P, revisao)) return;
+      if (inicio && inicio.jaAberta) return falhou('esta conversa já está aberta ' + (inicio.onde || 'em outra tela') + '. Resuma de novo para trazer ela para cá.');
+      if (inicio === false || inicio && (inicio.error || inicio.ok === false)) return falhou(inicio && inicio.error || 'o motor não abriu.');
+      // a conversa não existe mais no motor: ele abriu uma vazia, e resumir o vazio não serve
+      if (inicio && inicio.nova) { window.api.paneStop({ paneId: P.id, engine: P.engine }); return falhou('esta conversa não existe mais.'); }
+      P.started = true; P.ultraAvisado = false; P.forkPendente = false;
+    }
+    const r = await window.api.paneCompactar({ paneId: P.id, engine: P.engine });
+    if (r && r.error) falhou(r.error);
+  } catch (e) { falhou(e && e.message || e); }
 }
 
 function pintarAnel(P) {
@@ -2053,7 +2157,8 @@ function pintarAnel(P) {
 
   // 26/09: o anel mora no topo do chat, no lugar do "84k / 1000k": o número vai na dica
   const conta = (P.tokens && P.janela) ? Math.round(P.tokens / 1000) + 'k de ' + Math.round(P.janela / 1000) + 'k · ' : '';
-  bt.title = 'Memória da conversa: ' + conta + pct + '%';
+  // conversa que o motor ainda não mediu (reaberta, nova) não é "0%": é sem leitura
+  bt.title = P.tokens ? 'Memória da conversa: ' + conta + pct + '%' : 'Memória: sem leitura';
 }
 
 function setDot(P, state) {
@@ -2312,12 +2417,11 @@ function limparContinuar(P) {
   const b = P && P.el && $('.p-cont', P.el);
   if (b) b.remove();
 }
-function enviarContinue(P) {
+// o "continue" vai por fora da caixa: o rascunho e os anexos que ele ainda não mandou ficam onde estão
+function enviarContinue(P, motivo) {
   if (!podeContinuar(P)) return;
-  const inp = P.el && $('.p-input', P.el);
-  if (!inp || inp.value.trim()) return;   // tem texto escrito: nao atropela
-  inp.value = 'continue';
-  send(P);
+  if (motivo) linhaAuto(P, motivo + ' · mandei "continue"');   // ele não escreveu: a linha diz por que saiu
+  send(P, 'continue', { continuar: true });
 }
 
 /* ===================== ULTIMA FALA COMO LEGENDA =====================
@@ -2415,7 +2519,31 @@ function pararTrabalho(P) {
   clearInterval(P.trabTimer); P.trabTimer = null;
   if (P.trabEl) { P.trabEl.remove(); P.trabEl = null; }
 }
-function atBottom(P) { return P.chat.scrollHeight - P.chat.scrollTop - P.chat.clientHeight < 100; }
+function atBottom(P, folga = 100) { return P.chat.scrollHeight - P.chat.scrollTop - P.chat.clientHeight < folga; }
+// botão redondo de "ir para o fim": só aparece com a conversa rolada para cima (caixa.css)
+function ligarIrAoFim(P) {
+  if (!P.chat) return;
+  const base = document.createElement('div');
+  base.className = 'p-fim-base';
+  base.innerHTML = '<button type="button" class="p-fim hidden" title="Ir para o fim" aria-label="Ir para o fim">'
+    + '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v10M4 9l4 4 4-4"/></svg></button>';
+  P.chat.after(base);
+  const bt = base.firstChild;
+  let larg = 0, topo = 0;
+  const ver = () => bt.classList.toggle('hidden', atBottom(P)), sozinha = () => window.MV && window.MV.rolando(P.chat);   // sozinha = a animação do telefone, não o dedo
+  bt.addEventListener('click', () => { P.chat.scrollTop = P.chat.scrollHeight; ver(); });
+  // subiu, nem que seja um pouco: solta, e o texto que chega não puxa a tela de volta. Desceu até o fim: acompanha de novo
+  P.chat.addEventListener('scroll', () => {
+    const t = P.chat.scrollTop, subiu = t < topo; topo = t;
+    if (P.chat.clientWidth === larg && !sozinha()) { if (subiu) P.noFim = atBottom(P, 2); else if (atBottom(P)) P.noFim = true; }
+    ver();
+  }, { passive: true });
+  // o clique abriu um cartão comprido (plano, comandos): a tela fica onde ele clicou
+  P.chat.addEventListener('click', () => { const h = P.chat.scrollHeight; setTimeout(() => { if (P.chat.scrollHeight > h && !atBottom(P)) P.noFim = false; }); }, true);
+  // abriu a lateral ou outro chat ao lado: o texto quebra em mais linhas, e quem estava no fim continua no fim
+  const largura = () => { const l = P.chat.clientWidth; if (larg && l && l !== larg && P.noFim) rolarProFim(P); larg = l || larg; ver(); };
+  try { new ResizeObserver(largura).observe(P.chat); new MutationObserver(ver).observe(P.chat, { childList: true }); } catch {}
+}
 function scroll(P, force) {
   // aba no fundo nao tem altura: guardo para rolar quando ela aparecer, e marco que chegou coisa nova
   const A = abaDe(P);
@@ -2424,7 +2552,15 @@ function scroll(P, force) {
     A.el.classList.add('nova');
     return;
   }
-  if (force || atBottom(P)) P.chat.scrollTop = P.chat.scrollHeight;
+  if (!force && P.noFim === false) return;   // ele subiu para ler: fica onde está
+  if (window.MV && window.MV.rolando(P.chat)) return;   // telefone: a mensagem dele está subindo; quando ela para, a tela desce sozinha
+  if (force || atBottom(P)) rolarProFim(P);
+  P.noFim = atBottom(P);
+}
+// o fim da conversa; chat ainda sem conversa fica no topo (no time, a tela de início começa pelo nome e pelos projetos)
+function rolarProFim(P) {
+  const primeiro = P.chat.firstElementChild;
+  P.chat.scrollTop = primeiro && primeiro.classList.contains('pane-empty') ? 0 : P.chat.scrollHeight;
 }
 
 /* 19/11: hora discreta em cada fala dele e no fim de cada resposta. Hoje sai só "14:32";
@@ -2511,6 +2647,23 @@ function marcarNaFila(P, d, texto) {
      no historico entre pintar a bolha e marcar a fila. */
   const i = Number(d.dataset.hist);
   (P.filaMsgs = P.filaMsgs || []).push({ el: d, texto, iHist: Number.isFinite(i) ? i : P.hist.length - 1 });
+  if (d.querySelector && !d.querySelector('.bt-tirar')) {
+    const tirar = document.createElement('button');
+    tirar.type = 'button'; tirar.className = 'msg-bt bt-tirar'; tirar.title = 'Tirar da fila'; tirar.innerHTML = ico('x');
+    tirar.setAttribute('aria-label', 'Tirar da fila');
+    tirar.onclick = (e) => { e.stopPropagation(); tirarDaFila(P, d); };
+    barraDeAcoes(d).appendChild(tirar);
+  }
+}
+// tira só ESTA mensagem da fila (se já saiu para o motor, não há o que tirar). O texto não volta para a caixa.
+function tirarDaFila(P, d) {
+  const fila = P.queued || [], i = fila.findIndex((x) => x.bolha === d);
+  if (i < 0) return;
+  const resto = fila.filter((_, n) => n !== i);
+  P.queued = resto.length ? resto : null;
+  if (!P.queued) P.filaPausada = false;
+  tirarBolha(P, d);
+  window.dispatchEvent(new Event('cockpit:salvar-rascunhos'));
 }
 
 /* tira do histórico o item de índice i e conserta o data-hist das mensagens seguintes
@@ -2579,11 +2732,18 @@ function botoesDaMinhaMensagem(P, d, texto) {
   bEdit.onclick = () => editarMinhaMensagem(P, d, texto);
   const bCopia = botaoCopiar('Copiar o que eu escrevi', () => texto);
   const bVolta = document.createElement('button');
-  bVolta.className = 'msg-bt'; bVolta.title = 'Voltar no tempo até aqui'; bVolta.innerHTML = ico('rewind');
+  bVolta.className = 'msg-bt msg-volta'; bVolta.title = 'Voltar no tempo até aqui'; bVolta.innerHTML = ico('rewind');
   /* 26/09: sem o stopPropagation o mesmo clique subia até o document, cujo fecharMenus apagava o
      menu no instante em que ele abria: "Voltar no tempo" nunca aparecia (igual aos outros botões
      que abrem menu, que já paravam o clique) */
   bVolta.onclick = (e) => { e.stopPropagation(); menuVoltarNoTempo(P, d, texto); };
+  bVolta.paraCelular = async (acao) => {
+    const feitas = (P.edicoes || []).slice(Number(d.dataset.edicoes || 0));
+    if (!acao) return { texto, n: feitas.length };
+    if (acao === 'desfazer') return desfazerDaqui(P, feitas);
+    const Q = await (acao === 'ramo' ? ramificarDaqui(P, d, abaDe(P)) : ramificarInteiro(P));
+    return { paneId: Q ? Q.id : '' };
+  };
   barra.appendChild(bCopia); barra.appendChild(bEdit); barra.appendChild(bVolta);
   if (P.estudo) { bEdit.remove(); bVolta.remove(); }   // g2-estudar: no estudo a fala só tem o copiar
 }
@@ -2645,9 +2805,9 @@ function editarMinhaMensagem(P, d, texto) {
    aplicar o contrário, de trás para frente. Voltar a CONVERSA o motor não deixa (a sessão
    dele não anda para trás), então o que se faz é abrir um chat novo levando o que foi dito
    até aquele ponto — que é a ramificação. */
-function menuVoltarNoTempo(P, d, texto) {
+function menuVoltarNoTempo(P, d, texto, longe) {   // longe: celular espelho ({ n, fazer }), que age no Mac
   const desde = Number(d.dataset.edicoes || 0);
-  const feitas = (P.edicoes || []).slice(desde);
+  const feitas = longe ? { length: longe.n } : (P.edicoes || []).slice(desde);
   const m = novoMenu(P);
   m.classList.add('menu-voltar');
   m.appendChild(tituloPopup('Voltar até aqui'));
@@ -2660,19 +2820,19 @@ function menuVoltarNoTempo(P, d, texto) {
     desc: !feitas.length ? 'Nada foi editado depois daqui'
       : feitas.length === 1 ? '1 edição para desfazer' : feitas.length + ' edições para desfazer',
     dica: 'aplica o contrário de cada edição feita depois desta mensagem, da última para a primeira',
-  }, () => desfazerDaqui(P, feitas)));
+  }, () => (longe ? longe.fazer('desfazer') : desfazerDaqui(P, feitas))));
   m.appendChild(elItem({
     ic: 'sparkles',
     nome: 'Ramificar a conversa a partir daqui',
     desc: 'Chat novo com o que foi dito até aqui',
     dica: 'abre um chat novo levando só o que foi dito até este ponto',
-  }, () => ramificarDaqui(P, d)));
+  }, () => (longe ? longe.fazer('ramo') : ramificarDaqui(P, d))));
   m.appendChild(elItem({
     ic: 'git-branch',
     nome: 'Ramificar levando a conversa inteira',
     desc: 'Chat novo com a conversa toda',
     dica: 'chat novo que lembra de TUDO, não de um resumo. O de origem fica intacto',
-  }, () => ramificarInteiro(P)));
+  }, () => (longe ? longe.fazer('ramoInteiro') : ramificarInteiro(P))));
 }
 
 async function desfazerDaqui(P, feitas) {
@@ -2687,7 +2847,9 @@ async function desfazerDaqui(P, feitas) {
       if (r && r.ok) ok++; else problemas.push(nomePasta(ed.arquivo) + ': ' + ((r && r.error) || 'erro'));
     }
   }
-  avisoTemp(P, ok + ' mudança(s) desfeita(s)' + (problemas.length ? ' · ' + problemas.length + ' não deu: ' + problemas[0] : ''));
+  const resumo = ok + ' mudança(s) desfeita(s)' + (problemas.length ? ' · ' + problemas.length + ' não deu: ' + problemas[0] : '');
+  avisoTemp(P, resumo);
+  return { msg: resumo };   // o celular espelho mostra o mesmo aviso
 }
 
 function ramificarDaqui(P, d, aba) {
@@ -2701,8 +2863,7 @@ function ramificarDaqui(P, d, aba) {
   Q.passarContexto = pedaco.map(h => '### ' + h.quem + ':\n' + (h.texto || '').trim()).join('\n\n');
   Q.titulo = 'Ramo de: ' + (P.titulo || 'conversa'); Q.nomeManual = false; Q.nomeCurto = false; Q.nomeDono = Q.hist; Q.nomeMarco = 0;
   pintarNome(Q);
-  avisoTemp(Q, 'Este chat continua de onde aquela mensagem estava. O chat de origem segue intacto.');
-  $('.p-input', Q.el).focus();
+  faixaDeRamo(Q, P, 'Ele lembra da conversa até aquela mensagem. A de origem segue intacta.');
   savePanes();   // sem isto o ramo reabria com o cwd da aba, não o cwd de onde saiu
   return Q;
 }
@@ -2775,13 +2936,13 @@ function ramoDeReserva(P, motivo, aba) {
   return ramificarDaqui(P, { dataset: { hist: String(P.hist.length - 1) } }, aba);
 }
 
-function faixaDeRamo(Q, P) {
+function faixaDeRamo(Q, P, dica) {
   clearEmpty(Q);   // a tela de "chat vazio" ocupa a altura toda e empurraria a faixa pra fora
   const d = document.createElement('div');
   d.className = 'troca'; d.innerHTML = '<span></span>';
   // na tela só o nome do ramo; o que ele significa fica no balão do mouse (redesenho 26/09)
   $('span', d).textContent = 'Ramo de “' + (P.titulo || 'conversa anterior') + '”';
-  d.title = 'Ele lembra da conversa inteira; a tela começa daqui. Escreva pra continuar.';
+  d.title = dica || 'Ele lembra da conversa inteira; a tela começa daqui. Escreva pra continuar.';
   Q.chat.appendChild(d);
   const c = $('.p-input', Q.el); if (c) c.focus();
 }
@@ -3227,7 +3388,7 @@ function vozEvento(P, ev) {
     vozTirarNivel(P);
     if (/macOS 26|idioma nao instalado|sem formato|conversor/.test(msg)) { ditadoWhisper(P); return; }
     // recado que ele consegue agir: onde fica a chave, e não o texto cru do programinha
-    if (/permiss/i.test(msg)) { avisoEnvio(P, 'O Mac não deixou usar o microfone. Libere em Ajustes do Sistema › Privacidade e Segurança › Microfone.'); return; }
+    if (/permiss/i.test(msg)) { avisoEnvio(P, EQUIPE ? 'O navegador não deixou usar o microfone. Libere nas permissões do site.' : 'O Mac não deixou usar o microfone. Libere em Ajustes do Sistema › Privacidade e Segurança › Microfone.'); return; }
     avisoEnvio(P, 'Não consegui ouvir: ' + msg);
     return;
   }
@@ -3302,7 +3463,7 @@ async function ditadoWhisper(P) {
        com cadeado (https). Aberto por http, navigator.mediaDevices nem existe. */
     if (window.SEM_ELECTRON) {
       if (!window.isSecureContext) {
-        avisoEnvio(P, 'No celular o áudio só funciona pelo link com cadeado (https) do Tailscale.');
+        avisoEnvio(P, 'No celular o áudio só funciona pelo link com cadeado' + (window.LINK_CELULAR ? ': ' + window.LINK_CELULAR : ' (https) do Tailscale.'));
       } else {
         avisoEnvio(P, 'O celular não deixou usar o microfone. Libere em Ajustes › Safari › Microfone.');
       }
@@ -3676,6 +3837,7 @@ function miniaturaDaEntrega(P, a, caminho) {
   const cx = document.createElement('span');
   cx.className = 'entrega-img';
   cx.title = 'abre aqui dentro';
+  cx.dataset.abrir = caminho;   // o celular so tem o desenho: e por aqui que ele sabe o que abrir
   cx.onclick = (e) => { e.preventDefault(); e.stopPropagation(); verArquivo(P, caminho); };
   /* A miniatura é um bloco (220×132 + o nome embaixo): colada logo depois do link ela partia
      o parágrafo ao meio e o "." do fim da frase caía embaixo da imagem. Agora ela entra DEPOIS
@@ -3696,13 +3858,68 @@ function miniaturaDaEntrega(P, a, caminho) {
     if (!r || r.tipo !== 'imagem' || !r.dados) { miniaturas.delete(caminho); cx.remove(); return; }
     const img = document.createElement('img');
     img.alt = a.textContent || ''; img.src = r.dados;
+    img.dataset.arquivo = caminho; img.dataset.v = r.mtime || '';   // no espelho vai o endereco, nao a imagem inteira (espelho.js)
     // quadro de raio 10 (o contorno de 1pt fica por cima da imagem) + o nome do arquivo em mono
     const quadro = document.createElement('span'); quadro.className = 'ei-quadro';
     const nome = document.createElement('span'); nome.className = 'ei-nome';
     nome.textContent = caminho.split('/').pop();
     quadro.appendChild(img);
     cx.append(quadro, nome);
+    if (r.mtime) abrirSozinho(P, caminho, r.mtime);
   });
+}
+/* 11/12/2026 (Cockpit da Equipe): a peça que a IA acabou de fazer abre SOZINHA no visor,
+   para a pessoa ver e já aprovar ou pedir ajuste. Só arquivo novo (feito nos últimos 10 min) e só uma vez
+   por arquivo (fica guardado no navegador): reabrir a conversa depois não abre tudo de novo. */
+const EXT_VIDEO = /\.(mp4|m4v|mov|webm)$/i;
+const videosConferidos = new Set();
+function abrirSozinho(P, caminho, mtime) {
+  if (!EQUIPE || !mtime || Math.abs(Date.now() - mtime) > 10 * 60 * 1000) return;
+  let vistos = [];
+  try { vistos = JSON.parse(localStorage.getItem('cockpit.autoAbertos') || '[]'); } catch {}
+  if (vistos.includes(caminho)) return;
+  vistos.push(caminho);
+  try { localStorage.setItem('cockpit.autoAbertos', JSON.stringify(vistos.slice(-300))); } catch {}
+  const v = $('.p-visor', P.el);
+  if (v && !v.classList.contains('hidden')) return;
+  verArquivo(P, caminho);
+}
+/* 11/12/2026: resposta AO VIVO que cita arte, vídeo ou PDF abre o primeiro no visor (vale também para
+   "abre a arte" de uma peça antiga). Histórico não passa por aqui (renderizarHistorico), então reabrir a conversa
+   não abre nada. Uma vez por balão de resposta. */
+function abrirEntregaDaFala(P, el) {
+  if (!EQUIPE || !el) return;
+  const a = [...el.querySelectorAll('a.arquivo[data-caminho]')]
+    .map((x) => caminhoDoPainel(P, caminhoCompleto(P, x.dataset.caminho)))
+    .find((c) => /\/entregas\//.test(c) && (EXT_MINIATURA.test(c) || EXT_VIDEO.test(c) || /\.pdf$/i.test(c)));
+  if (!a || el.dataset.abriu === a) return;
+  el.dataset.abriu = a;
+  const v = $('.p-visor', P.el);
+  if (v && !v.classList.contains('hidden')) return;
+  verArquivo(P, a);
+}
+/* Baixa o arquivo para o computador (ou celular) de quem está no navegador. */
+const linkDeBaixar = (caminho) => (window.ESPELHO ? '/espelho-arquivo?c=' : '/baixar?f=') + encodeURIComponent(caminho);
+// o que a rota /espelho-arquivo entrega ao celular (servidor-web.js, TIPOS_MIDIA)
+const EXT_AUDIO = /\.(mp3|m4a|aac|wav|ogg|opus)$/i;
+const noEspelho = (c) => !!window.ESPELHO && !NA_VPS(c) && (EXT_VIDEO.test(c) || EXT_AUDIO.test(c) || /\.(png|jpe?g|gif|webp|heic|pdf)$/i.test(c));
+function baixarArquivo(caminho) {
+  const a = document.createElement('a'); a.href = linkDeBaixar(caminho); a.setAttribute('download', caminho.split('/').pop());
+  document.body.appendChild(a); a.click(); a.remove();
+}
+/* Barra embaixo da arte ou do vídeo no visor (só no navegador): Aprovar, Pedir ajuste, Baixar e Abrir no Drive.
+   O link do Drive vem do porteiro (.porteiro/drive.json); enquanto a IA sobe, a barra fica olhando. */
+function barraEntrega(P, corpo, caminho, nome) {
+  const bar = document.createElement('div'); bar.className = 'visor-entrega';
+  const bt = (txt, cls, fn) => { const b = document.createElement('button'); b.type = 'button'; b.className = 've-bt ' + (cls || ''); b.textContent = txt; b.onclick = fn; bar.appendChild(b); return b; };
+  bt('Pedir ajuste', '', () => {
+    fecharVisor(P);
+    const inp = $('.p-input', P.el);
+    if (inp) { inp.value = 'Ajuste em ' + nome + ': '; inp.dispatchEvent(new Event('input', { bubbles: true })); inp.focus(); }
+  });
+  const baixar = document.createElement('a'); baixar.className = 've-bt'; baixar.textContent = 'Baixar';
+  baixar.href = '/baixar?f=' + encodeURIComponent(caminho); baixar.setAttribute('download', nome); bar.appendChild(baixar);
+  corpo.appendChild(bar);
 }
 
 function linkarArquivos(P, el) {
@@ -3712,10 +3929,15 @@ function linkarArquivos(P, el) {
      virar galeria. */
   let vitrine = 0;
   for (const a of el.querySelectorAll('a.arquivo[data-caminho]')) {
+    if (a.dataset.caminho.startsWith('rel:')) a.dataset.caminho = caminhoCompleto(P, a.dataset.caminho);
     const caminho = caminhoDoPainel(P, a.dataset.caminho);
     a.title = caminho;
     a.onclick = (e) => { e.preventDefault(); e.stopPropagation(); verArquivo(P, caminho); };
     if (EXT_MINIATURA.test(caminho) && vitrine < 6) { vitrine++; miniaturaDaEntrega(P, a, caminho); }
+    else if (EQUIPE && EXT_VIDEO.test(caminho) && !videosConferidos.has(caminho)) {
+      videosConferidos.add(caminho);
+      new Promise((ok) => ok(lerParaVisor(caminho))).then((r) => { if (r && r.mtime) abrirSozinho(P, caminho, r.mtime); }).catch(() => {});
+    }
   }
   /* Painel da VPS fala de caminho de LINUX (/home, /opt, /var…), que aqui no Mac nem existe.
      Por isso a peneira muda com o painel: raizes do Mac num painel local, raizes do Linux num
@@ -3727,7 +3949,7 @@ function linkarArquivos(P, el) {
      (testado: greedy sem o `?` atravessava frase inteira até um número tipo "2.5" mais adiante). */
   const re = NA_VPS(P.cwd)
     ? /(\/(?:home|root|opt|srv|var|etc|usr|mnt|media|data|tmp)\/(?:[^\s"'<>)]|\s(?=[^\s"'<>)])){1,200}?\.[A-Za-z0-9]{1,6})(?![A-Za-z0-9])/g
-    : /(\/(?:Users|tmp|private|Volumes)\/(?:[^\s"'<>)]|\s(?=[^\s"'<>)])){1,200}?\.[A-Za-z0-9]{1,6})(?![A-Za-z0-9])/g;
+    : /((?:[A-Za-z]:\\Users\\|\/(?:Users|tmp|private|Volumes)\/)(?:[^\s"'<>)]|\s(?=[^\s"'<>)])){1,200}?\.[A-Za-z0-9]{1,6})(?![A-Za-z0-9])/g;
   const andar = (no) => {
     for (const filho of [...no.childNodes]) {
       if (filho.nodeType === 3) {
@@ -3738,13 +3960,13 @@ function linkarArquivos(P, el) {
         let ult = 0, m;
         while ((m = re.exec(txt))) {
           if (m.index > ult) frag.appendChild(document.createTextNode(txt.slice(ult, m.index)));
-          const caminho = m[1];                       // guarda o valor: o m muda no proximo laço
+          const caminho = barraNormal(m[1]);          // guarda o valor: o m muda no proximo laço
           const a = document.createElement('a');
-          a.className = 'arquivo'; a.textContent = caminho; a.href = '#'; a.dataset.caminho = caminho;
+          a.className = 'arquivo'; a.textContent = EQUIPE ? caminho.split('/').pop() : caminho; a.href = '#'; a.dataset.caminho = caminho;
           a.title = 'abre aqui dentro';
           a.onclick = (e) => { e.preventDefault(); e.stopPropagation(); verArquivo(P, caminhoDoPainel(P, caminho)); };
           frag.appendChild(a);
-          ult = m.index + caminho.length;
+          ult = m.index + m[1].length;
         }
         if (ult < txt.length) frag.appendChild(document.createTextNode(txt.slice(ult)));
         filho.replaceWith(frag);
@@ -3760,6 +3982,7 @@ function linkarArquivos(P, el) {
     const tipo = document.createElement('span'); tipo.className = 'entrega-doc-tipo'; tipo.textContent = caminho.split('.').pop().toUpperCase();
     const nome = document.createElement('span'); nome.className = 'entrega-doc-nome'; nome.textContent = caminho.split('/').pop();
     const acao = document.createElement('span'); acao.className = 'entrega-doc-acao'; acao.textContent = 'Abrir e revisar';
+    card.dataset.abrir = caminho;
     card.append(tipo, nome, acao); card.onclick = e => { e.preventDefault(); e.stopPropagation(); verArquivo(P, caminho); };
     const par = a.closest('p'); if (par) par.after(card); else a.after(card);
   }
@@ -3785,6 +4008,7 @@ function textFinal(P, key, text) {
   b.el.classList.remove('chegando');   // a fala está inteira: sem o cursor de "ainda escrevendo"
   legendarTrabalho(P, text);
   linkarArquivos(P, b.el); marcarLinksWeb(b.el); botoesDeCopia(b); marcarRecibo(b.el);
+  abrirEntregaDaFala(P, b.el);
   if (P.trabEl) P.chat.appendChild(P.trabEl);
   scroll(P);
   // O delta já abriu este bloco. Só a entrada DELE pode ser atualizada pelo final.
@@ -3942,6 +4166,7 @@ function cartaoDeDiff(P, ed) {
   $('.dif-nm', cab).textContent = (ed.novo ? 'criou ' : '') + trecho;
   $('.dif-nm', cab).title = ed.arquivo || '';
   $('.dif-cnt', cab).innerHTML = '<b class="v">+' + mais + '</b> <b class="r">−' + menos + '</b>';
+  $('.dif-abrir', cab).dataset.abrir = caminhoDoPainel(P, ed.arquivo);
   $('.dif-abrir', cab).onclick = (e) => { e.stopPropagation(); verArquivo(P, caminhoDoPainel(P, ed.arquivo)); };
   cab.addEventListener('click', () => cx.classList.toggle('fechado'));
   cx.appendChild(cab);
@@ -4025,6 +4250,10 @@ function toolEnd(P, id, output, isErr, imagens) {
   t.out.textContent = txt;
   if (t.el.classList.contains('aberto')) scroll(P);
 }
+// os cartões vermelhos depois da última fala saem quando o próprio Cockpit já resolveu (voltou sozinho)
+function tirarErrosDoFim(P) {
+  for (let e = P.chat && P.chat.lastElementChild; e && !e.matches('.msg,.exec'); ) { const antes = e.previousElementSibling; if (e.matches('.note.err')) e.remove(); e = antes; }
+}
 function note(P, text, isErr) {
   if (!isErr) return;                 // a tela mostra so pergunta, trabalhando e resposta
   clearEmpty(P);
@@ -4032,6 +4261,62 @@ function note(P, text, isErr) {
   d.className = 'note err';
   d.textContent = text;
   P.chat.appendChild(d); scroll(P, true);
+}
+
+/* erro de conta (limite, suspensa, login): UM cartão. O mesmo erro chega como fala, como nota e no fim do turno,
+   então outro só entra depois de uma fala sua ou de uma resposta. `c` vem pronto do motor (g6Cartao). */
+const contaNoFim = (P) => { const u = $$(':scope > .msg, :scope > .exec, :scope > .erro-conta', P.chat).pop(); return !!u && u.classList.contains('erro-conta'); };
+// "às 23h", "às 9h30"; de outro dia, "24/12 às 9h"
+function quandoVolta(ms) {
+  const d = new Date(ms), h = d.getHours() + 'h' + (d.getMinutes() ? String(d.getMinutes()).padStart(2, '0') : '');
+  return (d.toDateString() === new Date().toDateString() ? '' : d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) + ' ') + 'às ' + h;
+}
+function cartaoDeConta(P, c) {
+  if (contaNoFim(P)) return;
+  clearEmpty(P);
+  const d = document.createElement('div');
+  d.className = 'erro-conta'; d.dataset.tipo = c.tipo;
+  d.innerHTML = ico('warn') + '<div><b></b></div>';
+  $('b', d).textContent = c.titulo;
+  const sub = c.tipo === 'limite' ? (c.ms > Date.now() ? 'Volta ' + quandoVolta(c.ms) : '') : c.email;
+  if (sub) { const s = document.createElement('span'); s.textContent = sub; $('div', d).appendChild(s); }
+  if (c.trocar) {
+    const bt = document.createElement('button');
+    bt.type = 'button'; bt.className = 'bt-trocar-conta'; bt.textContent = 'Trocar de conta';
+    bt.addEventListener('click', async () => {
+      if (bt.disabled) return;
+      if (EQUIPE) { bt.disabled = true; bt.textContent = 'Testando…'; }   // o servidor testa a outra conta antes
+      try { await trocarDeConta(P, c); } finally { bt.disabled = false; bt.textContent = 'Trocar de conta'; }
+    });
+    d.appendChild(bt);
+  }
+  P.chat.appendChild(d); scroll(P, true);
+}
+// no Mac, a lista de contas de sempre; no time a tela não vê as contas: quem escolhe a outra é o servidor
+async function trocarDeConta(P, c) {
+  if (!EQUIPE) return janelaConta(P, 'claude');
+  let r = null;
+  try { r = await window.api.daEquipe('trocarConta', c.id); } catch (e) { r = { error: String((e && e.message) || e) }; }
+  if (!r || r.error) return avisoTemp(P, (r && r.error) || 'Não consegui trocar a conta.', true);
+  avisoTemp(P, 'Conta trocada');
+}
+/* o Cockpit agiu sozinho: uma linha cinza e curta. note() esconde de propósito o que não é erro; só o que passa
+   por aqui aparece. Com `cancelar`, a linha leva o botão. */
+function linhaAuto(P, texto, cancelar) {
+  clearEmpty(P);
+  const d = document.createElement('div');
+  d.className = 'linha-auto';
+  const s = document.createElement('span'); s.textContent = texto; d.appendChild(s);
+  if (cancelar) {
+    const bt = document.createElement('button');
+    bt.type = 'button'; bt.textContent = 'Cancelar';
+    bt.addEventListener('click', cancelar);
+    d.appendChild(bt);
+  }
+  P.chat.appendChild(d);
+  if (P.trabEl) P.chat.appendChild(P.trabEl);
+  scroll(P);
+  return d;
 }
 
 /* ===================== SINAIS DO TURNO =====================
@@ -4043,6 +4328,8 @@ function comecarTurno(P) {
      "ficou pronto" e o avisarQueTerminou o zera UMA LINHA antes do carimbo ser desenhado. */
   limparSugestoes(P);
   P.t0 = Date.now();
+  P.paradoMs = 0; P.paradoDesde = 0;
+  P.paradoPorMim = false;   // turno novo (até o que o motor começa sozinho): o Parar de antes não vale mais
   P.usoTurno = null;
   P.mudancasTurno = [];
   P.diffTurno = '';
@@ -4071,7 +4358,7 @@ function arquivosDasMudancas(P) {
    status idle), e sem ela sairiam dois carimbos por turno. */
 function marcarFimDoTurno(P) {
   if (!P.t0) return;
-  const levou = Date.now() - P.t0;
+  const levou = Math.max(0, Date.now() - P.t0 - (P.paradoMs || 0) - (P.paradoDesde ? Date.now() - P.paradoDesde : 0));
   P.t0 = 0;
   // 26/09: o turno entra no tempo total de trabalho do chat (rodapé da caixa)
   tempoDoChat(P).vivo += levou; pintarTempo(P);
@@ -4108,6 +4395,7 @@ function marcarFimDoTurno(P) {
     const mudancas = (P.mudancasTurno || []).slice();
     const diffTurno = P.diffTurno || '';
     bt.addEventListener('click', (e) => { e.stopPropagation(); mostrarMudancasDoTurno(P, mudancas, diffTurno); });
+    bt.paraCelular = () => ({ mudancas, diffTurno });
     d.appendChild(bt);
   }
   if (prints.length) {
@@ -4116,6 +4404,7 @@ function marcarFimDoTurno(P) {
     bp.textContent = 'Ver ' + (prints.length === 1 ? 'print' : 'prints') + ' · ' + prints.length;
     bp.title = 'As imagens que o agente viu neste turno';
     bp.addEventListener('click', (e) => { e.stopPropagation(); mostrarPrintsDoTurno(P, prints); });
+    bp.paraCelular = () => ({ prints });
     d.appendChild(bp);
   }
   P.chat.appendChild(d);
@@ -4197,6 +4486,7 @@ function mostrarPrintsDoPasso(P, d, imagens) {
     img.className = 'pa-img';
     img.title = 'Print que o agente tirou — clique pra ver grande';
     img.addEventListener('click', (e) => { e.stopPropagation(); verImagemGrande(P, src); });
+    img.paraCelular = () => ({ src });
     cx.appendChild(img);
     const noFim = atBottom(P);
     miniaturaDoPrint(im).then((mini) => {
@@ -4249,7 +4539,7 @@ function verImagemGrande(P, src) {
   const v = $('.p-visor', P.el);
   const corpo = $('.visor-corpo', v);
   posicionarVisor(v);
-  v.classList.remove('hidden');
+  v.classList.remove('hidden'); avisarQuemEspera();
   v.onclick = (e) => { if (e.target === v) fecharVisor(P); };
   $('.visor-nome', v).textContent = 'Print do agente';
   cabecaVisor(v, 'Print do agente', '', 'image');
@@ -4258,10 +4548,10 @@ function verImagemGrande(P, src) {
   $('.visor-x', v).onclick = () => fecharVisor(P);
   // este print nao e' um arquivo no disco: nao ha o que abrir no Mac
   const abrir = $('.visor-abrir', v);
-  abrir.classList.remove('hidden');   // ver um arquivo da VPS antes esconde este botao: repoe
+  abrir.classList.toggle('hidden', !!window.ESPELHO);   // ver um arquivo da VPS antes esconde este botao: repoe (no celular nao ha Mac para abrir)
   abrir.innerHTML = ico('image');
   abrir.onclick = null;
-  abrir.title = 'Print do agente — não é um arquivo no Mac';
+  abrir.title = EQUIPE ? 'Print do agente' : 'Print do agente — não é um arquivo no Mac';
   corpo.innerHTML = '';
   const img = document.createElement('img');
   img.src = src;
@@ -4300,29 +4590,20 @@ function avisoDoAgente(P, texto) {
 }
 
 /* ============ envio ============ */
-/* Nome da aba: o quadro cola no campo um cabecalho FIXO antes de ele escrever o pedido.
-   Se o nome saisse dai, todo chat que comeca por desenho se chamaria "Desenhei um fluxograma
-   no quadro…" e ele nao distinguiria um do outro na lista. Entao tiro o pedaco colado, fico
-   com o que ELE digitou e, so se ele nao digitou nada, uso o resumo do desenho
-   ("Fluxo de 3 caixas e 1 decisao, de Inicio ate Descarta"). */
+/* Nome da aba: o que ELE digitou; sem nada digitado, o resumo do desenho do quadro
+   ("Fluxo de 3 caixas e 1 decisao, de Inicio ate Descarta"), senao o nome do anexo. */
 function nomeDaConversa(P, text, anexos) {
   const curto = (s) => (s || '').replace(/\s+/g, ' ').trim().slice(0, 70);
   const q = P.quadroColado;
-  const colado = q && q.texto ? q.texto.trim() : '';
-  if (colado && text.includes(colado)) {
-    const dele = curto(text.split(colado).join(' '));
-    if (dele.length >= 4) return dele;
-    if (q.resumo) return curto(q.resumo);
-  }
   const dele = curto(text);
   if (dele) return dele;
+  if (q && q.resumo) return curto(q.resumo);
   /* Print colado sem uma palavra: o nome sai do proprio arquivo, senao a aba nasce sem nome
      e ele nao acha a conversa na lista depois. */
   if (anexos && anexos.length) {
     const nome = String(anexos[0].path || '').split('/').pop() || 'imagem';
     return curto(anexos.length > 1 ? (anexos.length + ' arquivos: ' + nome) : nome);
   }
-  if (q && q.resumo) return curto(q.resumo);
   return dele;
 }
 /* Monta o que SAI para o motor. Quando ele nao digitou nada, a mensagem E o anexo: nao pode
@@ -4427,6 +4708,7 @@ function agendarFila(P, espera) {
        resultado e fecha outro turno) ou pergunta esperando ele. O próximo espera. Só vale a lista
        oficial de vivos, que não deixa servidor ligado em segundo plano segurar a fila. */
     if (P.perguntasAtual || (P.ag && P.ag.vivos && agTrabalhando(P))) { agendarFila(P, 1000); return; }
+    if (P.relendo) { agendarFila(P, 300); return; }   // time: relendo a conversa que terminou sem a tela ver
     if (!P.started) { const tudo = P.queued; P.queued = null; devolverFilaAoCampo(P, tudo); return; }
     // sai UM. O resto, e o que entrar durante o await, continua esperando.
     const [pacote, ...resto] = P.queued;
@@ -4435,9 +4717,10 @@ function agendarFila(P, espera) {
     const i = Math.max(0, pacote.bolha ? msgs.findIndex(f => f.el === pacote.bolha) : 0);
     const fila = msgs.slice(i, i + 1);
     P.filaMsgs = msgs.filter((_, k) => k !== i);
+    if (window.ckEquipeGuardarFilas) window.ckEquipeGuardarFilas();   // time: sai da fila guardada ANTES de ser mandada
     P.paradoPorMim = false;
     P.codexPlan = null; P.trabOque = '';
-    for (const f of fila) descerBolha(P, f.el);
+    for (const f of fila) { descerBolha(P, f.el); f.el?.querySelector?.('.bt-tirar')?.remove(); }   // já saiu: não dá mais para tirar
     P.busy = true; P.comecouEm = Date.now(); setDot(P, 'busy');
     comecarTurno(P); limparContinuar(P); trabalhando(P);
     const escolhasDoEnvio = prepararEscolhasEnvio(P);
@@ -4459,7 +4742,7 @@ function agendarFila(P, espera) {
       const devolver = [pacote, ...(P.queued || [])]; P.queued = null;
       P.filaMsgs = [...fila, ...(P.filaMsgs || [])];
       setDot(P, 'off'); pararTrabalho(P); limparPassos(P);
-      note(P, 'A mensagem que estava na fila não foi enviada. Ela voltou para a caixa: é só mandar de novo.', true);
+      note(P, e?.incerto ? e.message : 'A mensagem que estava na fila não foi enviada. Ela voltou para a caixa: é só mandar de novo.', true);
       devolverFilaAoCampo(P, devolver);
     }
   }, espera || (P.engine === 'codex' ? 700 : 150));   // o Codex avisa o fim duas vezes seguidas: espera os dois
@@ -4482,6 +4765,8 @@ async function send(P, textoProgramatico, opcoes = {}) {
   }
   const revisao = P.revisaoConversa || 0;
   const programatico = typeof textoProgramatico === 'string';
+  // o que não chegou volta para a caixa; o "continue" do app não entra em cima do que ele estava escrevendo
+  const repor = () => !opcoes.ajustes && !(opcoes.continuar && $('.p-input', P.el).value.trim());
   const inp = programatico ? { value: textoProgramatico, style: {} } : $('.p-input', P.el);
   const anexosDoEnvio = programatico ? [] : (P.anexos || []);
   const quadroDoEnvio = !programatico && P.quadroColado;
@@ -4523,7 +4808,7 @@ async function send(P, textoProgramatico, opcoes = {}) {
      o trecho como citação em cima da fala (userMsg). */
   if (!programatico && P.citacao && text) { text = comCitacao(P.citacao, text); limparCitacao(P); }
   // g2-estudar: no estudo a citação diz "deste trecho do texto", o texto de terceiro é neutralizado e os botões de estudo marcam a fala
-  if (P.estudo && text.startsWith(CITACAO_ABRE)) text = CITACAO_ESTUDO_ABRE + text.slice(CITACAO_ABRE.length);
+  if (P.estudo && typeof CITACAO_ESTUDO_ABRE === 'string' && text.startsWith(CITACAO_ABRE)) text = CITACAO_ESTUDO_ABRE + text.slice(CITACAO_ABRE.length);
   if (P.estudo && window.InstrucaoEstudo && typeof window.InstrucaoEstudo.neutralizar === 'function') text = window.InstrucaoEstudo.neutralizar(text);
   if (P.estudo && typeof estudoAoEnviar === 'function') text = estudoAoEnviar(P, text, opcoes);
   /* A mensagem VAI sair: soltar o microfone. Fica DEPOIS da saída acima de propósito — Enter
@@ -4549,12 +4834,21 @@ async function send(P, textoProgramatico, opcoes = {}) {
     const bolha = userMsg(P, text, anx);
     const pacote = { ...envioComAnexos(P, text, anx), bolha };
     // ja havia uma esperando? Entra atras dela, como outro pedido (nunca troca, nunca gruda).
-    if (P.envio === 'entra' && P.busy) {
+    if (P.envio === 'entra' && P.busy && (!window.CANO || window.CANO.ligado())) {
       const nota = avisoEnvio(P, 'Mandando para dentro do trabalho…');
       let r;
       try { r = await window.api.paneSteer({ paneId: P.id, engine: P.engine,
-        text: ENTRA_MSG + pacote.text, attachments: anx }); } catch { r = { ok: false }; }
+        text: ENTRA_MSG + pacote.text, attachments: anx }); } catch (e) { r = { ok: false, erro: e?.incerto && e.message }; }
       if (!painelAindaAtual(P, revisao)) return retorno(false, 'Esta conversa mudou. Reabra o arquivo.');
+      if (r?.erro) {   // caiu sem dizer se entrou: nao repete sozinho, volta para ele conferir
+        if (nota) nota.textContent = r.erro;
+        tirarBolha(P, bolha);
+        const campo = $('.p-input', P.el);
+        campo.value = [text, campo.value].filter(Boolean).join('\n\n');
+        reporAnexos(P, anx);
+        avisoTemp(P, r.erro, true);
+        return retorno(false, r.erro);
+      }
       if (nota) {
         nota.textContent = r && r.ok ? 'Entregue no meio do trabalho' : 'Ficou na fila';
         nota.title = r && r.ok ? 'Ele atende agora, no meio do trabalho.' : 'Não deu para entrar agora. Começa assim que ele terminar.';
@@ -4563,7 +4857,6 @@ async function send(P, textoProgramatico, opcoes = {}) {
     } else {
       porNaFila(P, pacote);
       marcarNaFila(P, bolha, text);
-      avisoEnvio(P, 'Na fila', 'Começa assim que ele terminar.');
       if (!P.busy) agendarFila(P);
     }
     return retorno(true, '', true);
@@ -4582,6 +4875,10 @@ async function send(P, textoProgramatico, opcoes = {}) {
   const bolha = userMsg(P, text, anexos);
   if (!P.titulo) { P.titulo = nomeDaConversa(P, text, anexos); pintarNome(P); nomearCurto(P, 'comeco'); }
   if (!programatico) P.quadroColado = null;
+  // 22/12 (so no navegador): sem conexao a mensagem espera com o relogio; se a pagina recarregar, nao se perde
+  const pendente = !programatico ? window.Pendentes?.anotar(P, text, anexos) : null;
+  if (pendente) window.marcarEsperandoConexao(bolha);
+  const resolvido = () => { if (pendente) { pendente.fim(); bolha?.querySelector?.('.ck-vai')?.remove(); } };
 
   if (!P.started) {
     P.busy = true;
@@ -4631,9 +4928,19 @@ async function send(P, textoProgramatico, opcoes = {}) {
          nela — seriam dois mexendo no mesmo historico e na mesma pasta ao mesmo tempo. A fala
          volta inteira pro campo, com os anexos, e o chat conta o que houve. Mandar de novo
          assume a conversa aqui e desliga o agente do outro lado. */
+      // time: a conversa já tinha um Claude vivo trabalhando (recarregou, outro aparelho): a tela assume e a fala entra na fila
+      if (EQUIPE && inicio && inicio.adotado && inicio.busy && window.ckEquipeAssumiu) {
+        resolvido(); concluirEscolhasEnvio(P, escolhasDoEnvio, true);
+        P.busy = false;
+        window.ckEquipeAssumiu(P, { ...inicio, sessao: fio });
+        if (bolha && bolha.parentNode === P.chat) P.chat.appendChild(bolha);
+        porNaFila(P, { ...envioComAnexos(P, text, anexos), bolha }); marcarNaFila(P, bolha, text);
+        if (!P.busy) agendarFila(P);
+        return retorno(true, '', true);
+      }
       if (inicio && inicio.jaAberta) {
-        P.busy = false; concluirEscolhasEnvio(P, escolhasDoEnvio, false);
-        recuperarEnvio(P, bolha, text, anexos, !opcoes.ajustes);
+        resolvido(); P.busy = false; concluirEscolhasEnvio(P, escolhasDoEnvio, false);
+        recuperarEnvio(P, bolha, text, anexos, repor());
         setDot(P, 'off');
         note(P, 'Esta conversa já está aberta ' + (inicio.onde || 'em outra tela')
           + '. Mande de novo para trazer ela para cá — o chat de lá para.', true);
@@ -4651,10 +4958,11 @@ async function send(P, textoProgramatico, opcoes = {}) {
       P.started = true; P.ultraAvisado = false;   // processo novo: liberar o ultracode de novo
       P.forkPendente = false;   // o ramo já nasceu no start; não pode forkar de novo
     } catch (e) {
+      resolvido();
       if (!painelAindaAtual(P, revisao)) return retorno(false, 'Esta conversa mudou. Reabra o arquivo.');
       P.busy = false; concluirEscolhasEnvio(P, escolhasDoEnvio, false);
-      recuperarEnvio(P, bolha, text, anexos, !opcoes.ajustes);
-      setDot(P, 'off'); note(P, 'Não consegui ligar: ' + (e && e.message || e), true); return retorno(false, 'Não consegui ligar o chat. Seus ajustes continuam salvos.');
+      recuperarEnvio(P, bolha, text, anexos, repor());
+      setDot(P, 'off'); note(P, e?.incerto ? e.message : 'Não consegui ligar: ' + (e && e.message || e), true); return retorno(false, 'Não consegui ligar o chat. Seus ajustes continuam salvos.');
     }
   }
   P.busy = true; P.comecouEm = Date.now(); setDot(P, 'busy');
@@ -4684,7 +4992,8 @@ async function send(P, textoProgramatico, opcoes = {}) {
   try {
     if (escolhasDoEnvio) escolhasDoEnvio.phase = 'sending';
     const ok = await window.api.paneSend({ paneId: P.id, engine: P.engine, text: envio,
-      attachments: anexos, ...pedidoCodex });
+      attachments: anexos, ...pedidoCodex }, pendente?.vez);
+    resolvido();
     if (!painelAindaAtual(P, revisao)) return retorno(false, 'Esta conversa mudou. Reabra o arquivo.');
     const aceito = ok !== false && !(ok && (ok.error || ok.ok === false));
     concluirEscolhasEnvio(P, escolhasDoEnvio, aceito);
@@ -4700,14 +5009,14 @@ async function send(P, textoProgramatico, opcoes = {}) {
       note(P, 'O motor não estava no ar e a mensagem não chegou. Manda de novo que ele religa.', true);
       /* o texto volta para o campo E a bolha sai da tela junto. Antes so o texto voltava: a
          bolha ficava, e cada Enter empilhava mais uma bolha e mais um item no P.hist. */
-      recuperarEnvio(P, bolha, text, anexos, !opcoes.ajustes);
+      recuperarEnvio(P, bolha, text, anexos, repor());
       /* o anexo tambem volta para o campo. Sem isto, o print que ele colou sem escrever nada
          sumia de vez quando o motor estava fora do ar: o texto voltava vazio e a fichinha
          ja tinha sido apagada do campo la em cima. */
     }
     return retorno(aceito, aceito ? '' : 'O chat não recebeu os ajustes. Tente novamente.');
   }
-  catch (e) { if (!painelAindaAtual(P, revisao)) return retorno(false, 'Esta conversa mudou. Reabra o arquivo.');
+  catch (e) { resolvido(); if (!painelAindaAtual(P, revisao)) return retorno(false, 'Esta conversa mudou. Reabra o arquivo.');
     if (!P.passarContexto) P.passarContexto = contextoDoEnvio;
     P.ultraAvisado = ultraAntes;
     concluirEscolhasEnvio(P, escolhasDoEnvio, false);
@@ -4715,8 +5024,8 @@ async function send(P, textoProgramatico, opcoes = {}) {
     // falha para sempre (mesmo motivo do ramo `!aceito` acima e do catch de agendarFila).
     P.started = false; P.resumeId = P.sessaoId || P.resumeId;
     P.busy = false; pararTrabalho(P); limparPassos(P);
-    recuperarEnvio(P, bolha, text, anexos, !opcoes.ajustes);
-    setDot(P, 'idle'); note(P, 'Falhou: ' + (e && e.message || e), true); return retorno(false, (e && e.message) || 'Não consegui enviar os ajustes.'); }
+    recuperarEnvio(P, bolha, text, anexos, repor());
+    setDot(P, 'idle'); note(P, e?.incerto ? e.message : 'Falhou: ' + (e && e.message || e), true); return retorno(false, (e && e.message) || 'Não consegui enviar os ajustes.'); }
 }
 
 /* ============ eventos vindos do motor ============ */
@@ -4724,6 +5033,12 @@ async function send(P, textoProgramatico, opcoes = {}) {
    o processo principal manda "app:erro", e aqui na tela pegamos o que estoura no renderer.
    Sem isto, um tropeco no meio de desenhar a resposta deixava o chat preso em "trabalhando"
    para sempre, sem nenhuma pista do que houve. */
+/* caminho de um arquivo arrastado ou colado (Electron 32+ tirou o File.path) */
+function caminhoDe(f) {
+  if (!f) return '';
+  try { const c = window.api.caminhoDoArquivo && window.api.caminhoDoArquivo(f); if (c) return c; } catch {}
+  return f.path || '';
+}
 /* Arrastar um arquivo e soltar em qualquer lugar que NAO seja a caixa de texto fazia a janela
    navegar para o arquivo e a tela do Cockpit sumir. Aqui a pagina inteira recusa o "soltar";
    quem aceita de verdade e so a caixa de texto, que trata o evento antes deste. */
@@ -4778,11 +5093,21 @@ function aplicarCatalogoModelos(estado) {
   if (!estado || !estado.modelos) return;
   if (Array.isArray(estado.modelos.claude) && estado.modelos.claude.length) MODELOS_CLAUDE = estado.modelos.claude;
   if (Array.isArray(estado.modelos.codex) && estado.modelos.codex.length) MODELOS_CODEX = traduzCodex(estado.modelos.codex);
+  // no time, o servidor diz o que o Claude de lá não conhece (sai do menu) e qual é o Opus do chat novo
+  if (EQUIPE && estado.opusNovo) PADRAO_NOVO.claude.model = estado.opusNovo;
+  if (estado.recusados?.length) {
+    const vale = MODELOS_CLAUDE.filter(m => !estado.recusados.includes(m.id.replace(/\[1m\]$/, '')));
+    if (vale.length) MODELOS_CLAUDE = vale;
+  }
   for (const P of panes.values()) if (P.engine === 'claude' || P.engine === 'codex') fillModels(P);
   if (estado.pendentes?.length) mostrarAvisoModelos(estado.pendentes);
 }
-if (!window.SEM_ELECTRON && window.api.onCatalogoAtualizado) {
-  window.api.onCatalogoAtualizado(aplicarCatalogoModelos);
+// vale para o Mac, o celular e o time; sem a lista nova o app segue com a de fábrica
+const lerModelosNovos = () => window.api.catalogoEstado?.().then(aplicarCatalogoModelos).catch(() => {});
+// o que mudou com o celular dormindo não chegou pelo aviso: pede de novo ao reconectar
+window.addEventListener('cockpit:conectado', (e) => { if (e.detail?.reconectou) lerModelosNovos(); });
+if (window.api.onCatalogoAtualizado) window.api.onCatalogoAtualizado(aplicarCatalogoModelos);
+if (!window.SEM_ELECTRON) {   // o aviso de modelo novo só existe na tela do Mac
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape' || $('#modalModelosNovos')?.classList.contains('hidden')) return;
     e.preventDefault(); e.stopImmediatePropagation(); fecharAvisoModelos();
@@ -4805,6 +5130,8 @@ if (window.api.onErroApp) {
 }
 let ultimoAvisoErro = 0;
 window.addEventListener('error', (e) => {
+  // o navegador avisa por aqui quando uma medida de tamanho fica para o quadro seguinte (abrir a lateral com dois chats): não é erro
+  if (/^ResizeObserver loop/.test((e && e.message) || '')) return;
   console.error('erro na tela:', e && (e.error || e.message));
   // no maximo um aviso a cada 15s, senao um erro em laco enche o chat de tarja
   const agora = Date.now();
@@ -4830,6 +5157,7 @@ function receberEventoPane(ev) {
      "trabalhando" (ele sempre fecha o turno com o 'result', então não fica preso). */
   if (['busy', 'text-delta', 'think-delta', 'text-final', 'tool-start', 'tool-output', 'perguntas', 'plano-pronto',
     'question', 'approval', 'compacting'].includes(ev.kind)) {
+    if (P.trabFazendo === 'Reconectando') P.trabFazendo = '';   // voltou
     if (P.contTimer) { clearTimeout(P.contTimer); P.contTimer = 0; }
     limparContinuar(P);
     if (!P.busy && (P.engine === 'claude' || EH_PROVEDOR(P.engine)) && ['text-delta', 'think-delta', 'tool-start'].includes(ev.kind)) {
@@ -4881,15 +5209,15 @@ function receberEventoPane(ev) {
       const velha = P.cwd, A = abaDe(P);
       P.cwd = ev.cwd; pintarPasta(P, nomePasta(P.cwd));
       if (A && A.cwd === velha) { A.cwd = ev.cwd; try { pintarAba(A); } catch {} }
-      avisoTemp(P, 'A pasta deste chat mudou de lugar: agora é ' + shortPath(ev.cwd) + '.');
+      if (!ev.silencioso) avisoTemp(P, 'A pasta deste chat mudou de lugar: agora é ' + shortPath(ev.cwd) + '.');
       savePanes();
       break;
     }
     case 'text-delta': textDelta(P, ev.id, ev.text); break;
     case 'think-delta': thinkDelta(P, ev.text); break;
-    case 'text-final': textFinal(P, ev.id, ev.text); break;
+    case 'text-final': if (ev.conta) cartaoDeConta(P, ev.conta); else textFinal(P, ev.id, ev.text); break;
     case 'tool-start':
-      if (Array.isArray(ev.tarefas)) { desenharPlano(P, ev.tarefas); savePanes(); }
+      if (Array.isArray(ev.tarefas)) { planoChegou(P, ev.tarefas); savePanes(); }
       toolStart(P, ev.id, ev.name, ev.arg, { edicao: ev.edicao, tarefas: ev.tarefas }); break;
     case 'sugestao': mostrarSugestoes(P, ev.itens); break;
     case 'tool-output': toolOutput(P, ev.id, ev.text); break;
@@ -4922,14 +5250,21 @@ function receberEventoPane(ev) {
     case 'janela': P.janela = ev.total; lembrarJanela(P, ev.total); pintarTokens(P); break;
     case 'agentes': agentesEvento(P, ev); break;
     case 'voz': vozEvento(P, ev); break;
-    case 'note': note(P, ev.text, ev.error); break;
+    case 'note': if (ev.conta) cartaoDeConta(P, ev.conta); else if (ev.reconectando) trabalhando(P, 'reconectando'); else note(P, ev.text, ev.error); break;
+    // o modelo principal não respondeu e o reserva seguiu: uma linha por pergunta, mesmo que avise várias vezes
+    case 'reserva': {
+      const ult = $$(':scope > .msg.user, :scope > .linha-auto', P.chat).pop();
+      if (!ult || ult.textContent !== ev.texto) linhaAuto(P, ev.texto);
+      break;
+    }
     /* o Claude bateu o limite e o Cockpit já passou para outra conta: segue o trabalho sozinho.
        O envio abre o processo novo na conta nova, na mesma conversa (pane:send religa). */
     case 'conta-continuar':
-      setTimeout(() => { if (panes.get(P.id) === P && !P.busy) enviarContinue(P); }, 900);
+      setTimeout(() => { if (panes.get(P.id) === P) enviarContinue(P, 'Conta trocada'); }, 900);
       break;
     case 'turn-end':
       marcarFimDoTurno(P);   // PRIMEIRA linha: o carimbo precisa do P.t0 antes de qualquer limpeza
+      fecharPlanoDoTurno(P, ev.resultado);
       avisarQueTerminou(P);
       P.busy = false;
       if (P.sugestoesPendentes) mostrarSugestoes(P, P.sugestoesPendentes);
@@ -4983,10 +5318,12 @@ function receberEventoPane(ev) {
       if (P.queued) { const q = P.queued; P.queued = null; devolverFilaAoCampo(P, q); }
       escondePerm(P);
       agMotorCaiu(P);
+      fecharPlanoDoTurno(P, 'erro');
       setDot(P, 'off'); pararTrabalho(P); limparPassos(P); limparContinuar(P);
       // se o aviso de "esta conversa nao existe mais" acabou de sair, nao repetir outro recado
       // dizendo a mesma coisa com outras palavras
-      if (!(P.fioSolto && Date.now() - P.fioSolto < 5000)) {
+      // o cartão de erro de conta já diz o que houve
+      if (!(P.fioSolto && Date.now() - P.fioSolto < 5000) && !contaNoFim(P)) {
         note(P, P.resumeId
           ? 'A conexão caiu. A próxima mensagem religa e CONTINUA esta mesma conversa.'
           : 'A conexão caiu antes de a conversa ficar salva. A próxima mensagem começa uma nova.', true);
@@ -5009,7 +5346,13 @@ function receberEventoPane(ev) {
     case 'acp-modo': P.acpModo = ev.modo || ''; break;
   }
 }
-window.api.onPaneEvent(receberEventoPane);
+/* Quem está no fim da conversa continua no fim. Quando chegam muitas linhas de uma vez, medir depois
+   de escrever dava "longe do fim" e a tela parava de acompanhar a resposta. */
+window.api.onPaneEvent((ev) => {
+  const P = panes.get(ev.paneId), noFim = !!P && P.noFim !== false;
+  receberEventoPane(ev);
+  if (noFim && P.noFim === false) scroll(P, true);
+});
 /* o Cockpit trocou (ou o usuário trocou/adicionou/tirou) a conta do Claude: repinta anel, conta e Ajustes */
 if (window.api.onContasClaude) window.api.onContasClaude((p) => {
   try { contaCache.claude = null; USO_FECHADO.claude = null; lerUso('claude', true); pintarContaLateral('claude', true); lerContasTopo(true); pintarContasAjustes(true); } catch {}
@@ -5021,7 +5364,7 @@ if (window.api.onContasClaude) window.api.onContasClaude((p) => {
    conta nova. Some em 12 s (mouse em cima segura; clique fecha). Com o Cockpit fora de foco, o
    relógio só começa quando a janela volta, para o aviso não sumir sem ser visto. Troca manual
    (Usar, tirar conta) não avisa: foi o próprio usuário. */
-const TROCA_SOZINHA = new Set(['perto-do-limite', 'limite-batido']);
+const TROCA_SOZINHA = new Set(['perto-do-limite', 'limite-batido', 'conta-caiu']);
 let avisoContaTimer = null;
 async function avisarTrocaDeConta(p) {
   let email = '';
@@ -5397,7 +5740,7 @@ function cartaoCodex(P, classe, titulo) {
 }
 function planoCodex(P, ev) {
   if (Array.isArray(ev.steps) || Array.isArray(ev.plan)) {
-    desenharPlano(P, ev.steps || ev.plan); savePanes(); return;
+    planoChegou(P, ev.steps || ev.plan); savePanes(); return;
   }
   const id = ev.turnId || ev.id || 'atual';
   if (!P.codexPlan || !P.codexPlan.el.isConnected || P.codexPlan.id !== id) {
@@ -5463,12 +5806,13 @@ async function imagemGeradaCodex(P, ev) {
       status.textContent = path ? 'Imagem salva: ' + path.split('/').pop() : 'A imagem não está disponível para prévia.';
     } else {
       const img = document.createElement('img'); img.alt = ev.prompt || 'Imagem gerada pelo Codex'; img.loading = 'lazy'; img.src = src;
+      if (path) img.dataset.arquivo = caminhoDoPainel(P, path);
       img.onload = () => { status.remove(); scroll(P); };
       img.onerror = () => { img.remove(); status.textContent = 'Não foi possível carregar a prévia.'; };
       el.appendChild(img);
     }
     if (ev.prompt) { const p = document.createElement('p'); p.textContent = ev.prompt; el.appendChild(p); }
-    if (path) { const b = document.createElement('button'); b.type = 'button'; b.className = 'cx-acao'; b.textContent = 'Abrir imagem'; b.onclick = () => verArquivo(P, caminhoDoPainel(P, path)); el.appendChild(b); }
+    if (path) { const b = document.createElement('button'); b.type = 'button'; b.className = 'cx-acao'; b.textContent = 'Abrir imagem'; b.dataset.abrir = caminhoDoPainel(P, path); b.onclick = () => verArquivo(P, caminhoDoPainel(P, path)); el.appendChild(b); }
   } catch { status.textContent = 'Não foi possível abrir a imagem.'; }
 }
 function encerrarPerguntaCodex(P, key, texto = 'Resposta enviada.') {
@@ -5637,6 +5981,7 @@ function abrirPerguntas(P, ev, opts = {}) {
   el.setAttribute('aria-label', 'Perguntas da IA');
   el.tabIndex = -1;
   cmp.parentNode.insertBefore(el, cmp);
+  P.el.classList.remove('plano-aqui');   // celular: pergunta nova começa com o plano numa linha
   const estado = { key: ev.key, qs, i: 0, el, enviando: false, persiste: !!opts.persiste,
     respostas: qs.map(() => ({ sel: new Set(), outra: '' })) };
   P.perguntasAtual = estado;
@@ -5648,6 +5993,9 @@ function abrirPerguntas(P, ev, opts = {}) {
     estado.i = Math.max(0, Math.min(qs.length - 1, estado.i));
     const q = qs[estado.i], r = estado.respostas[estado.i];
     const ultima = estado.i === qs.length - 1;
+    // as opções rolam por dentro no celular: marcar uma não pode voltar a lista para o começo
+    const rolado = estado.desenhada === estado.i ? $('.pq-ops', el)?.scrollTop || 0 : 0;
+    estado.desenhada = estado.i;
     el.innerHTML = '<div class="pq-topo"><div class="pq-fichas"></div><span class="pq-gap"></span>'
       + '<button class="pq-x" type="button" title="Fechar sem responder (esc)" aria-label="Fechar sem responder">' + ico('x') + '</button></div>'
       + '<div class="pq-q"></div><div class="pq-ops"></div>'
@@ -5694,6 +6042,7 @@ function abrirPerguntas(P, ev, opts = {}) {
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); inp.blur(); el.focus(); }
     });
     ops.appendChild(outra);
+    ops.scrollTop = rolado;
     $('.pq-voltar', el).onclick = () => { if (estado.i > 0) { estado.i--; pintar(); } };
     $('.pq-seguir', el).onclick = seguir;
     $('.pq-x', el).onclick = () => responder(true);
@@ -6120,7 +6469,7 @@ function abrirMaisDetalhes(P, trecho, resposta) {
       D.janela.push({ de: 'ia', texto: r.texto });
       bolha('ia', r.texto);
     } else {
-      const b = bolha('ia', 'Não consegui responder agora: ' + ((r && r.error) || 'sem resposta') + '. Tente de novo.');
+      const b = bolha('ia', 'Não consegui responder agora: ' + String((r && r.error) || 'sem resposta').replace(/[.\s]+$/, '') + '. Tente de novo.');
       b.classList.add('md-erro');
     }
     inp.focus();
@@ -6284,7 +6633,7 @@ function tempoDoChat(P) {
 }
 function tempoTotalMs(P) {
   const t = tempoDoChat(P);
-  return t.base + t.vivo + (P.busy && P.t0 ? Math.max(0, Date.now() - P.t0) : 0);
+  return t.base + t.vivo + (P.busy && P.t0 ? Math.max(0, Date.now() - P.t0 - (P.paradoMs || 0) - (P.paradoDesde ? Date.now() - P.paradoDesde : 0)) : 0);
 }
 function fmtTempoTotal(ms) {
   const s = Math.floor(ms / 1000);
@@ -6338,10 +6687,10 @@ function abrirMemoriaDaConversa(P, bt) {
     + '<div class="mc-lin"><span class="mc-de"></span><b class="mc-pct"></b></div>'
     + '<div class="mc-barra"><span></span></div>'
     + '<div class="mc-lin mc-pe"><span class="mc-f"></span><button class="mc-resumir" type="button">Resumir</button></div>';
-  $('.mc-pct', d).textContent = pct + '%';
-  $('.mc-de', d).textContent = janela ? k(usado) + ' de ' + k(janela) : k(usado);
+  $('.mc-pct', d).textContent = usado ? pct + '%' : '';
+  $('.mc-de', d).textContent = !usado ? 'Sem leitura' : janela ? k(usado) + ' de ' + k(janela) : k(usado);
   $('.mc-barra span', d).style.width = pct + '%';
-  $('.mc-f', d).textContent = janela ? 'Faltam ' + k(Math.max(0, janela - usado)) : '';
+  $('.mc-f', d).textContent = usado && janela ? 'Faltam ' + k(Math.max(0, janela - usado)) : '';
   $('.mc-fechar', d).onclick = fecharMemoriaDaConversa;
   $('.mc-resumir', d).onclick = () => { fecharMemoriaDaConversa(); compactarConversa(P); };
   document.body.appendChild(d);
@@ -6393,6 +6742,7 @@ function renderizarHistorico(P, m) {
   else if (role === 'settings') aplicarSettingsCodex(P, m);
   else if (role === 'waiting') esperaCodex(P, m);
   else if (['compactou', 'compaction'].includes(role)) faixaResumo(P);
+  else if (role === 'conta' && m.conta) cartaoDeConta(P, m.conta);
   else if (role === 'note' && m.text) note(P, m.text, m.error);
 }
 
@@ -6402,7 +6752,7 @@ let treeGen = 0;
 async function loadTree(dir) {
   if (!$('#tree')) return;   // a coluna de arquivos foi tirada da tela
   const gen = ++treeGen;                    // cancela um carregamento anterior ainda em andamento
-  $('#projName').textContent = dir === HOME ? 'Pasta: Mac inteiro' : ('Pasta: ' + (dir.split('/').pop() || dir));
+  $('#projName').textContent = dir === HOME ? 'Pasta: ' + NOME_RAIZ : ('Pasta: ' + (dir.split('/').pop() || dir));
   const box = $('#tree'); box.innerHTML = '';
   await level(dir, box, 0, gen);
 }
@@ -6865,6 +7215,18 @@ function renomearAqui(P) {
   inp.addEventListener('blur', () => fim(true));
 }
 
+// nome trocado em outro aparelho ou janela: a lista e o topo do chat aberto daqui acompanham
+if (window.api.onSessaoRenomeada) window.api.onSessaoRenomeada((d) => {
+  if (!d || !d.id || !d.nome) return;
+  lembrarNomeDaParte(d, d.nome);
+  let mudou = false;
+  for (const P of panes.values()) {
+    if (P.engine !== d.engine || (P.resumeId !== d.id && P.sessaoId !== d.id) || P.titulo === d.nome) continue;
+    P.titulo = d.nome; P.nomeManual = true; pintarNome(P); mudou = true;
+  }
+  if (mudou) savePanes();
+});
+
 function mensagensDele(P) {
   return (P.hist || []).filter(h => h && h.quem === 'Você' && !h.isMeta && !h.is_meta && h.texto).map(h => String(h.texto));
 }
@@ -7085,6 +7447,7 @@ document.addEventListener('click', (e) => {
   if (!a) return;
   const href = a.getAttribute('href') || '';
   if (a.classList.contains('arquivo') || href.startsWith('#')) return;
+  if (window.SEM_ELECTRON && a.hasAttribute('download') && /^\/(baixar|espelho-arquivo)\?/.test(href)) return;   // botão Baixar: o navegador salva
   e.preventDefault(); e.stopPropagation();
   if (/^https?:\/\//i.test(href)) {
     if (window.SEM_ELECTRON || !window.RevisaoArquivo) window.api.abrirLink(href);
@@ -7093,6 +7456,11 @@ document.addEventListener('click', (e) => {
   else if (href.startsWith('file://')) window.api.abrirLink(decodeURIComponent(href.replace('file://', '')));
   else if (href.startsWith('/')) window.api.abrirLink(href);
 }, true);
+/* Com os Ajustes ou os Robôs abertos na lateral, vale onde foi o último toque: se não foi na conversa
+   (clicou num botão, no título, no próprio ícone), o Esc não é para o chat que está trabalhando. */
+let toqueNaConversa = true;
+for (const ev of ['pointerdown', 'focusin', 'input']) document.addEventListener(ev, (e) => { toqueNaConversa = !!(e.target && e.target.closest && e.target.closest('.pane')); }, true);
+const lateralForaDasConversas = () => { const l = $('#sidebar'), v = $$('.side-view').find((x) => !x.classList.contains('hidden')); return !!l && !l.classList.contains('hidden') && !!v && v.dataset.view !== 'conversas'; };
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   // dentro do terminal embutido, Esc é do terminal, não fecha a janelinha
@@ -7110,6 +7478,11 @@ document.addEventListener('keydown', (e) => {
   if (abertoEm) { fecharVisor(abertoEm); return; }
   const popupAberto = [...panes.values()].some(P => !$('.p-modal', P.el).classList.contains('hidden'));
   if (popupAberto) { fecharMenus(); for (const P of panes.values()) fecharModal(P); return; }
+  /* Campo fora do chat (Ajustes, Robôs, busca): o Esc só sai do campo (ou fecha o formulário).
+     Não nega pedido nem para o chat que está trabalhando ao lado. */
+  const campo = e.target && e.target.closest && e.target.closest('input, textarea, select, [contenteditable="true"], #g6Nova');
+  if (campo && !campo.closest('.pane')) { e.target.blur(); return; }
+  if (!toqueNaConversa && lateralForaDasConversas()) return;
   /* sem popup, com pedido de autorização à vista no chat em foco: Esc é "Negar" (tela de
      atalhos). Negar é o menor passo: o motor segue e tenta outro caminho, nada é interrompido. */
   if (focusPane && teclaDoPedido(focusPane, e)) return;
@@ -7118,12 +7491,13 @@ document.addEventListener('keydown', (e) => {
     if (!e.__escGastoNoDetalhe) { escMinimizouEstudoOrigem = focusPane.estudo.raizId || focusPane.estudo.origemId || ''; minimizarEstudo(focusPane); escMinimizouEstudoEm = Date.now(); }
     return;
   }
-  if (Date.now() - escMinimizouEstudoEm < 700 && focusPane && focusPane.id === escMinimizouEstudoOrigem) return;
+  // (o time não carrega o Estudar: sem o typeof, o Esc dava erro e o trabalho não parava)
+  if (typeof escMinimizouEstudoEm === 'number' && Date.now() - escMinimizouEstudoEm < 700 && focusPane && focusPane.id === escMinimizouEstudoOrigem) return;
   // sem popup: para o que a IA estiver fazendo
   // Esc nunca para chat que ele nao esta olhando: antes um Esc matava o trabalho de TODOS os
   // chats, inclusive os de outra aba, que ele nem via. Perda de trabalho em silencio.
   const alvo = (focusPane && focusPane.busy) ? [focusPane] : [];
-  for (const P of alvo) { P.paradoPorMim = true; window.api.paneInterrupt({ paneId: P.id, engine: P.engine }); }
+  for (const P of alvo) { P.paradoPorMim = true; window.api.paneInterrupt({ paneId: P.id, engine: P.engine })?.catch?.(e => avisoTemp(P, e.message, true)); }
 });
 /* ↩ / ⌥↩ do pedido com o foco FORA dos campos (clicou na conversa, por exemplo). Dentro do campo
    de escrever quem trata é o keydown dele; em outro campo, botão ou link o Enter é deles; e com
@@ -7223,8 +7597,9 @@ function posicionarMenu(P, modal, cx, padrao) {
   const esquerda = ar.width > mr.width / 2 || (ar.left + ar.width / 2) < (mr.left + mr.width / 2);
   const proprio = naCaixa ? lugarProprioNaCaixa(anc) : {};
   // medidas do design (tela de 1470): 10 da borda esquerda do painel, 16 da direita, 8 do botão
-  if (esquerda) s.setProperty('--menu-l', Math.max(10, naCaixa ? 10 : Math.round(ar.left - mr.left - 8)) + 'px');
-  else s.setProperty('--menu-r', Math.max(16, naCaixa ? (proprio.dir || 16) : Math.round(mr.right - ar.right - 8)) + 'px');
+  // 21/12: a caixa fica centrada na largura da conversa, então o menu dela mede pela borda da CAIXA
+  if (esquerda) s.setProperty('--menu-l', Math.max(10, Math.round(naCaixa ? base.left - mr.left + 2 : ar.left - mr.left - 8)) + 'px');
+  else s.setProperty('--menu-r', Math.max(16, Math.round(naCaixa ? mr.right - base.right - 8 + (proprio.dir || 16) : mr.right - ar.right - 8)) + 'px');
   const sobe = naCaixa || (ar.top + ar.height / 2) > (mr.top + mr.height * 0.55);
   /* vão até o que abriu o menu, medido no design: os menus da caixa de escrever param 28 acima
      dela (/ a 29, Permissão a 27; Modelo e Anexar têm o vão deles) e o do nome do chat fica 4
@@ -7371,8 +7746,7 @@ async function escolherModo(P, mo) {
   await desligarMotor(P);
   /* era note(), que so aparece quando e erro: o recado nunca chegou na tela. E a frase
      "parou aqui" so entra quando alguma coisa realmente parou. */
-  avisoTemp(P, 'Modo: ' + mo.nome + ' — ' + mo.desc.toLowerCase() + '.'
-    + (estavaRodando ? ' O que estava em andamento parou aqui.' : ''));
+  avisoTemp(P, 'Modo: ' + mo.nome + (estavaRodando ? ' · o trabalho parou' : ''));
   savePanes();
 }
 
@@ -7390,6 +7764,38 @@ function menuModos(P) {
     item.title = mo.nome + ' — ' + mo.desc;
     m.appendChild(item);
   }
+}
+
+/* Trocar o modelo: o menu e o pedido do celular passam por aqui (um caminho só). */
+async function escolherModelo(P, mo) {
+  const vaiPorCreditos = modeloPorCreditos(mo.id);
+  const mudouOrigem = modeloPorCreditos(P.model) !== vaiPorCreditos;
+  // Codex sem mudar de cobrança segue por mudarEscolhasCodex, que nunca derruba o turno
+  // (aplica ao vivo ou fica pendente); so os outros casos de fato matam o motor — o aviso
+  // so pode ameacar perder trabalho quando isso e verdade (R3-006)
+  const destroi = !(P.engine === 'codex' && !mudouOrigem && !vaiPorCreditos);
+  // trocar de modelo desliga o motor: pergunta ANTES de mexer em P.model, senão a UI já
+  // muda visualmente antes dele confirmar/cancelar
+  if (mo.id !== P.model && destroi && !confirmarCorte(P, 'Trocar de modelo')) return;
+  P.model = mo.id;
+  const ef = esforcosDe(P);
+  if (ef.length && !ef.find(e => e.id === P.effort)) P.effort = mo.padraoEffort || ef[0].id;
+  fillModels(P);
+  lembrarEscolhaDaPasta(P);        // esta pasta passa a nascer com este cérebro
+  if (P.engine === 'codex' && !mudouOrigem && !vaiPorCreditos) {
+    await mudarEscolhasCodex(P, { model: mo.id, effort: P.effort });
+  } else await desligarMotor(P);
+  if (mudouOrigem) {
+    if (P.hist.length) P.passarContexto = montarContexto(P, true, 'troca-de-cobranca');
+    guardarParteAnterior(P);   // 25/09: a conversa nova do plano/créditos continua a mesma na lista
+    P.sessaoId = null; P.resumeId = null; P.sessaoFile = '';
+    zerarContexto(P);         // conversa nova: o medidor volta ao zero
+    P.forkPendente = false;   // leva 8.3: conversa nova, sem ramo pendente
+    note(P, vaiPorCreditos
+      ? 'A próxima mensagem usa créditos da API dentro do limite escolhido.'
+      : 'A próxima mensagem volta a usar o seu plano do Codex.');
+  }
+  savePanes();
 }
 
 /* ---- menu de modelos (no cabeçalho) ---- */
@@ -7411,36 +7817,7 @@ async function menuModelos(P) {
     for (const mo of modelosDe(P)) {
       // leva 12.5: no ACP o menu diz o que está e o que NÃO está instalado nesta máquina
       const faltando = P.engine === 'acp' && !agenteAcpTem(mo);
-      m.appendChild(elItem({ nome: mo.nome, desc: mo.desc + (faltando ? ' · não está instalado neste Mac' : ''), on: mo.id === P.model }, async () => {
-        const vaiPorCreditos = modeloPorCreditos(mo.id);
-        const mudouOrigem = modeloPorCreditos(P.model) !== vaiPorCreditos;
-        // Codex sem mudar de cobrança segue por mudarEscolhasCodex, que nunca derruba o turno
-        // (aplica ao vivo ou fica pendente); so os outros casos de fato matam o motor — o aviso
-        // so pode ameacar perder trabalho quando isso e verdade (R3-006)
-        const destroi = !(P.engine === 'codex' && !mudouOrigem && !vaiPorCreditos);
-        // trocar de modelo desliga o motor: pergunta ANTES de mexer em P.model, senão a UI já
-        // muda visualmente antes dele confirmar/cancelar
-        if (mo.id !== P.model && destroi && !confirmarCorte(P, 'Trocar de modelo')) return;
-        P.model = mo.id;
-        const ef = esforcosDe(P);
-        if (ef.length && !ef.find(e => e.id === P.effort)) P.effort = mo.padraoEffort || ef[0].id;
-        fillModels(P);
-        lembrarEscolhaDaPasta(P);        // esta pasta passa a nascer com este cérebro
-        if (P.engine === 'codex' && !mudouOrigem && !vaiPorCreditos) {
-          await mudarEscolhasCodex(P, { model: mo.id, effort: P.effort });
-        } else await desligarMotor(P);
-        if (mudouOrigem) {
-          if (P.hist.length) P.passarContexto = montarContexto(P, true, 'troca-de-cobranca');
-          guardarParteAnterior(P);   // 25/09: a conversa nova do plano/créditos continua a mesma na lista
-          P.sessaoId = null; P.resumeId = null; P.sessaoFile = '';
-          zerarContexto(P);         // conversa nova: o medidor volta ao zero
-          P.forkPendente = false;   // leva 8.3: conversa nova, sem ramo pendente
-          note(P, vaiPorCreditos
-            ? 'A próxima mensagem usa créditos da API dentro do limite escolhido.'
-            : 'A próxima mensagem volta a usar o seu plano do Codex.');
-        }
-        savePanes();
-      }));
+      m.appendChild(elItem({ nome: mo.nome, desc: mo.desc + (faltando ? ' · não está instalado neste Mac' : ''), on: mo.id === P.model }, () => escolherModelo(P, mo)));
     }
     m.appendChild(elLinha());
     if (P.engine === 'acp') m.appendChild(elItem({ nome: 'Outro agente…', desc: 'Informe o comando de um agente que fale ACP' }, async () => {
@@ -7492,6 +7869,8 @@ function menuAnexo(P) {
   for (const i of itens) {
     m.appendChild(elItem(i, async () => {
       if (i.act === 'foto') return fotografar(P);
+      // time: sem o seletor do Mac; sobe qualquer tipo, com barra (chamado dentro do clique)
+      if (EQUIPE) return window.escolherAnexo(P, 'arquivo');
       const files = await window.api.pickFiles('tudo');
       if (files && files.length) await anexar(P, files);
     }));
@@ -7658,8 +8037,10 @@ function alternarFoco() {
 const fechadosRecentes = [];
 function guardarFechado(P) {
   if (P.estudo) return;   // g2-estudar: o estudo não volta como chat comum
-  if (!P.resumeId && !P.sessaoId && !P.hist.length) return;   // chat vazio não vale guardar
+  const rascunho = P.el ? rascunhoDoChat(P) : undefined, semConversa = !P.resumeId && !P.sessaoId && !P.hist.length;
+  if (semConversa && !rascunho) return;   // chat vazio não vale guardar
   fechadosRecentes.push({
+    rascunho, soRascunho: semConversa,
     engine: P.engine, cwd: P.cwd, titulo: P.titulo,
     resumeId: P.sessaoId || P.resumeId || '', arquivo: P.sessaoFile || '',
     aid: P.aid,
@@ -7667,6 +8048,23 @@ function guardarFechado(P) {
     worktree: (P.worktree && !NA_VPS(P.cwd)) ? P.worktree : '',
   });
   if (fechadosRecentes.length > 20) fechadosRecentes.shift();
+}
+// o que ele escreveu e ainda não saiu (fila e caixa) com os anexos: fechar e mudar de janela levam junto
+function rascunhoDoChat(P) {
+  const fila = P.queued || [], cx = $('.p-input', P.el);
+  const texto = [...fila.map((x) => (x.displayText == null ? x.text : x.displayText)), cx && cx.value].filter(Boolean).join('\n\n');
+  const anexos = [...fila.flatMap((x) => x.attachments || []), ...(P.anexos || [])];
+  return texto || anexos.length ? { texto, anexos } : undefined;
+}
+function reporRascunho(P, r) {
+  const cx = $('.p-input', P.el);
+  if (cx && r.texto && !cx.value.includes(r.texto)) {
+    cx.value = [r.texto, cx.value].filter(Boolean).join('\n\n');
+    // mesmo cuidado do devolverFilaAoCampo: o 'input' num "/comando" abre o menu, que esvazia a caixa
+    if (r.texto.startsWith('/') && !r.texto.includes(' ')) cx.style.height = 'auto';
+    else cx.dispatchEvent(new Event('input'));
+  }
+  reporAnexos(P, r.anexos || []);
 }
 async function reabrirUltimoFechado() {
   const f = fechadosRecentes.pop();
@@ -7681,6 +8079,7 @@ async function reabrirUltimoFechado() {
       else avisoTemp(P, 'Esta conversa já estava aberta com outra pasta: o worktree salvo não foi aplicado.');
     }
     if (P) delete P._painelNovoDeAbertura;
+    if (P && f.rascunho) reporRascunho(P, f.rascunho);
     return;
   }
   // a aba antiga pode ja nao existir mais (foi fechada): reabrir nao pode cair em
@@ -7690,7 +8089,7 @@ async function reabrirUltimoFechado() {
   const A = abas.get(f.aid) || abaDoCaminho(f.cwd, true);
   ativarAbaProjeto(A);
   const Q = newPane({ engine: f.engine, aba: A, cwd: f.cwd, titulo: f.titulo });
-  if (Q) setFocus(Q);
+  if (Q) { setFocus(Q); if (f.rascunho) reporRascunho(Q, f.rascunho); }
 }
 
 /* ---- as skills que ele mais usa sobem para o topo ---- */
@@ -7778,7 +8177,7 @@ async function menuSkills(P, filtroInicial, focar) {
     { sec: 'Ferramentas', ic: 'star', nome: 'Salvar o texto do campo como prompt…', desc: 'para reaproveitar pedidos longos (fica em ~/.claude/cockpit-prompts.json)', act: () => salvarPromptDoCampo(P) },
     // g6-automacao: Continuar no Terminal, Conectores desta aba e Diagnosticar conectores (renderer/automacao.js)
     ...(window.G6Automacao ? window.G6Automacao.acoesDoSlash(P) : []),
-  ];
+  ].filter((a) => !EQUIPE || !(a.sec === 'Ferramentas' || a.nome === 'Modo foco' || a.nome === 'Perguntar aos outros motores'));   // no time só existe o Claude
 
   let skills = [];
   let prompts = [];
@@ -7893,7 +8292,7 @@ async function salvarPromptDoCampo(P) {
 async function fotografar(P) {
   fecharMenus();
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    note(P, window.SEM_ELECTRON
+    note(P, EQUIPE ? 'Este navegador não deixa abrir a câmera aqui.' : window.SEM_ELECTRON
       ? 'O navegador do celular só abre a câmera por endereço seguro (https). Tire a foto pelo Mac.'
       : 'Este computador não deixa abrir a câmera por aqui.', true);
     return;
@@ -7963,7 +8362,7 @@ async function fotografar(P) {
         return abrir(null);
       }
       fechar();
-      note(P, nome === 'NotAllowedError' ? 'O Mac não deixou usar a câmera. Libere em Ajustes do Sistema › Privacidade e Segurança › Câmera e abra o Cockpit de novo.'
+      note(P, nome === 'NotAllowedError' ? (EQUIPE ? 'O navegador não deixou usar a câmera. Libere nas permissões do site.' : 'O Mac não deixou usar a câmera. Libere em Ajustes do Sistema › Privacidade e Segurança › Câmera e abra o Cockpit de novo.')
         : nome === 'NotFoundError' ? 'Nenhuma câmera encontrada.'
         : nome === 'NotReadableError' ? 'A câmera está em uso por outro programa.'
         : 'Não consegui abrir a câmera' + (nome ? ' (' + nome + ')' : '') + '.', true);
@@ -8021,7 +8420,15 @@ async function extrairTexto(P, a, bt) {
     if (aindaAnexado) { inserirNoInput(P, r.texto); avisoTemp(P, 'Texto da imagem colocado no campo. Confira antes de mandar.'); }
     else avisoTemp(P, 'A imagem foi removida antes de terminar de ler; o texto não foi inserido.');
   }
-  else note(P, 'Não achei texto nessa imagem' + (r && r.error ? ': ' + r.error : '.'), true);
+  else avisoTemp(P, r && r.error ? 'Não consegui ler o texto dessa imagem. O anexo continua aqui.' : 'Essa imagem não tem texto para ler. O anexo continua aqui.');   // era cartão vermelho de erro
+}
+
+// o e-mail da conta do Claude em uso; no celular quem sabe é o Mac
+async function emailDaContaEmUso() {
+  try {
+    if (!window.SEM_ELECTRON) return (((await window.api.contasClaudeEstado(false)).contas.find(c => c.ativa)) || {}).email || '';
+    return ((await window.api.contaLer('claude')) || {}).email || '';
+  } catch { return ''; }
 }
 
 /* ---- janelinha de conectores, no meio da conversa ---- */
@@ -8049,12 +8456,19 @@ async function janelaConectores(P) {
   cx.onclick = (e) => e.stopPropagation();
 
   const motor = nomeDoMotor(P.engine);
+  let dono = '';   // de que conta é a lista
   const cabeca = () =>
     // a explicacao fica no balao do titulo: na tela, so o rotulo (redesenho 25/09)
-    '<div class="mo-top"><span class="mo-tit" title="Serviços ligados ao ' + motor + ' neste Mac.">Conectores</span><button class="mo-x">' + ico('x') + '</button></div>';
+    '<div class="mo-top"><span class="mo-tit" title="Serviços ligados ao ' + motor + ' neste Mac.">Conectores<span class="mo-dono">' + escHtml(dono) + '</span></span><button class="mo-x">' + ico('x') + '</button></div>';
 
   cx.innerHTML = cabeca() + '<div class="mo-carregando">Verificando conectores…</div>';
   $('.mo-x', cx).onclick = () => fecharModal(P);
+  // o time usa as contas do servidor, que a tela não vê
+  if (P.engine === 'claude' && !EQUIPE) emailDaContaEmUso().then((email) => {
+    dono = email;
+    const el = modal.dataset.codexSurface === 'connectors' && $('.mo-dono', cx);
+    if (el) el.textContent = dono;
+  });
 
   /* Linhas NOVAS: no Codex sao DUAS coisas diferentes na mesma tela — os Apps do ChatGPT (que
      vivem na CONTA e valem em qualquer computador) e os conectores MCP que rodam aqui no Mac.
@@ -8934,7 +9348,7 @@ function menuMais(P) {
   const quadro = bt('.p-quadro');
   if (quadro) m.appendChild(elItem({ ic: 'quadro', nome: 'Quadro branco', tag: '⌘⇧E' }, () => quadro.click()));
   const time = bt('.p-agentes');
-  if (time) m.appendChild(elItem({ ic: 'agentes', nome: 'Time de agentes', tag: agTotal(P) ? String(agAtivos(P) || agTotal(P)) : '' }, () => time.click()));
+  if (time && !EQUIPE) m.appendChild(elItem({ ic: 'agentes', nome: 'Time de agentes', tag: agTotal(P) ? String(agAtivos(P) || agTotal(P)) : '' }, () => time.click()));
 }
 
 /* ---- a janela ---- */
@@ -9074,9 +9488,10 @@ function agDesenhar() {
   if (ruins) placar.push(ruins + (ruins === 1 ? ' com erro' : ' com erro'));
   $('.ag-conta', el).textContent = placar.join(' · ');
 
+  $('.ag-cx', el).classList.toggle('vazio', !tarefas.length);   // sem ajudante a janela fica do tamanho do aviso
   if (!tarefas.length) {
     const v = agEl('ag-vazio');
-    v.appendChild(agEl('ag-vazio-tit', 'Ninguém trabalhando aqui ainda'));
+    v.appendChild(agEl('ag-vazio-tit', 'Nenhum ajudante'));
     // sem frase explicativa na tela (regra do design): a explicacao fica no title
     v.title = 'Quando você soltar um OS, ligar o ultracode ou pedir um workflow, o time aparece aqui: '
       + 'cada fase, cada agente e o que ele está fazendo naquele instante.';
@@ -9415,7 +9830,7 @@ async function adicionarConta(eng) {
   // e o Cockpit passa de uma para a outra perto do limite). Sem isso, adicionar era trocar.
   if (eng === 'claude' && entrou && window.api.contasClaudeNova) return adicionarContaClaude();
   if (entrou) await guardarContaSozinha(eng);
-  entrarNaConta(eng, entrou, { guardar: true });
+  entrarNaConta(eng, entrou, { guardar: true, jaTem: entrou });
 }
 async function adicionarContaClaude() {
   let r = null;
@@ -9456,20 +9871,36 @@ async function contasClaudeNaJanela(P, modal, lista, acao, mais) {
   try { est = await window.api.contasClaudeEstado(true); } catch {}
   if (!est || !est.mac || modal.classList.contains('hidden') || !lista.isConnected) return;
   const pct = (j) => Math.min(100, Math.max(0, (j && j.pct) || 0)) + '%';
+  // a linha "Em uso" também diz quando a conta dela caiu
+  const atual = est.contas.find((c) => c.ativa), linhaAtual = $('.ct-linha.on', lista);
+  if (atual && linhaAtual && rotuloDaContaCaida(atual)) {
+    const s = $('.ct-uso', linhaAtual);
+    s.textContent = rotuloDaContaCaida(atual); s.classList.add(atual.suspensa ? 'ruim' : 'atencao');
+    $('.ct-e', linhaAtual).textContent = '';
+    if (atual.precisaEntrar) { linhaAtual.title = 'Entrar de novo'; linhaAtual.style.cursor = 'pointer'; linhaAtual.onclick = () => { fecharModal(P); entrarDeNovoClaude(atual); }; }
+  }
   for (const c of est.contas) {
     if (c.ativa) continue;
-    const b = document.createElement('button');
-    b.className = 'ct-linha';
+    const b = document.createElement(c.suspensa ? 'div' : 'button');   // suspensa: linha apagada, sem clique
+    b.className = 'ct-linha' + (c.suspensa ? ' conta-suspensa' : '');
     b.innerHTML = '<span class="ct-radio"></span><span class="ct-txt"><span class="ct-n"></span><span class="ct-e"></span></span>';
     $('.ct-n', b).textContent = c.email || (c.principal ? 'Conta principal' : 'Conta do Claude');
-    $('.ct-e', b).textContent = c.precisaEntrar ? 'login venceu · entrar de novo' : [c.sessao ? 'sessão ' + pct(c.sessao) : '', c.semana ? 'semana ' + pct(c.semana) : '',
-      c.cheia ? 'cheia' : '', (!c.sessao && !c.semana) ? 'limite indisponível' : ''].filter(Boolean).join(' · ');
-    b.title = 'Usar esta conta nos próximos chats';
-    b.onclick = async () => {
-      if (c.precisaEntrar) { fecharModal(P); return adicionarContaClaude(); }
+    const rotulo = rotuloDaContaCaida(c);
+    if (rotulo) {
+      $('.ct-e', b).remove();
+      const s = document.createElement('span'); s.className = 'ct-uso ' + (c.suspensa ? 'ruim' : 'atencao'); s.textContent = rotulo; b.appendChild(s);
+    } else {
+      $('.ct-e', b).textContent = [c.sessao ? 'sessão ' + pct(c.sessao) : '', c.semana ? 'semana ' + pct(c.semana) : '',
+        c.cheia ? 'cheia' : '', (!c.sessao && !c.semana) ? 'limite indisponível' : ''].filter(Boolean).join(' · ');
+    }
+    b.title = c.suspensa ? 'Conta suspensa' : c.precisaEntrar ? 'Entrar de novo' : 'Usar esta conta nos próximos chats';
+    if (!c.suspensa) b.onclick = async () => {
+      if (c.precisaEntrar) { fecharModal(P); return entrarDeNovoClaude(c); }
+      if (b.disabled) return;
+      b.disabled = true; $('.ct-e', b).textContent = 'Testando…';
       let r = null;
       try { r = await window.api.contasClaudeUsar(c.id); } catch (e) { r = { error: String((e && e.message) || e) }; }
-      fecharModal(P);
+      if (b.isConnected) fecharModal(P);
       if (r && r.error) return note(P, 'Não consegui trocar: ' + r.error, true);
       avisoTemp(P, 'O Claude passa a usar ' + (c.email || 'a outra conta') + ' a partir da próxima mensagem. O que está rodando termina na conta de antes.');
     };
@@ -9486,6 +9917,20 @@ async function contasClaudeNaJanela(P, modal, lista, acao, mais) {
       acao('eraser', 'Tirar uma conta extra…', () => { fecharModal(P); menuTirarContaClaude(P, est); });
     }
   }
+}
+// "Sair" com uma conta extra em uso: sai só ela
+async function tirarContaEmUso(P, c) {
+  if (!confirm('Sair da conta ' + (c.email || 'extra') + '?')) return;
+  const r = await window.api.contasClaudeRemover(c.id);
+  if (!r || r.error) return note(P, 'Não consegui sair: ' + ((r && r.error) || 'erro'), true);
+  avisoTemp(P, 'Saiu da conta ' + (c.email || 'extra') + '.');
+}
+const rotuloDaContaCaida = (c) => c && c.suspensa ? 'Suspensa' : c && c.precisaEntrar ? 'Entrar de novo' : '';
+/* Entrar de novo: a extra ganha um login novo (o mesmo e-mail assume o lugar da velha); a principal sai e
+   entra, sem pergunta, porque o login dela já não vale. */
+function entrarDeNovoClaude(c) {
+  if (c && !c.principal) return adicionarContaClaude();
+  entrarNaConta('claude', true, { entrarDeNovo: true });
 }
 function menuTirarContaClaude(P, est) {
   const m = novoMenu(P);
@@ -9532,6 +9977,31 @@ function pintarAdicionarConta(cx, motores) {
   }
 }
 
+let estClaude = null;   // últimas contas do Claude lidas pelos Ajustes (só no Mac)
+// canto direito da linha de uma conta do Claude: Em uso, Suspensa, Entrar de novo ou Usar
+function pintarCantoClaude(linha, c) {
+  for (const x of linha.querySelectorAll('.ajc-bt,.ajc-est')) x.remove();
+  linha.classList.toggle('conta-suspensa', !!c.suspensa);
+  const fixo = c.suspensa || (c.ativa && !c.precisaEntrar);
+  const el = document.createElement(fixo ? 'span' : 'button');
+  if (fixo) { el.className = 'ajc-est ' + (c.suspensa ? 'ruim' : 'ok'); el.textContent = c.suspensa ? 'Suspensa' : 'Em uso'; }
+  else {
+    el.type = 'button';
+    el.className = 'ajc-bt' + (c.precisaEntrar ? ' atencao' : '');
+    el.textContent = c.precisaEntrar ? 'Entrar de novo' : 'Usar';
+    el.onclick = async (e) => {
+      e.stopPropagation();
+      if (c.precisaEntrar) return entrarDeNovoClaude(c);
+      if (el.disabled) return;
+      el.disabled = true; el.textContent = 'Testando…';   // a conta responde antes de a troca valer
+      let r = null;
+      try { r = await window.api.contasClaudeUsar(c.id); } catch (err) { r = { error: String((err && err.message) || err) }; }
+      if (r && r.error) mostrarAviso({ id: 'conta-claude', tipo: 'erro', texto: 'Não consegui trocar: ' + r.error });
+      pintarContaLateral('claude', true); lerContasTopo(false); pintarContasAjustes(true);
+    };
+  }
+  linha.appendChild(el);
+}
 /* 22/10: o Claude pode ter VÁRIAS contas logadas (troca sozinha aos 90%). A linha do Claude mostra a
    que está em uso; aqui embaixo dela entra uma linha para cada OUTRA conta, só com o e-mail e o
    botão "Usar" (o limite de cada uma mora no topo). Sem isto, quem logava a 2ª conta só via a nova e achava que a outra tinha sumido. */
@@ -9542,7 +10012,11 @@ async function pintarContasExtrasClaude(cx) {
   if (!cx.isConnected) return;
   for (const l of cx.querySelectorAll('.aj-conta[data-claude-id]')) l.remove();
   const base = $('.aj-conta[data-motor="claude"]', cx);
-  if (!est || !est.mac || !base || est.contas.length < 2) return;
+  if (!est || !est.mac || !base) return;
+  estClaude = est;
+  const emUso = est.contas.find((c) => c.ativa);
+  if (emUso && base.classList.contains('vinculada')) pintarCantoClaude(base, emUso);
+  if (est.contas.length < 2) return;
   let ancora = base;
   for (const c of est.contas) {
     if (c.ativa) continue;
@@ -9550,20 +10024,12 @@ async function pintarContasExtrasClaude(cx) {
     linha.className = 'aj aj-conta vinculada';
     linha.dataset.claudeId = c.id;
     linha.innerHTML = '<span class="ajc-logo mo-logo" data-motor="claude">' + svgMotor('claude') + '</span>'
-      + '<span class="ajc-txt"><span class="ajc-n">Claude</span><span class="ajc-e"></span></span>'
-      + '<button class="ajc-bt" type="button">' + (c.precisaEntrar ? 'Entrar de novo' : 'Usar') + '</button>';
+      + '<span class="ajc-txt"><span class="ajc-n">Claude</span><span class="ajc-e"></span></span>';
     pintarEmailAjustes($('.ajc-e', linha), c.email || 'Conta do Claude');
-    linha.title = c.precisaEntrar ? 'O login desta conta venceu: entrar de novo com ' + (c.email || 'ela') : 'Usar esta conta nos próximos chats';
-    const usar = async (e) => {
-      if (e) e.stopPropagation();
-      if (c.precisaEntrar) return adicionarContaClaude();
-      let r = null;
-      try { r = await window.api.contasClaudeUsar(c.id); } catch (err) { r = { error: String((err && err.message) || err) }; }
-      if (r && r.error) return mostrarAviso({ id: 'conta-claude', tipo: 'erro', texto: 'Não consegui trocar: ' + r.error });
-      pintarContaLateral('claude', true); pintarContasAjustes(true);
-    };
-    $('.ajc-bt', linha).onclick = usar;
-    linha.onclick = usar;
+    pintarCantoClaude(linha, c);
+    linha.title = c.suspensa ? 'Conta suspensa' : c.precisaEntrar ? 'Entrar de novo com ' + (c.email || 'ela') : 'Usar esta conta nos próximos chats';
+    if (c.suspensa) linha.classList.remove('vinculada');   // sem clique e sem realce
+    else linha.onclick = () => { const b = $('.ajc-bt', linha); if (b) b.click(); };
     ancora.after(linha); ancora = linha;
   }
 }
@@ -9599,13 +10065,19 @@ async function pintarContasAjustes(forcar) {
       linha.classList.toggle('vinculada', entrou);
       linha.innerHTML = '<span class="ajc-logo mo-logo" data-motor="' + m + '">' + svgMotor(m) + '</span>'
         + '<span class="ajc-txt"><span class="ajc-n"></span><span class="ajc-e"></span></span>'
-        + '<button class="ajc-bt' + (entrou ? '' : ' destaque') + '"></button>';
+        + '<button class="ajc-bt"></button>';
       $('.ajc-n', linha).textContent = motor;
       pintarEmailAjustes($('.ajc-e', linha), !conta ? '…' : entrou ? (conta.email || conta.nome || conta.plano || 'Vinculada') : 'Não vinculada');
       const bt = $('.ajc-bt', linha);
-      bt.textContent = EH_PROVEDOR(m) ? (PROVEDORES_UI[m].login ? (entrou ? 'Renovar login' : 'Entrar') : (entrou ? 'Trocar chave' : 'Colar chave')) : (entrou ? 'Vincular outra' : 'Vincular uma conta');
-      bt.title = entrou ? (EH_PROVEDOR(m) ? 'Colar outra chave do ' + motor : 'Entrar em outra conta do ' + motor) : '';
-      bt.onclick = (e) => { e.stopPropagation(); entrarNaConta(m, entrou); };
+      bt.textContent = EH_PROVEDOR(m) ? (PROVEDORES_UI[m].login ? (entrou ? 'Renovar login' : 'Entrar') : (entrou ? 'Trocar chave' : 'Colar chave')) : (entrou ? 'Vincular outra' : 'Entrar');
+      bt.title = entrou ? (EH_PROVEDOR(m) ? 'Colar outra chave do ' + motor : 'Entrar em outra conta do ' + motor) : 'Entrar na conta do ' + motor;
+      bt.onclick = (e) => { e.stopPropagation(); entrarNaConta(m, entrou, { jaTem: entrou }); };
+      /* Claude com conta: somar é só pelo "Adicionar conta" ("Vincular outra" apagava o login principal).
+         No lugar do botão, o estado da conta em uso. */
+      if (m === 'claude' && entrou && !EQUIPE) {
+        const a = estClaude && estClaude.contas.find((x) => x.ativa);
+        pintarCantoClaude(linha, a || { ativa: true, principal: conta.contaPrincipal !== false, suspensa: conta.suspensa, precisaEntrar: conta.precisaEntrar });
+      }
       linha.title = entrou ? [conta.email, conta.plano].filter(Boolean).join(' · ') : '';
       linha.onclick = entrou ? () => abrirContaDaLateral(m) : null;
     };
@@ -9698,6 +10170,7 @@ function pintarChefe(topo, engine) {
   const el = (ativa && anel.find(a => a.dataset.conta === ativa)) || anel.find(a => !a.disabled) || anel[0];
   const chefe = $('.ul-chefe', g);
   chefe.dataset.nivel = el ? (el.dataset.nivel || '') : '';
+  chefe.dataset.estado = el ? (el.dataset.estado || '') : '';
   chefe.innerHTML = el ? ($('.ut-anel', el)?.outerHTML || '') : '';
   chefe.setAttribute('aria-label', 'Limites do ' + nomeDoMotor(engine) + (anel.length > 1 ? ' · ' + anel.length + ' contas' : ''));
   g.dataset.varias = anel.length > 1 ? '1' : '';
@@ -9718,27 +10191,30 @@ function pintarAnelTopo(topo, engine, c, conta = '') {
     el.addEventListener('focus', () => { if (!el.disabled) abrirCartaoUso(el, engine); });
     el.addEventListener('blur', () => fecharCartaoUso(false));
     // clicar abre a janela da conta (sair, trocar, contas guardadas), como o bloco antigo
-    el.addEventListener('click', () => { if (el.disabled) return; fecharCartaoUso(true); if (el.dataset.entrar) return adicionarContaClaude(); abrirContaDaLateral(engine); });
+    el.addEventListener('click', () => { if (el.disabled) return; fecharCartaoUso(true); if (el.dataset.entrar) return entrarDeNovoClaude(contasTopo.find((x) => x.id === el.dataset.conta) || contasTopo[0] || { principal: true }); abrirContaDaLateral(engine); });
   }
   const raiz = el.closest('#usoTopo');
   const entrou = !!(c && c.entrou);
   el.disabled = !entrou;
   const cartaoDeste = (k) => !!k && k.dataset.motor === engine && (k.dataset.conta || '') === conta;
   if (!entrou && cartaoDeste($('#usoCartao'))) fecharCartaoUso(true);
-  const j = entrou && !c.precisaEntrar && (c.sessao || c.semana);
+  // conta suspensa ou sem login não mostra número (0% parecia a conta mais livre): mostra o estado
+  const caida = !entrou ? '' : c.suspensa ? 'suspensa' : c.precisaEntrar ? 'entrar' : '';
+  const j = entrou && !caida && (c.sessao || c.semana);
   const pct = j ? pctDeUso(j) : 0;
   const R = 11, volta = 2 * Math.PI * R;
-  if (entrou && c.precisaEntrar) el.dataset.entrar = '1'; else delete el.dataset.entrar;   // login vencido de vez (26/11)
+  if (caida === 'entrar') el.dataset.entrar = '1'; else delete el.dataset.entrar;   // login vencido de vez (26/11)
+  if (caida) el.dataset.estado = caida; else delete el.dataset.estado;
   el.dataset.nivel = j ? nivelDeUso(pct) : '';
   el.innerHTML = '<span class="ut-anel"><svg viewBox="0 0 28 28" aria-hidden="true">'
     + '<circle class="ut-trilho" cx="14" cy="14" r="' + R + '"></circle>'
     + (j ? '<circle class="ut-feito" cx="14" cy="14" r="' + R + '" stroke-dasharray="' + (volta * pct / 100).toFixed(2) + ' ' + volta.toFixed(2) + '"></circle>' : '')
     + '</svg><span class="ut-logo mo-logo" data-motor="' + engine + '">' + svgMotor(engine) + '</span></span>'
-    + '<span class="ut-pct">' + (j ? pct + '%' : (entrou && c.precisaEntrar ? '!' : entrou && c.saldoCurto ? escaparAtributo(c.saldoCurto) : '—')) + '</span>';
+    + '<span class="ut-pct">' + (j ? pct + '%' : (caida ? '!' : entrou && c.saldoCurto ? escaparAtributo(c.saldoCurto) : '—')) + '</span>';
   el.setAttribute('aria-label', entrou
-    ? 'Uso do ' + nomeDoMotor(engine) + (j ? ': ' + pct + '%' : (c.saldoTexto ? ', saldo ' + c.saldoTexto : ', limite indisponível'))
+    ? 'Uso do ' + nomeDoMotor(engine) + (j ? ': ' + pct + '%' : caida === 'suspensa' ? ': conta suspensa' : caida ? ': login venceu, clique para entrar de novo' : (c.saldoTexto ? ', saldo ' + c.saldoTexto : ', limite indisponível'))
     : nomeDoMotor(engine) + ': sem conta vinculada');
-  if (conta && c && c.email) el.setAttribute('aria-label', 'Uso do ' + nomeDoMotor(engine) + ' · ' + c.email + (j ? ': ' + pct + '%' : c.precisaEntrar ? ': login venceu, clique para entrar de novo' : ': limite indisponível'));
+  if (conta && c && c.email) el.setAttribute('aria-label', 'Uso do ' + nomeDoMotor(engine) + ' · ' + c.email + (j ? ': ' + pct + '%' : caida === 'suspensa' ? ': conta suspensa' : caida ? ': login venceu, clique para entrar de novo' : ': limite indisponível'));
   // cartão aberto desta IA: repinta junto, com os números novos
   const cartao = $('#usoCartao');
   if (cartao && !cartao.classList.contains('hidden') && cartaoDeste(cartao)) abrirCartaoUso(el, engine);
@@ -9748,9 +10224,9 @@ function pintarAnelTopo(topo, engine, c, conta = '') {
    embaralha). A em uso aproveita o número da faixa de uso, que é o mais fresco. */
 let contasTopo = [];
 function dadosDaContaTopo(c) {
+  if (c.precisaEntrar || c.suspensa) return { entrou: true, email: c.email, sessao: null, semana: null, precisaEntrar: !!c.precisaEntrar, suspensa: !!c.suspensa };
   const viva = contaCache.claude;
   if (c.ativa && viva && viva.entrou && viva.email && viva.email === c.email && (viva.sessao || viva.semana || (viva.limitado && !c.sessao && !c.semana))) return viva;
-  if (c.precisaEntrar) return { entrou: true, email: c.email, sessao: null, semana: null, precisaEntrar: true };
   return { entrou: true, email: c.email, sessao: c.sessao, semana: c.semana,
     velho: c.erro && c.quando ? c.quando : 0, plano: c.ativa && viva && viva.email === c.email ? viva.plano : '' };
 }
@@ -9918,8 +10394,8 @@ function abrirCartaoUso(el, engine) {
   cartao.dataset.motor = engine; cartao.dataset.pc = ''; cartao.dataset.conta = idConta;
   cartao.innerHTML = '<div class="uc-top"><span class="uc-logo mo-logo" data-motor="' + engine + '">' + svgMotor(engine) + '</span>'
     + '<span class="uc-tit"></span>' + (c.plano ? '<span class="uc-plano"></span>' : '') + '</div>'
-    + (c.precisaEntrar ? '<div class="uc-num">Login venceu · clique para entrar de novo</div>' : '')
-    + (corpo || c.precisaEntrar ? corpo : '<div class="uc-num">' + (EH_PROVEDOR(engine) ? 'Saldo indisponível' : c.limitado && c.voltaEm ? 'O Claude segurou a consulta · volta às ' + escaparAtributo(new Date(c.voltaEm).toTimeString().slice(0, 5)) : 'Limite indisponível') + '</div>')
+    + (c.suspensa ? '<div class="uc-num">Conta suspensa</div>' : c.precisaEntrar ? '<div class="uc-num">Login venceu · clique para entrar de novo</div>' : '')
+    + (corpo || c.precisaEntrar || c.suspensa ? corpo : '<div class="uc-num">' + (EH_PROVEDOR(engine) ? 'Saldo indisponível' : c.limitado && c.voltaEm ? 'O Claude segurou a consulta · volta às ' + escaparAtributo(new Date(c.voltaEm).toTimeString().slice(0, 5)) : 'Limite indisponível') + '</div>')
     + (c.velho ? '<div class="uc-velho">Última leitura ' + escaparAtributo(haQuanto(c.velho)) + '</div>' : '')
     + (c.email ? '<div class="uc-email"></div>' : '');
   if (c.email) $('.uc-email', cartao).textContent = c.email;
@@ -10053,7 +10529,9 @@ async function janelaConta(P, motorPedido) {
   if (c.plano) partes.push(String(c.plano).charAt(0).toUpperCase() + String(c.plano).slice(1));   // "max" → "Max"
   if (c.sessao) partes.push('sessão ' + pct(c.sessao));
   if (c.semana) partes.push('semana ' + pct(c.semana));
-  if (!c.sessao && !c.semana) partes.push('limite indisponível');
+  if (!c.sessao && !c.semana && !rotuloDaContaCaida(c)) partes.push('limite indisponível');
+  // Claude do Mac: para somar conta é só "Adicionar outra conta" (vincular outra apagava o login principal)
+  const claudeMac = eng === 'claude' && !EQUIPE;
   // o que antes era frase na tela (quando zera, leitura antiga, crédito extra) vai para o balão
   const balao = [c.nome && c.nome !== c.email ? c.nome : '', c.via || '',
     c.sessao && c.sessao.reseta ? 'Sessão zera ' + quandoFuturo(c.sessao.reseta) : (c.semSessao ? 'Sessão: sem limite neste plano' : ''),
@@ -10068,11 +10546,11 @@ async function janelaConta(P, motorPedido) {
   cx.innerHTML = topo
     + '<div class="ct-lista">'
     + '<div class="ct-linha on"><span class="ct-radio"></span><span class="ct-txt"><span class="ct-n"></span>'
-    + '<span class="ct-e"></span></span><span class="ct-uso">Em uso</span></div>'
+    + '<span class="ct-e"></span></span><span class="ct-uso' + (c.suspensa ? ' ruim' : c.precisaEntrar ? ' atencao' : '') + '">' + (rotuloDaContaCaida(c) || 'Em uso') + '</span></div>'
     + '</div>'
     + '<div class="ct-mais"></div>'
     + '<div class="mo-rodape">'
-    + '<button class="mo-btn" id="ctTrocar">Vincular outra conta</button>'
+    + (claudeMac ? '' : '<button class="mo-btn" id="ctTrocar">Vincular outra conta</button>')
     + '<span class="mo-gap"></span>'
     + '<button class="mo-btn perigo" id="ctSair">Sair</button>'
     + '<button class="mo-btn destaque" id="ctOk">Concluir</button></div>';
@@ -10093,11 +10571,22 @@ async function janelaConta(P, motorPedido) {
     b.onclick = fn;
     mais.appendChild(b);
   };
-  acao('key-round', 'Vincular com código…', () => { fecharModal(P); contaAcao(P, 'trocarCodigo', eng); });
+  if (!claudeMac) acao('key-round', 'Vincular com código…', () => { fecharModal(P); contaAcao(P, 'trocarCodigo', eng, { jaTem: true }); });
+  // o celular não tem a lista de contas do Mac: é por aqui que ele refaz o login da principal
+  else if (window.SEM_ELECTRON && c.precisaEntrar && c.contaPrincipal !== false) acao('key-round', 'Entrar de novo', () => { fecharModal(P); contaAcao(P, 'trocarCodigo', eng, { jaTem: true, entrarDeNovo: true }); });
   // o cartao acima le a conta DESTE Mac; com o chat na VPS quem responde e o servidor
   if (NA_VPS(P.cwd)) acao('server', 'Ver a conta da VPS…', () => { fecharModal(P); contaAcao(P, 'status', eng, { cwd: P.cwd }); });
-  $('#ctTrocar', cx).onclick = () => { fecharModal(P); contaAcao(P, 'trocar', eng); };
-  $('#ctSair', cx).onclick = () => { fecharModal(P); contaAcao(P, 'logout', eng); };
+  if (!claudeMac) $('#ctTrocar', cx).onclick = () => { fecharModal(P); contaAcao(P, 'trocar', eng, { jaTem: true }); };
+  // "Sair" vale para a conta que a janela mostra: extra sai só ela
+  $('#ctSair', cx).onclick = async () => {
+    fecharModal(P);
+    let emUso = null;
+    if (claudeMac && window.api.contasClaudeEstado) {
+      try { const e = await window.api.contasClaudeEstado(false); emUso = e && e.mac && e.contas.find((x) => x.ativa); } catch {}
+    }
+    if (emUso && !emUso.principal) return tirarContaEmUso(P, emUso);
+    contaAcao(P, 'logout', eng, { jaTem: true });
+  };
   $('#ctOk', cx).onclick = () => fecharModal(P);
 
   /* as contas GUARDADAS deste motor (as mesmas do menu "Contas guardadas") entram como os
@@ -10449,6 +10938,11 @@ async function contaAcao(P, acao, motorPedido, destino) {
   if (EH_PROVEDOR(eng)) { if (acao !== 'status') abrirChaveProvedor(eng); return; }
   const cwd = destino && destino.cwd || '';
   const remoto = NA_VPS(cwd);
+  const entrarDeNovo = !!(destino && destino.entrarDeNovo);
+  // trocar e sair perguntam antes (só quando há conta a perder)
+  const jaTem = !!(destino && destino.jaTem) || !!(typeof contaCache !== 'undefined' && contaCache[eng] && contaCache[eng].entrou);
+  if (jaTem && !entrarDeNovo && !(destino && destino.semPergunta) && ['logout', 'trocar', 'trocarCodigo'].includes(acao)
+      && !confirm((acao === 'logout' ? 'Sair da conta do ' : 'Trocar a conta do ') + nomeDoMotor(eng) + '?')) return;
   const r = await window.api.auth({ engine: eng, acao, cwd });
   if (!r) return;
   if (r.error) return note(P, 'Não consegui: ' + r.error, true);
@@ -10459,7 +10953,7 @@ async function contaAcao(P, acao, motorPedido, destino) {
   // entrar ou trocar = a janela clara de "Vincular conta" (o terminal fica em Detalhes)
   const vincular = ['login', 'trocar', 'trocarCodigo'].includes(acao) ? eng : '';
   const titulo = !vincular ? (r.titulo || 'Conta')
-    : (acao === 'trocar' ? 'Vincular outra conta do ' : 'Vincular conta do ') + nomeDoMotor(eng) + (r.naVps ? ' na VPS' : '');
+    : (entrarDeNovo ? 'Entrar de novo no ' : acao === 'trocar' ? 'Vincular outra conta do ' : 'Vincular conta do ') + nomeDoMotor(eng) + (r.naVps ? ' na VPS' : '');
   // o login acabou sozinho: a própria janela confere e diz qual conta ficou
   const aoTerminar = async (code, estado) => {
     if (code) return estado('falhou');
@@ -10503,7 +10997,7 @@ async function contaAcao(P, acao, motorPedido, destino) {
     // a conta da VPS e' outra, controlada pelo servidor de la: trocar de conta local nao
     // pode perguntar nem cortar chat que esta rodando na VPS (mesma regra do trocarParaConta)
     const ocupados = [...panes.values()].filter(q => q.engine === eng && NA_VPS(q.cwd) === remoto && (q.busy || agTrabalhando(q)));
-    if (ocupados.length) {
+    if (ocupados.length && !entrarDeNovo) {
       const msg = ocupados.length === 1
         ? 'O ' + nomeDoMotor(eng) + ' está trabalhando em “' + ((ocupados[0].titulo || '').trim().slice(0, 40) || 'um chat') + '”.\n\nTrocar de conta agora joga fora o que ele está fazendo. Continuar mesmo assim?'
         : 'O ' + nomeDoMotor(eng) + ' está trabalhando em ' + ocupados.length + ' chats.\n\nTrocar de conta agora joga fora o que eles estão fazendo. Continuar mesmo assim?';
@@ -10511,6 +11005,7 @@ async function contaAcao(P, acao, motorPedido, destino) {
     }
     for (const q of panes.values()) {
       if (q.engine !== eng || NA_VPS(q.cwd) !== remoto) continue; // VPS nao muda de conta aqui, nao interromper
+      if (entrarDeNovo && (q.busy || agTrabalhando(q))) continue;   // quem trabalha está noutra conta: não corta
       await desligarMotor(q);
       // religa na MESMA conversa: a sessao e' arquivo local, nao pertence a conta
       q.resumeId = q.sessaoId || q.resumeId; q.sessaoId = null;
@@ -10534,7 +11029,7 @@ async function contaAcao(P, acao, motorPedido, destino) {
     pintarContasAjustes(true);
   }, { abrirSozinho: !!r.esperaLink && !r.naVps, orientacao: r.orientacao,
        vincular, codigo: acao === 'trocarCodigo' || !!r.naVps, aoTerminar: vincular ? aoTerminar : null,
-       deNovo: () => contaAcao(P, acao, eng, { cwd, guardar: !!(destino && destino.guardar) }) });
+       deNovo: () => contaAcao(P, acao, eng, { cwd, guardar: !!(destino && destino.guardar), entrarDeNovo, semPergunta: true }) });
 }
 
 /* ehErro: quatro chamadas ja mandavam o terceiro valor ("isto e erro") e ele era jogado fora —
@@ -10583,6 +11078,11 @@ function escreverAviso(el, texto) {
     } else el.appendChild(document.createTextNode(p == null ? '' : String(p)));
   }
 }
+// o arquivo aberto por cima dos chats começa embaixo da faixa de avisos (sheets.css)
+try {
+  const faixa = $('#faixaAvisos');
+  new ResizeObserver(() => requestAnimationFrame(() => document.documentElement.style.setProperty('--avisos-altura', faixa.offsetHeight + 'px'))).observe(faixa);
+} catch {}
 function mostrarAviso({ id, texto, tipo, acao, aoClicar, fixo, nivel, reseta, aoFechar }) {
   const caixa = $('#faixaAvisos');
   if (!caixa) return;
@@ -10738,6 +11238,8 @@ async function anexar(P, caminhos) {
   pintarAnexos(P);
 }
 
+// o arquivo que veio do celular (ou do time) é guardado com um número na frente: na tela fica o nome que a pessoa conhece
+const nomeDoAnexo = (n) => String(n || '').replace(/^(?:celular|anexo)-\d{13}-[0-9a-f]{8}-(?=.)/, '');
 function fichaAnexo(a, comX, aoTirar, P, Pvisor) {
   /* Dois jeitos de passar o painel, e a diferenca importa:
      - 4o parametro (P): dono da ficha. Liga o visor E fica sendo o gancho de tudo que
@@ -10749,6 +11251,7 @@ function fichaAnexo(a, comX, aoTirar, P, Pvisor) {
   const d = document.createElement('div');
   d.className = 'anx' + (Pv && a.path ? ' clicavel' : '');
   if (Pv && a.path) d.onclick = (e) => { if (!e.target.closest('.anx-x')) verArquivo(Pv, a.path); };
+  if (Pv && a.path) d.dataset.abrir = a.path;
   d.title = a.path || a.nome || a.name || 'Imagem anexada';
   d.innerHTML = '<div class="anx-mini"></div><div class="anx-txt">'
     + '<span class="anx-n"></span><span class="anx-s"></span></div>'
@@ -10756,7 +11259,7 @@ function fichaAnexo(a, comX, aoTirar, P, Pvisor) {
   const mini = $('.anx-mini', d);
   if (a.mini) { const img = document.createElement('img'); img.src = a.mini; mini.appendChild(img); }
   else mini.innerHTML = ico(TIPO_ICO(a.ext || ''));
-  $('.anx-n', d).textContent = a.nome || a.name || String(a.path || '').split('/').pop() || 'Imagem anexada';
+  $('.anx-n', d).textContent = nomeDoAnexo(a.nome || a.name || String(a.path || '').split('/').pop()) || 'Imagem anexada';
   $('.anx-s', d).textContent = [(a.ext || '').toUpperCase(), tamanhoBonito(a.bytes)].filter(Boolean).join(' · ');
   if (comX) $('.anx-x', d).onclick = () => aoTirar(a);
   /* Imagem anexada ganha o botao "texto": tira o que esta ESCRITO nela (OCR aqui no Mac, ~1 s)
@@ -10765,7 +11268,7 @@ function fichaAnexo(a, comX, aoTirar, P, Pvisor) {
      ficha e' nos DOIS caminhos (barra de escrever e mensagem ja mandada), igual ao fork de
      origem. SVG e' desenho em texto, nao tem o que ler; arquivo da VPS nao mora neste Mac. */
   const extAnx = String(a.ext || '').toLowerCase();
-  if (Pv && a.path && !NA_VPS(a.path) && extAnx !== 'svg' && IMG_EXT.includes(extAnx)) {
+  if (Pv && !EQUIPE && a.path && !NA_VPS(a.path) && extAnx !== 'svg' && IMG_EXT.includes(extAnx)) {
     const bt = document.createElement('button');
     bt.className = 'anx-ocr';
     bt.textContent = a._ocr ? 'lendo…' : 'texto';
@@ -10979,13 +11482,8 @@ function inserirNoInput(P, txt) {
    quadro.js e arquivo separado e nao enxerga anexar() nem inserirNoInput(), que sao internas
    daqui. Ele entrega o que produziu; quem mexe no chat continua sendo o app.js. */
 window.abrirQuadroAnexar = (P, caminho) => anexar(P, [caminho]);   // devolve Promise: o quadro.js da await
-window.abrirQuadroTexto = (P, txt, resumo) => {
-  inserirNoInput(P, txt);
-  /* O texto do quadro comeca sempre pelo mesmo cabecalho ("Desenhei um fluxograma no quadro…").
-     Guardo o que foi colado e o resumo curto do desenho para o nome da aba nao nascer igual
-     em todo chat que comeca por um desenho. Quem decide o nome e nomeDaConversa(). */
-  P.quadroColado = { texto: txt, resumo: resumo || '' };
-};
+// o desenho vai como anexo (imagem e texto): a caixa fica limpa. Guardo só o resumo, que vira o nome da conversa
+window.abrirQuadroResumo = (P, resumo) => { P.quadroColado = { resumo: resumo || '' }; };
 
 /* ============ visualizador de arquivo ============ */
 /* Redesenho (25/09): o visor e um painel por cima de TODOS os chats (inset 16 40 da area dos
@@ -11019,6 +11517,7 @@ function fecharVisor(P) {
   v.pedidoArquivo = null;
   if (P.revisorArquivo) { P.revisorArquivo.destroy(); P.revisorArquivo = null; }
   v.classList.add('hidden'); $('.visor-corpo', v).innerHTML = '';
+  avisarQuemEspera();   // o chat que esperava por baixo voltou a aparecer
 }
 
 /* O recado do visor entra como TEXTO, nunca como HTML: o "a.erro" carrega nome de arquivo
@@ -11042,7 +11541,7 @@ async function verArquivo(P, caminho) {
   const pedido = {}; v.pedidoArquivo = pedido;
   const corpo = $('.visor-corpo', v);
   posicionarVisor(v);
-  v.classList.remove('hidden');
+  v.classList.remove('hidden'); avisarQuemEspera();
   v.onclick = (e) => { if (e.target === v) fecharVisor(P); };
   $('.visor-nome', v).textContent = caminho.split('/').pop();
   cabecaVisor(v, caminho.split('/').pop(), caminho, 'file');
@@ -11057,6 +11556,13 @@ async function verArquivo(P, caminho) {
      elemento para todos os arquivos daquele painel, e um "add" grudaria o botao escondido
      para sempre no proximo arquivo local. */
   $('.visor-abrir', v).classList.toggle('hidden', NA_VPS(caminho) || !!window.SEM_ELECTRON);
+  // no time, o mesmo canto baixa o arquivo para o computador da pessoa
+  // no celular também (só o que a rota do espelho entrega)
+  if ((EQUIPE && !NA_VPS(caminho)) || (window.ESPELHO && noEspelho(caminho))) {
+    const bx = $('.visor-abrir', v);
+    bx.innerHTML = ico('download') + '<span>Baixar</span>'; bx.title = 'Baixar';
+    bx.onclick = () => baixarArquivo(caminho); bx.classList.remove('hidden');
+  }
   corpo.innerHTML = '<div class="visor-vazio">abrindo…</div>';
 
   let a;
@@ -11096,7 +11602,18 @@ async function verArquivo(P, caminho) {
   $('.visor-nome', v).textContent = a.nome;
   $('.visor-nome', v).title = a.nome + '  ·  ' + tamanhoBonito(a.bytes);
   if (a.tipo === 'imagem' && !/\.svg$/i.test(caminho) && typeof botaoMarcarNoVisor === 'function') botaoMarcarNoVisor(v, () => marcarImagem(P, { src: a.dados, origem: a.nome, sub: a.nome }));   // g5-tela
-  if (a.tipo === 'imagem') { corpo.innerHTML = ''; const i = document.createElement('img'); i.src = a.dados; corpo.appendChild(i); }
+  if (a.tipo === 'imagem') {
+    corpo.innerHTML = ''; const i = document.createElement('img'); i.src = a.dados; corpo.appendChild(i);
+    if (EQUIPE) barraEntrega(P, corpo, caminho, a.nome);
+  }
+  else if ((EQUIPE && EXT_VIDEO.test(caminho)) || (window.ESPELHO && noEspelho(caminho) && (EXT_VIDEO.test(caminho) || EXT_AUDIO.test(caminho)))) {
+    corpo.innerHTML = '';
+    const vd = document.createElement(EXT_AUDIO.test(caminho) ? 'audio' : 'video'); vd.className = 'visor-video';
+    vd.controls = true; vd.playsInline = true; vd.preload = 'metadata';
+    vd.src = (EQUIPE ? '/ver?f=' : '/espelho-arquivo?c=') + encodeURIComponent(caminho);
+    corpo.appendChild(vd);
+    if (EQUIPE) barraEntrega(P, corpo, caminho, a.nome);
+  }
   else if (a.tipo === 'texto') {
     /* codigo com o numero da linha na frente. A coluna dos numeros e um <div> (nao <pre>): o
        $('pre') continua achando o texto, e so ele e copiado quando ele seleciona. */
@@ -11108,7 +11625,7 @@ async function verArquivo(P, caminho) {
       num.textContent = Array.from({ length: Math.max(1, n) }, (_, i) => i + 1).join('\n');
     }
   }
-  else recadoVisor(corpo, ['Este tipo não abre aqui dentro.', 'Use o botão do canto para abrir no Mac.']);
+  else recadoVisor(corpo, ['Este tipo não abre aqui dentro.', EQUIPE ? 'Use o botão Baixar, no canto.' : window.ESPELHO ? '' : 'Use o botão do canto para abrir no Mac.']);
 }
 
 /* Página web no visor (09/10): o mesmo painel de ajustes do PDF/Word, com a página de verdade dentro
@@ -11119,7 +11636,7 @@ async function verSite(P, url) {
   const pedido = {}; v.pedidoArquivo = pedido;
   const corpo = $('.visor-corpo', v);
   posicionarVisor(v);
-  v.classList.remove('hidden');
+  v.classList.remove('hidden'); avisarQuemEspera();
   v.onclick = (e) => { if (e.target === v) fecharVisor(P); };
   let host = url, origem = url;
   try { const u = new URL(url); host = u.host; origem = u.origin; } catch {}
@@ -11130,7 +11647,7 @@ async function verSite(P, url) {
   $('.visor-x', v).onclick = () => fecharVisor(P);
   const abrirFora = $('.visor-abrir', v);
   abrirFora.innerHTML = ico('external') + '<span>Abrir no navegador</span>';
-  abrirFora.title = 'Abrir no navegador do Mac';
+  abrirFora.title = EQUIPE ? 'Abrir em outra aba' : 'Abrir no navegador do Mac';
   abrirFora.classList.remove('hidden');
   abrirFora.onclick = () => window.api.openUrl((P.revisorArquivo && P.revisorArquivo.urlAtual()) || url);
   corpo.innerHTML = '<div class="visor-vazio">abrindo…</div>';
@@ -11274,7 +11791,10 @@ function quando(ms) {
 function lateralAberta() {
   // no telefone a lateral e uma gaveta por cima: quem diz se esta aberta e a classe do body,
   // porque o #sidebar nunca ganha 'hidden'. Sem isto o telefone relia a lista a cada resposta.
-  if (window.SEM_ELECTRON) { if (!document.body.classList.contains('gaveta')) return false; }
+  /* no navegador largo (time ou espelho no computador) nao existe gaveta, a coluna abre e fecha como
+     no Mac. Sem esta linha a lista dela nunca era pintada e ficava em "Carregando…". */
+  const coluna = !matchMedia('(max-width: 820px), (pointer: coarse) and (max-width: 1100px)').matches;
+  if (window.SEM_ELECTRON && !coluna) { if (!document.body.classList.contains('gaveta')) return false; }
   else if ($('#sidebar').classList.contains('hidden')) return false;
   const v = $('.side-view[data-view="conversas"]');
   return !!v && !v.classList.contains('hidden');
@@ -11770,10 +12290,12 @@ function pintarBotaoFiltro(engine) {
      Senao a tela mostra "Maria" enquanto a lista embaixo traz conversa de todo mundo. */
   const buscando = !!(buscaAtual[engine] || '').trim();
   const alvo = buscando ? '' : pastaDoFiltro(engine);
-  $('.sf-txt', bt).textContent = alvo ? nomeProjeto(alvo) : 'Mac inteiro';
+  // ordem 09 (revisão 2, L6): na equipe o filtro vazio é a lista inteira, não "Mac inteiro"
+  const TODAS = EQUIPE ? 'Todas as conversas' : NOME_RAIZ;
+  $('.sf-txt', bt).textContent = alvo ? nomeProjeto(alvo) : TODAS;
   bt.classList.toggle('on', !!alvo);
   // no Mac a pasta é só o ícone (26/09): qual pasta está filtrando vai na dica
-  bt.title = 'Filtrar por pasta · ' + (alvo ? nomeProjeto(alvo) : 'Mac inteiro');
+  bt.title = 'Filtrar por pasta · ' + (alvo ? nomeProjeto(alvo) : TODAS);
 }
 // a lista do filtro: Mac inteiro, acompanhar a aba, e um item por cliente
 async function pintarPastas(engine) {
@@ -11798,7 +12320,7 @@ async function pintarPastas(engine) {
     };
     cx.appendChild(b);
   };
-  item('Mac inteiro', '', String(lista.length), f === '');
+  item(EQUIPE ? 'Todas as conversas' : NOME_RAIZ, '', String(lista.length), f === '');
   item('Acompanha a aba' + (daAba ? ' · ' + nomeProjeto(daAba) : ''), 'ABA', '', f === 'ABA');
   for (const c of clientes) {
     const n = lista.filter(s => dentroDe(s.cwd, c.path)).length;
@@ -12064,6 +12586,14 @@ async function esquecerParteApagada(s) {
 /* menu "⋯" da linha da conversa */
 function menuDaConversa(bt, s, d) {
   const pop = abrirPopGlobal(bt);
+  // no celular os ícones da linha saem (lateral.css) e as ações deles moram aqui
+  const lapis = $('.hi-edit', d);
+  if (lapis && getComputedStyle(lapis).display === 'none') {
+    pop.appendChild(popItem({ nome: ehFavorita(s) ? 'Tirar do topo' : 'Deixar no topo', ic: 'star' }, () => { trocarFavorita(s); pintarConversas(); }));
+    pop.appendChild(popItem({ nome: 'Renomear', ic: 'pencil' }, () => lapis.click()));
+    pop.appendChild(popItem({ nome: 'Mover pra grupo', ic: 'folder' }, () => abrirMenuGrupoDaSessao(bt, s)));
+  }
+  if (EQUIPE) return;   // no time ninguém apaga conversa
   // 25/09: na conversa costurada, basta UMA parte morar na VPS para o Apagar daqui não alcançar
   if (s.remoto || (Array.isArray(s.partes) && s.partes.some(p => p.remoto))) {
     // o .jsonl dela mora no disco da VPS: apagar daqui não alcança o arquivo de lá.
@@ -12291,6 +12821,8 @@ function linhaConversa(s, termo, trecho) {
     + '<button class="hi-edit" title="Renomear"></button>';
   marcarTermo($('.hi-t', d), s.title, trecho ? '' : termo);
   $('.hi-w', d).textContent = quandoCurto(s.when);
+  // time: o projeto na segunda linha, embaixo do nome da conversa (equipe.css)
+  if (EQUIPE && s.projeto) { d.classList.add('com-projeto'); d.appendChild(Object.assign(document.createElement('span'), { className: 'hi-pj', textContent: s.projeto })); }
   /* 25/09: os logos das IAs que trabalharam nesta conversa, na ordem em que entraram e sem
      repetir. Conversa de uma IA so mostra um logo. A cor de cada IA fica SO no logo. */
   const logos = logosDaConversa(s);
@@ -12485,7 +13017,9 @@ async function paintHist(engine, listaCrua) {
     jaMostrada.add(k);
     return c;
   };
+  // no time o projeto fica fora do título: buscar o nome do cliente continua achando
   const porNome = list.filter(s => semAcento(String(s.title || '').toLowerCase()).includes(termoSemAcento));
+  if (typeof EQUIPE !== 'undefined' && EQUIPE) porNome.push(...list.filter(s => !porNome.includes(s) && semAcento(String(s.projeto || '').toLowerCase()).includes(termoSemAcento)));
   const resto = list.filter(s => !porNome.includes(s));
   const porNomeUnicas = porNome.map(mostrar).filter(Boolean);
   if (porNomeUnicas.length) {
@@ -12720,21 +13254,39 @@ function avisoJanela(texto) { try { mostrarAviso({ id: 'nova-janela', tipo: 'ale
 async function levarChatParaNovaJanela(P) {
   if (window.SEM_ELECTRON || !window.api.janelaNova) return;
   if (chatOcupado(P)) { avisoJanela('Esse chat está trabalhando. Espere ele terminar para abrir em outra janela.'); return; }
-  const A = abaDe(P), c = serializarChat(P); if (!c) return;
+  const A = abaDe(P), c = chatParaOutraJanela(P); if (!c) return;
   const payload = { abas: [{ cwd: (A && A.cwd) || P.cwd, ativo: 0, chats: [c] }], abaAberta: 0 };
+  const antes = new Set(fechadosRecentes);
   await closePane(P.id, true);   // sai daqui antes: a mesma conversa não pode ficar presa nas duas telas
   const r = await window.api.janelaNova(payload).catch(() => null);
   if (!r || !r.ok) avisoJanela('Não consegui abrir a nova janela. A conversa continua na lista, é só abrir de novo.');
+  else rascunhoFoiJunto(antes);
+}
+// o rascunho viaja só neste pacote (nunca no config.json, que o serializarChat alimenta)
+function chatParaOutraJanela(P) {
+  const c = P && serializarChat(P);
+  if (c) c.rascunho = rascunhoDoChat(P);
+  return c;
+}
+// foi para a outra janela: o "reabrir" daqui não pode trazer o mesmo texto em dobro
+function rascunhoFoiJunto(antes) {
+  for (let i = fechadosRecentes.length - 1; i >= 0; i--) {
+    const f = fechadosRecentes[i];
+    if (antes.has(f)) continue;
+    if (f.soRascunho) fechadosRecentes.splice(i, 1); else delete f.rascunho;
+  }
 }
 async function levarAbaParaNovaJanela(A) {
   if (window.SEM_ELECTRON || !window.api.janelaNova || !A) return;
   if (A.ordem.some(id => chatOcupado(panes.get(id)))) { avisoJanela('Tem chat trabalhando nesta pasta. Espere terminar para abrir em outra janela.'); return; }
-  const chats = A.ordem.map(id => serializarChat(panes.get(id))).filter(Boolean);
+  const chats = A.ordem.map(id => chatParaOutraJanela(panes.get(id))).filter(Boolean);
   if (!chats.length) return;
   const payload = { abas: [{ cwd: A.cwd, ativo: Math.max(0, A.ordem.indexOf(A.ativo)), chats }], abaAberta: 0 };
+  const antes = new Set(fechadosRecentes);
   await fecharAba(A);
   const r = await window.api.janelaNova(payload).catch(() => null);
   if (!r || !r.ok) avisoJanela('Não consegui abrir a nova janela. As conversas continuam na lista, é só abrir de novo.');
+  else rascunhoFoiJunto(antes);
 }
 // fechar uma janela extra: o main pede, ela para os chats e terminais dela e devolve o "pode fechar"
 if (window.api && window.api.onJanelaEncerrar) {
@@ -13206,6 +13758,7 @@ function pintarCaminho(el, p) {
 async function pintarWeb(st) {
   const box = $('#webInfo');
   if (!box) return;                      // no telefone essa parte dos ajustes nem existe
+  $('#btnWebDesconectar')?.classList.toggle('hidden', !(st && st.ligado));
   if (!st || !st.ligado) { box.classList.add('hidden'); return; }
   box.classList.remove('hidden');
   box.innerHTML = '<b></b><br>Senha <b></b>';
@@ -13236,6 +13789,13 @@ if ($('#chkWeb')) {
     let st;
     try { st = await window.api.webLigar(e.target.checked); } finally { webMexendo--; }
     if (st && st.error) { alert('Não consegui abrir: ' + st.error); e.target.checked = false; return; }
+    pintarWeb(st);
+  });
+  // senha nova: derruba todo aparelho que já tinha entrado, e a senha nova aparece ali em cima
+  $('#btnWebDesconectar')?.addEventListener('click', async () => {
+    if (!confirm('Desconectar os aparelhos? A senha do celular muda.')) return;
+    const st = await window.api.webDesconectar();
+    if (st && st.error) { alert(st.error); return; }
     pintarWeb(st);
   });
 }
@@ -13318,6 +13878,7 @@ document.querySelectorAll('.act').forEach(b => b.addEventListener('click', () =>
   $('#sidebar').classList.remove('hidden'); $('#dragbar').classList.remove('hidden');
   document.querySelectorAll('.act').forEach(x => x.classList.toggle('active', x === b));
   document.querySelectorAll('.side-view').forEach(x => x.classList.toggle('hidden', x.dataset.view !== v));
+  toqueNaConversa = false;
   abrirVistaLateral(v);
 }));
 
@@ -13359,6 +13920,8 @@ function estadoDoPainel(P) {
 function irAoChat(P) {
   if (!P || !panes.has(P.id)) return;
   if (P.estudo && typeof mostrarEstudo === 'function') { mostrarEstudo(P); return; }   // g2-estudar: ir até o estudo = devolver o pop-up
+  // arquivo aberto por cima dos chats desta aba taparia justo o chat pedido
+  for (const Q of panes.values()) if (abaDe(Q) === abaDe(P) && Q.el && $('.p-visor:not(.hidden)', Q.el)) fecharVisor(Q);
   P.apagLiberado = true;
   setFocus(P);
   const inp = $('.p-input', P.el); if (inp) inp.focus();
@@ -13809,7 +14372,7 @@ const ATALHOS = [
   ['Ler e copiar', [
     ['PageUp / PageDown', 'Rolar a conversa sem tirar o cursor do campo', 'Rolar a conversa'],
     ['⌘F', 'Buscar na conversa (Enter vai pro próximo, ⇧Enter volta)', 'Buscar na conversa'],
-    ['⌘P', 'Buscar conversa nos quatro motores e no Mac inteiro', 'Buscar em todas as conversas'],
+    ['⌘P', EQUIPE ? 'Buscar em todas as suas conversas' : 'Buscar conversa nos quatro motores e no Mac inteiro', 'Buscar em todas as conversas'],
     ['⌘A depois ⌘C', 'Copiar a conversa inteira, com os comandos', 'Copiar a conversa inteira'],
     ['⌘K', 'Limpar a tela (a conversa continua de onde estava)', 'Limpar a tela'],
     ['⌘S', 'Salvar a conversa no Obsidian'],
@@ -14133,6 +14696,8 @@ document.addEventListener('keydown', (e) => {
     const pe = (window.api.pessoal ? await window.api.pessoal().catch(() => null) : null) || {};
     PASTAS_VPS = Array.isArray(pe.pastasServidor) ? pe.pastasServidor : [];
     PESSOAL_NOME = pe.nome || '';
+    window.LINK_CELULAR = pe.linkCelular || '';
+    if (pe.versao) $('#verLine').textContent = pe.versao;   // a linha dos Ajustes já se chama "Versão"
     $$('.na-onde[data-onde="vps"]').forEach(b => b.classList.toggle('hidden', !pe.servidor));
     cfg = await window.api.getConfig();
     // janela extra: as abas dela vêm do main (nada do config.json), vazias ou com o chat/aba que foi arrastado
@@ -14143,6 +14708,7 @@ document.addEventListener('keydown', (e) => {
       document.title = 'Cockpit · janela ' + JANELA_N;
     }
     cfg.defCwd = cfg.defCwd || HOME;
+    if (EQUIPE && cfg.equipe?.modeloNovo) PADRAO_NOVO.claude.model = cfg.equipe.modeloNovo;   // antes de abrir os chats
     pintarCaminho($('#defCwd'), cfg.defCwd);
     $('#chkRobos').checked = !!cfg.verRobos;
     if (typeof pintarAjustesDoEstudo === 'function') pintarAjustesDoEstudo();   // g2-estudar: Ajustes › Estudar
@@ -14167,7 +14733,7 @@ document.addEventListener('keydown', (e) => {
     if (window.api.webEstado) { const st = await window.api.webEstado(); if ($('#chkWeb')) $('#chkWeb').checked = !!(st && st.ligado); pintarWeb(st); }
   } catch (e) {
     console.error('boot: nao consegui falar com o Mac:', e);
-    setTimeout(() => alert('Não consegui falar com o Mac. Recarregue a página.'), 300);
+    setTimeout(() => alert(typeof EQUIPE !== 'undefined' && EQUIPE ? 'Não consegui falar com o Cockpit. Recarregue a página.' : 'Não consegui falar com o Mac. Recarregue a página.'), 300);
   }
   // no telefone: a lateral vira gaveta
   const bg = $('#btnGaveta');
@@ -14202,7 +14768,6 @@ document.addEventListener('keydown', (e) => {
   aplicarTema(cfg.tema);
   if (typeof aplicarVidro === 'function') aplicarVidro(cfg.vidro);
   document.body.classList.toggle('foco', !!cfg.foco);   // o modo foco continua como ele deixou
-  $('#verLine').textContent = '1.1.0';   // a linha dos Ajustes já se chama "Versão"
   repintarAvatares();
   const noTelefone = !!window.SEM_ELECTRON;
   // Mostra os quatro lugares imediatamente; a leitura das contas atualiza cada um depois.
@@ -14221,7 +14786,7 @@ document.addEventListener('keydown', (e) => {
     for (const P of panes.values()) paintEngine(P);
     naPintar();
   }).catch(() => {});
-  if (!noTelefone && window.api.catalogoEstado) window.api.catalogoEstado().then(aplicarCatalogoModelos).catch(() => {});
+  lerModelosNovos();
   if (!noTelefone) window.api.codexModels().then(ms => {
     if (ms && ms.length) { MODELOS_CODEX = traduzCodex(ms); for (const P of panes.values()) if (P.engine === 'codex') fillModels(P); }
   });
@@ -14475,6 +15040,7 @@ function preencherCartaoDePrint(P, cartao, alvo, r) {
     if (pr.cortado) $('.pc-rot', item).title = 'A página é mais comprida: o print vai até ' + pr.altura + ' px.';
     q.onclick = (e) => { e.stopPropagation(); abrirPrintGrande(P, alvo, pr); };
     $('.pc-marcar', item).onclick = (e) => { e.stopPropagation(); marcarPrint(P, alvo, pr); };
+    q.paraCelular = $('.pc-marcar', item).paraCelular = () => ({ alvo, pr });
     caixa.appendChild(item);
   }
   scroll(P);
@@ -14565,7 +15131,7 @@ function botaoMarcarNoVisor(v, aoMarcar) {
   const b = document.createElement('button');
   b.className = 'visor-marcar'; b.type = 'button';
   b.title = 'Circular, riscar e comentar em cima desta imagem';
-  b.innerHTML = ico('pencil') + '<span>Marcar e comentar</span>';
+  b.innerHTML = ico('pencil') + '<span>Marcar<span class="so-largo"> e comentar</span></span>';
   b.onclick = (e) => { e.stopPropagation(); aoMarcar(); };
   abrir.parentNode.insertBefore(b, abrir);
 }
@@ -14614,6 +15180,7 @@ async function miniaturaDaImagemGerada(P, d, caminho) {
   const nome = g5NomeDoArquivo(caminho);
   const img = document.createElement('img');
   img.className = 'pa-img'; img.src = a.dados; img.alt = nome;
+  img.dataset.abrir = img.dataset.arquivo = caminho;
   img.title = nome + ' — clique para ver grande e marcar';
   img.addEventListener('click', (e) => { e.stopPropagation(); verImagemGrandeG5(P, a.dados, { titulo: a.nome || nome, caminho, marcar: () => marcarImagem(P, { src: a.dados, origem: nome, sub: nome }) }); });
   cx.appendChild(img);
@@ -14670,8 +15237,8 @@ function g5PedirChaveMidia() {
   const st = g5Estado();
   if (!st.pedidoChave) {
     const f = !window.SEM_ELECTRON && window.api && window.api.chaveMidia;
-    // só TEXTO vale como chave
-    st.pedidoChave = (typeof f === 'function' ? new Promise((ok) => ok(f())) : Promise.resolve(null))
+    // só TEXTO vale como chave (no time não há chave: quem confere é o login, na rota /midia)
+    st.pedidoChave = (EQUIPE ? Promise.resolve('login') : typeof f === 'function' ? new Promise((ok) => ok(f())) : Promise.resolve(null))
       .then((c) => (typeof c === 'string' && c ? c : null), () => null)
       .then((c) => { st.chaveMidia = c; return c; });
   }
@@ -14720,7 +15287,7 @@ function g5MontarPlayer(cx, caminho, tipo, chave) {
     if (rolador && rolador.scrollHeight - rolador.scrollTop - rolador.clientHeight < 140 + (m.clientHeight || 0)) rolador.scrollTop = rolador.scrollHeight;
   };
   m.onerror = () => g5SumirPlayer(cx);   // arquivo que não existe, formato que não toca: some e fica o link
-  m.src = 'cockpit-midia://arquivo/' + chave + '/' + encodeURIComponent(caminho);
+  m.src = EQUIPE ? '/midia?f=' + encodeURIComponent(caminho) : 'cockpit-midia://arquivo/' + chave + '/' + encodeURIComponent(caminho);
   const quadro = document.createElement('span'); quadro.className = 'em-quadro';
   quadro.appendChild(m);
   const nome = document.createElement('span'); nome.className = 'ei-nome';
@@ -14749,7 +15316,7 @@ function g5PlayersDaFala(P, el) {
   try {
     if (!P || !el || !el.querySelectorAll) return;
     const st = g5Estado();
-    const comPlayer = !window.SEM_ELECTRON && st.chaveMidia !== null && !!(window.api && typeof window.api.chaveMidia === 'function') && !NA_VPS(P.cwd);
+    const comPlayer = !NA_VPS(P.cwd) && (EQUIPE || (!window.SEM_ELECTRON && st.chaveMidia !== null && !!(window.api && typeof window.api.chaveMidia === 'function')));
     const antes = st.playersDaFala.get(el);
     const players = new Map();
     if (comPlayer) {

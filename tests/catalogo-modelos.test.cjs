@@ -37,3 +37,13 @@ test('Codex mantém a versão mais nova de cada família e oculta modelos intern
 test('uma nova versão vira aviso apenas uma vez', () => {
   assert.deepEqual(novidades(['gpt-6-sol'], [{ id: 'gpt-6-sol' }, { id: 'gpt-7-sol' }]).map(m => m.id), ['gpt-7-sol']);
 });
+
+test('Claude antigo: o modelo que ele não conhece dá lugar ao mais novo da mesma família', () => {
+  const { soOsConhecidos, opusMaisNovo } = require('../catalogo-modelos');
+  const lista = ['claude-opus-5-6', 'claude-opus-5-6[1m]', 'claude-fable-5-2', 'claude-sonnet-5-6'].map((id) => ({ id, nome: id }));
+  const conhece = new Set(['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-fable-5-2']);
+  const saida = soOsConhecidos(lista, conhece);
+  assert.deepEqual(saida.map((m) => m.id), ['claude-opus-5-5', 'claude-opus-5-5[1m]', 'claude-fable-5-2', 'claude-sonnet-5-5']);
+  assert.deepEqual(saida.map((m) => m.nome), ['Opus 5.5', 'Opus 5.5 (1M)', 'claude-fable-5-2', 'Sonnet 5.5']);
+  assert.equal(opusMaisNovo(conhece), 'claude-opus-5-5');
+});

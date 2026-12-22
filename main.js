@@ -1,5 +1,6 @@
 const { app, BrowserWindow, ipcMain, dialog, Menu, shell, clipboard, powerSaveBlocker, Notification, nativeTheme } = require('electron');
 const catalogoModelos = require('./catalogo-modelos');
+const Registro = require('./registro');
 const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
@@ -12,7 +13,10 @@ const plataforma = require('./plataforma');
 const nomesConversa = require('./nomes-conversa');   // nome das conversas: instrucao e validacao
 const nomesAgentes = require('./nomes-agentes');     // nome simples de cada agente do time
 const maisDetalhes = require('./mais-detalhes');
+const { erroDeConta } = require('./erro-conta');
 const { EH_WIN, acharBin, spawnBin, abrirPty, temBin, matarProcesso } = plataforma;
+/* Cockpit da Equipe (equipe-main.js): o MESMO motor, sem janela, só servindo o navegador do time. */
+const EH_EQUIPE = process.env.COCKPIT_EQUIPE === '1';
 
 /* R1-006: 2a copia do processo (app instalado + uma dev rodando por cima, por exemplo)
    escreveria no MESMO arquivo temporario fixo do indice de busca (compactarTexto, mais
@@ -185,8 +189,9 @@ async function usarClaudeDeCaminhoFixoAsync() {
 const CONFIG_PATH = () => path.join(app.getPath('userData'), 'config.json');
 const LOG = () => path.join(app.getPath('userData'), 'cockpit.log');
 function anota(...partes) {
-  const linha = new Date().toISOString() + '  ' + partes.map(x => (x && x.stack) || (typeof x === 'object' ? JSON.stringify(x) : String(x))).join(' ') + '\n';
-  try { fs.appendFileSync(LOG(), linha); } catch {}
+  // 22/12: senha e chave não vão para o registro, e passando de 2 MB ele vira cockpit.log.1
+  const linha = new Date().toISOString() + '  ' + Registro.mascarar(partes.map(x => (x && x.stack) || (typeof x === 'object' ? JSON.stringify(x) : String(x))).join(' ')) + '\n';
+  try { Registro.girar(LOG()); fs.appendFileSync(LOG(), linha); } catch {}
   try { console.log(linha.trim()); } catch {}
 }
 
@@ -400,6 +405,8 @@ function abrirLimpoSeEncerrou() {
     const cfg = loadConfig();
     const tinha = listaDeAbas(cfg).length;
     if (!tinha) return false;
+    // 22/12: encerrou para entrar a versao nova: as abas voltam, como no X
+    if (pacoteMudou()) { anota('versao nova: abri com as ' + tinha + ' abas de antes'); return false; }
     cfg.abas = []; cfg.abaAberta = 0;
     // `fechou`: foi ele quem mandou encerrar, entao esta gravacao pode diminuir a lista de abas
     // (e o retrato de antes fica em config.json.anterior, como em qualquer aba fechada)
@@ -587,12 +594,12 @@ handle('espelho:estado', async (_e, arg = {}) => {
   }
   return r;
 });
-const ESPELHO_PEDIDOS = new Set(['enviar', 'rascunho', 'clique', 'valor', 'tecla', 'parar', 'fechar', 'motor', 'novoChat', 'abrirSessao']);
+const ESPELHO_PEDIDOS = new Set(['enviar', 'rascunho', 'clique', 'valor', 'tecla', 'parar', 'fechar', 'motor', 'ajuste', 'novoChat', 'abrirSessao', 'contas', 'usarConta', 'pegar']);
 handle('espelho:cmd', async (_e, c = {}) => {
   if (!c || typeof c !== 'object' || !ESPELHO_PEDIDOS.has(c.tipo)) return { error: 'Pedido desconhecido.' };
   if (!janelaViva(win)) return { error: 'A janela do Cockpit no Mac está fechada.' };
   const id = ++espelho.seq;
-  const prazo = ['enviar', 'novoChat', 'abrirSessao', 'fechar', 'motor'].includes(c.tipo) ? 90000 : 15000;
+  const prazo = ['enviar', 'novoChat', 'abrirSessao', 'fechar', 'motor', 'usarConta', 'pegar'].includes(c.tipo) ? 90000 : 15000;
   return await new Promise(ok => {
     const t = setTimeout(() => { espelho.pedidos.delete(id); ok({ error: 'O Mac não respondeu.' }); }, prazo);
     espelho.pedidos.set(id, (r) => { clearTimeout(t); ok(r); });
@@ -615,6 +622,7 @@ const codexSettingsRevision = new Map();
 const codexSettingsQueue = new Map(); // aplica escolhas na ordem; resposta lenta não vence escolha nova
 const codexPendingSettings = new Map(); // escolhas que só serão efetivas no próximo turn/start
 const codexTurnRevision = new Map();
+const codexReconectando = new Map();   // painel → turno em que já dissemos "Reconectando"
 const codexProcessPanes = new Map();
 const codexPlanText = new Map();
 const codexApiCortado = new Set();  // evita mandar varios pedidos de parada pelo mesmo teto
@@ -960,7 +968,7 @@ function codexNotification(method, params, destino = 'local') {
     // O turno do filho não é o turno do pai. Mostrar progresso no time sem
     // encerrar o chat pai nem trocar seu identificador de interrupção.
     const item = params.item || {};
-    if (method === 'turn/completed' || method === 'error') {
+    if (method === 'turn/completed' || (method === 'error' && !params.willRetry)) {
       emit(pane, 'agentes', { ev: 'fim', id: sourceThread, estado: method === 'error' ? 'failed' : 'completed', resumo: params.error && params.error.message || '', em: Date.now() });
     } else if (method === 'item/completed' && item.type === 'agentMessage') {
       emit(pane, 'agentes', { ev: 'andamento', id: sourceThread, resumo: (item.text || '').slice(0, 600), em: Date.now() });
@@ -1075,6 +1083,11 @@ function codexNotification(method, params, destino = 'local') {
     case 'turn/failed':
     case 'error': {
       const turnId = params.turnId || params.turn && params.turn.id || codex.paneTurn.get(pane);
+      // willRetry: o motor vai tentar de novo. O turno segue vivo (e o Parar também); avisa uma vez só.
+      if (params.willRetry) {
+        if (codexReconectando.get(pane) !== turnId) { codexReconectando.set(pane, turnId); emit(pane, 'note', { text: 'Reconectando', reconectando: true }); }
+        break;
+      }
       codexTurnRevision.set(pane, (codexTurnRevision.get(pane) || 0) + 1);
       codex.paneTurn.delete(pane);
       // o erro pode vir como texto ou como objeto {message, codexErrorInfo}
@@ -1327,6 +1340,10 @@ function agendarSono(paneId) {
   if (t.unref) t.unref();
   sonoTimer.set(paneId, t);
 }
+/* Há trabalho em andamento neste chat? Um turno (o dele, o que o Claude começa sozinho quando um
+   ajudante termina, ou o Resumir) ou ajudante em segundo plano. Servidor ligado não conta.
+   É a regra única de quem pergunta "posso fechar/interromper isto?". */
+function claudeTrabalhando(st) { return !!(st && (st.rodando || st.ajudantes)); }
 function podeAdormecer(paneId, st) {
   if (!st || claudePanes.get(paneId) !== st || st.parandoDeProposito) return false;
   if (st.rodando || st.fundo || st.bashFundo || st.despertador) return false;
@@ -1507,7 +1524,17 @@ function claudeStart(paneId, opts) {
     } else {
       const ca = contasClaude.contaAtiva();
       contaId = ca.id;
+      contasClaude.juntarConectores();   // o que o Claude instalou num chat de outra conta vale neste também
       if (ca.dir) { contasClaude.prepararDir(ca); env = contasClaude.envDaConta(ca, env); }
+    }
+    /* COCKPIT DA EQUIPE: a regra por pessoa reescreve os argumentos e o ambiente (equipe-servidor.js). No Mac isto não existe. */
+    if (globalThis.__equipeArgs) {
+      let r;
+      try { r = globalThis.__equipeArgs(paneId, opts, args, env); }
+      catch (e) { r = { error: 'Não consegui preparar esta conversa: ' + (e && e.message || e) }; }
+      if (!r || r.error) { emit(paneId, 'note', { text: (r && r.error) || 'Conversa recusada.', error: true }); claudePanes.delete(paneId); emit(paneId, 'engine-down', {}); return false; }
+      if (r.env) env = r.env;
+      if (r.cwd) { opts.cwd = r.cwd; claudeCwd.set(paneId, r.cwd); }
     }
     proc = spawnBin(CLAUDE_BIN, args, { cwd: opts.cwd || HOME, env, stdio: ['pipe', 'pipe', 'pipe'], detached: !EH_WIN });
   }
@@ -1557,7 +1584,7 @@ function claudeStart(paneId, opts) {
     claudePanes.delete(paneId);
     if (st.parandoDeProposito) return;
     // diz o MOTIVO, em vez de so "a conexao caiu"
-    if (st.erro) emit(paneId, 'note', { text: st.erro.trim().slice(-400), error: true });
+    if (st.erro) emit(paneId, 'note', { text: st.erro.trim().slice(-400), error: true, ...g6ErroDeConta(paneId, st.erro, st) });
     else if (code) emit(paneId, 'note', { text: 'O Claude saiu com erro (código ' + code + ').', error: true });
     // UNICO caso em que o fio da conversa deve ser solto: o proprio Claude avisa que aquela
     // conversa nao existe mais. Em toda outra queda (limite de uso, internet, ssh) o id
@@ -1708,7 +1735,7 @@ function claudeMessage(paneId, m) {
     // g4-seguranca: ação da lista de perigosas não é aprovada sozinha: vira o cartão travado (sem "sempre", sem Enter)
     if (cartaoDaTravaClaudeG4(paneId, key, m)) return;
     if (atual && atual.modo === 'bypass') {
-      anota('aceite automatico (sem pedir permissao):', paneId, m.request.tool_name || '', claudeToolArg(m.request.tool_name, m.request.input));
+      anota('aceite automatico (sem pedir permissao):', paneId, m.request.tool_name || '', Registro.resumoDoPedido(m.request.input));
       escreverClaude(paneId, { type: 'control_response', response: { request_id: m.request_id, subtype: 'success', response: { behavior: 'allow', updatedInput: m.request.input || {} } } });
       return;
     }
@@ -1743,7 +1770,11 @@ function claudeMessage(paneId, m) {
   }
   if (m.type === 'stream_event' && m.event) {
     const ev = m.event;
-    if (ev.type === 'message_start' && !m.parent_tool_use_id) somConclusao.evento(paneId, 'turn-activity');
+    if (ev.type === 'message_start' && !m.parent_tool_use_id) {
+      somConclusao.evento(paneId, 'turn-activity');
+      const st = claudePanes.get(paneId);
+      if (st) { if (!st.rodando) st.desde = Date.now(); st.rodando = true; cancelarSono(paneId); }   // vale também para o turno que ele começa sozinho
+    }
     if (ev.type === 'message_start' && ev.message && ev.message.id) streamMsgId.set(paneId, ev.message.id);
     if (ev.type === 'content_block_delta') {
       const d = ev.delta || {};
@@ -1765,7 +1796,8 @@ function claudeMessage(paneId, m) {
   if (m.type === 'assistant' && m.message) {
     (m.message.content || []).forEach((c, i) => {
       if (c.type === 'text') {
-        emit(paneId, 'text-final', { id: idDoTextoFinal(paneId, m.message.id, i), text: c.text || '' });
+        emit(paneId, 'text-final', { id: idDoTextoFinal(paneId, m.message.id, i), text: c.text || '',
+          ...(m.message.model === '<synthetic>' ? g6ErroDeConta(paneId, c.text) : {}) });
         /* R3-013: quando a API recusa por limite de sessao (ou outro erro sintetico: 529,
            sem internet, deslogado), o CLI nao cai — devolve isso como texto de assistente
            comum (m.message.model === '<synthetic>'). Sem checagem nenhuma, o Cockpit tratava
@@ -1778,11 +1810,10 @@ function claudeMessage(paneId, m) {
         if (m.message.model === '<synthetic>') {
           if (c.text && avisoSinteticoAnterior.get(paneId) !== c.text) {
             avisoSinteticoAnterior.set(paneId, c.text);
-            emit(paneId, 'note', { text: c.text, error: true });
-            // limite da conta: troca para outra conta do Claude (se houver) e, no fim do turno, manda "continue"
-            const stL = claudePanes.get(paneId);
-            if (stL && stL.conta && contasClaude.ehLimite(c.text)) stL.trocaLimite = contasClaude.limiteBateu(stL.conta).catch(() => null);
+            emit(paneId, 'note', { text: c.text, error: true, ...g6ErroDeConta(paneId, c.text) });
           }
+          // fora do "já avisei": o mesmo erro pela 2ª vez também tem de trocar de conta
+          if (c.text) trocarSeAContaFalhou(paneId, c.text);
         }
         // R4-003: texto de modelo DE VERDADE no meio da conversa prova que o episodio de erro
         // sintetico passou. Limpa o dedupe aqui, senao o MESMO aviso (ex.: limite semanal fixo)
@@ -1867,7 +1898,9 @@ function claudeMessage(paneId, m) {
   if (m.type === 'system' && m.subtype === 'background_tasks_changed') {
     { const st2 = claudePanes.get(paneId);
       if (st2) {
-        st2.fundo = (Array.isArray(m.tasks) ? m.tasks : []).filter(x => x && !/^(completed|failed|killed|stopped|cancelled)$/i.test(String(x.status || ''))).length;
+        const abertas = (Array.isArray(m.tasks) ? m.tasks : []).filter(x => x && !/^(completed|failed|killed|stopped|cancelled)$/i.test(String(x.status || '')));
+        st2.fundo = abertas.length;
+        st2.ajudantes = abertas.filter(x => !x.ambient && /agent|workflow|teammate/i.test(String(x.task_type || ''))).length;   // mesma régua da bolinha da aba
         st2.bashFundo = false;   // a lista do CLI ja conta o comando em segundo plano
       } }
     emit(paneId, 'agentes', { ev: 'lista', tarefas: Array.isArray(m.tasks) ? m.tasks : [], em: Date.now() });
@@ -1890,26 +1923,56 @@ function claudeMessage(paneId, m) {
       else janela = Math.max(0, ...Object.values(mu).map(x => (x && x.contextWindow) || 0));
     } catch {}
     if (ult && ult.total) emit(paneId, 'tokens', { total: ult.total, janela: janela || undefined });
-    if (m.is_error) emit(paneId, 'note', { text: String(m.result || m.subtype), error: true });
+    const st = claudePanes.get(paneId);
+    const parado = !!(st && st.interrompido && m.subtype === 'error_during_execution');
+    if (st) st.interrompido = false;
+    if (m.is_error && !parado) {
+      emit(paneId, 'note', { text: String(m.result || m.subtype), error: true, ...g6ErroDeConta(paneId, m.result) });
+      if (m.result) trocarSeAContaFalhou(paneId, String(m.result));
+    }
     /* quanto o TURNO consumiu (nao o tamanho da conversa, que ja saiu no 'tokens' acima): vai
        pro carimbo de fim de turno. cache_read fica de fora — e' releitura, nao consumo novo.
        Nomes proprios porque o 'u' deste escopo ja e' o m.usage. */
     const entradaDoTurno = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0);
     const saidaDoTurno = u.output_tokens || 0;
     if (entradaDoTurno || saidaDoTurno) emit(paneId, 'turno-uso', { entrada: entradaDoTurno, saida: saidaDoTurno });
-    const st = claudePanes.get(paneId);
     if (st) { st.rodando = false; agendarSono(paneId); }   // acabou: some do aviso de fechar
     emit(paneId, 'turn-end', { turnId: st && st.somTurno,
       resultado: !m.is_error && (m.is_error === false || m.subtype === 'success') ? 'sucesso' : 'erro' });
-    if (st && st.trocaLimite) {
-      const pendente = st.trocaLimite; st.trocaLimite = null;
+    if (st && st.trocaConta) {
+      const pendente = st.trocaConta; st.trocaConta = null;
       pendente.then((r) => {
         if (claudePanes.get(paneId) !== st) return;
-        if (r || contasClaude.contaAtiva().id !== st.conta) emit(paneId, 'conta-continuar', {});
+        const ativa = contasClaude.contaAtiva().id;
+        if (!(r || ativa !== st.conta) || contasClaude.marcaDe(ativa)) return;
+        const preso = presoNaConta(st);
+        if (preso) {
+          if (!st.avisouPreso) emit(paneId, 'note', { text: 'Este chat continua na conta de antes: ' + preso + '.', error: true });
+          st.avisouPreso = true;
+          return;
+        }
+        if (st.continuou) return;   // já mandou seguir e o processo não mudou de conta: não insiste
+        st.continuou = true;
+        emit(paneId, 'conta-continuar', {});
       });
+    } else if (st && st.conta && m.is_error === false) {
+      st.continuou = false;
+      contasClaude.desmarcar(st.conta);   // respondeu: a conta está viva
     }
   }
 }
+
+/* O erro do Claude diz que a conta do chat encheu, foi suspensa ou pede login: o contas-claude marca e,
+   se for a em uso, passa para outra. No fim do turno o chat segue sozinho (conta-continuar). */
+function trocarSeAContaFalhou(paneId, texto) {
+  const st = claudePanes.get(paneId);
+  if (!st || !st.conta || st.trocaConta) return;
+  const erro = erroDeConta(texto);
+  if (!erro) return;
+  st.trocaConta = (erro.tipo === 'limite' ? contasClaude.limiteBateu(st.conta) : contasClaude.contaCaiu(st.conta, erro.tipo)).catch(() => null);
+}
+// por que o processo deste chat não pode renascer em outra conta
+const presoNaConta = (st) => st.fundo ? 'há uma tarefa em segundo plano' : st.opts && st.opts.worktree ? 'ele trabalha numa cópia à parte' : '';
 
 function claudeToolArg(name, inp) {
   if (!inp) return '';
@@ -2796,6 +2859,8 @@ handle('sessao:renomear', async (_e, { engine, id, nome, origem, anterior } = {}
       await codexReq('local', 'thread/name/set', { threadId: id, name: nome.trim() || null });
     } catch {}
   }
+  // trocado no celular (ou em outra janela): quem está com a conversa aberta troca o nome do topo também
+  if (origem !== 'auto' && nome.trim()) { const d = { engine, id, nome: nome.trim() }; enviarATodas('sessao:renomeada', d); avisarWeb('sessao:renomeada', d); }
   return true;
 });
 
@@ -2853,11 +2918,8 @@ handle('sessao:nomeCurto', async (_e, o) => {
     try {
       await Promise.all(anteriores);
       if (controle.cancelado || saindoDoApp) return '';
-      const env = maisDetalhes.ambienteDoDetalhe(buildEnv());
-      const auth = await rodar(CLAUDE_BIN, ['auth', 'status'], 25000, { env, cwd: HOME, controle });
-      if (controle.cancelado) return '';
-      let conta; try { conta = JSON.parse(auth.out); } catch {}
-      if (auth.err || !maisDetalhes.contaDeAssinatura(conta)) return '';
+      const env = ambienteDaContaEmUso();
+      if (!(await contaEmUsoEhAssinatura(env, controle)) || controle.cancelado) return '';
       const args = nomesConversa.argsDoNome(pedido).slice();
       // O prompt privado vai em stdin, fora da lista pública de argumentos do processo.
       if (args[args.length - 1] === pedido) args.pop();
@@ -2906,15 +2968,10 @@ handle('detalhe:perguntar', async (_e, o) => {
   const controle = { origem: origemDetalhe(_e), cancelado: false };
   detalhesAtivos.set(d.requestId, controle);
   try {
-    /* 02/12: usa a MESMA conta do Claude que os chats estão usando (antes ia sempre na principal
-       ~/.claude, que podia estar no limite semanal e dava "saiu com código 1"). */
-    let base = buildEnv();
-    try { const ca = contasClaude.contaAtiva(); if (ca && ca.dir) { contasClaude.prepararDir(ca); base = contasClaude.envDaConta(ca, base); } } catch {}
-    const env = maisDetalhes.ambienteDoDetalhe(base);
-    const auth = await rodar(CLAUDE_BIN, ['auth', 'status'], 25000, { env, cwd: HOME, controle });
+    const env = ambienteDaContaEmUso();
+    const daAssinatura = await contaEmUsoEhAssinatura(env, controle);
     if (controle.cancelado) return { cancelado: true };
-    let conta; try { conta = JSON.parse(auth.out); } catch {}
-    if (auth.err || !maisDetalhes.contaDeAssinatura(conta)) return { error: 'Entre no Claude com sua assinatura para usar Mais detalhes. Esta função não usa créditos de API.' };
+    if (!daAssinatura) return { error: 'Entre no Claude com sua assinatura para usar Mais detalhes. Esta função não usa créditos de API.' };
     const r = await rodar(CLAUDE_BIN, maisDetalhes.argsDoDetalhe(), 150000, { env, cwd: HOME, entrada: pedido, controle });
     if (controle.cancelado) return { cancelado: true };
     const texto = String(r.out || '').trim();
@@ -2923,6 +2980,23 @@ handle('detalhe:perguntar', async (_e, o) => {
     return { texto };
   } finally { if (detalhesAtivos.get(d.requestId) === controle) detalhesAtivos.delete(d.requestId); }
 });
+
+/* Ambiente da conta do Claude EM USO, para os pedidos avulsos (nome da conversa e dos agentes, sugestões,
+   "Mais detalhes"). 02/12: indo sempre na principal ~/.claude, que podia estar no limite, falhavam calados.
+   No time leva a chave da conta (envDaConta). */
+function ambienteDaContaEmUso() {
+  let base = buildEnv();
+  try { const ca = contasClaude.contaAtiva(); if (ca) { contasClaude.prepararDir(ca); base = contasClaude.envDaConta(ca, base); } } catch {}
+  return maisDetalhes.ambienteDoDetalhe(base);
+}
+/* Esses pedidos só usam assinatura, nunca crédito de API. No time a chave em arquivo já é de assinatura (o ambiente
+   saiu sem chave de API) e o "auth status" não a chama de claude.ai: não pergunta. */
+async function contaEmUsoEhAssinatura(env, controle, prazo = 25000) {
+  if (EH_EQUIPE && env.CLAUDE_CODE_OAUTH_TOKEN) return true;
+  const auth = await rodar(CLAUDE_BIN, ['auth', 'status'], prazo, { env, cwd: HOME, controle });
+  let conta; try { conta = JSON.parse(auth.out); } catch {}
+  return !auth.err && maisDetalhes.contaDeAssinatura(conta);
+}
 
 handle('agentes:nomes', async (_e, o) => {
   const d = (o && typeof o === 'object') ? o : {};
@@ -2934,7 +3008,7 @@ handle('agentes:nomes', async (_e, o) => {
   if (!lista.length || !fs.existsSync(CLAUDE_BIN)) return {};
   const pedido = nomesAgentes.montarPedidoAgentes(lista);
   if (!pedido) return {};
-  const r = await rodar(CLAUDE_BIN, nomesAgentes.argsDosAgentes(pedido), 45000);
+  const r = await rodar(CLAUDE_BIN, nomesAgentes.argsDosAgentes(pedido), 45000, { env: ambienteDaContaEmUso() });
   if (r.err) return {};
   return nomesAgentes.interpretarAgentes(r.out, lista);
 });
@@ -3423,9 +3497,14 @@ async function claudeHistory(file, maxFalas, maxTools) {
       const c = d.message.content;
       let t = typeof c === 'string' ? c : Array.isArray(c) ? c.filter(x => x && x.type === 'text').map(x => x.text).join('\n') : '';
       t = semResumoDaSessao(tiraBlocos(t));
-      if (t && !ehTecnico(t)) msgs.push({ role: 'user', text: semContexto(t) || t, ts: d.timestamp });
+      if (t && !ehTecnico(t)) msgs.push(falaComAnexos(t, d.timestamp));
     } else if (d.type === 'assistant' && d.message) {
       const c = d.message.content || [];
+      // erro de conta gravado pelo Claude (fala <synthetic>): o mesmo cartão do ao vivo, nunca resposta em inglês
+      if (d.isApiErrorMessage || d.message.model === '<synthetic>') { if (g6FalaDeConta(msgs, d, file)) return; }
+      // veio resposta de verdade depois: o erro de antes já passou
+      else if (c.some(x => x.type === 'tool_use' || (x.type === 'text' && String(x.text || '').trim())))
+        for (let i = msgs.length - 1; i >= 0; i--) if (msgs[i].role === 'conta') msgs.splice(i, 1);
       for (const x of c) {
         if (x.type === 'text' && x.text && x.text.trim()) msgs.push({ role: 'bot', text: x.text, ts: d.timestamp });
         else if (x.type === 'tool_use') msgs.push({ role: 'tool', name: x.name, arg: claudeToolArg(x.name, x.input) });
@@ -3575,6 +3654,20 @@ function semContexto(t) {
   return t;
 }
 const limparTitulo = (t) => (semContexto(t) || '').slice(0, 90);
+/* Os arquivos que ele anexa vão escritos no fim da fala (montarEnvio, na tela). Reabrindo a conversa eles voltam
+   como ficha, igual na hora do envio: antes a foto sumia, e print sem texto virava o caminho cru no balão. */
+function falaComAnexos(t, ts) {
+  const pedido = t.indexOf('Agora, o novo pedido:'), s = pedido >= 0 ? t.slice(pedido + 'Agora, o novo pedido:'.length) : t;
+  const i = s.search(/(?:^|\n)Arquivos (?:que anexei|anexados pelo usuário)[^\n]*:\r?\n\s*- /);
+  const vistos = new Set(), anexos = [];
+  for (const l of i < 0 ? [] : s.slice(i).split('\n')) {
+    const c = (/^\s*- ((?:\/|[a-z]:[\\/]).*\S)/i.exec(l) || [])[1];
+    if (!c || vistos.has(barraReta(c))) continue;
+    const nome = barraReta(c).split('/').pop();
+    vistos.add(barraReta(c)); anexos.push({ path: c, nome, ext: path.extname(nome).slice(1).toLowerCase() });
+  }
+  return { role: 'user', text: anexos.length ? s.slice(0, i).trim() : semContexto(t) || t, ...(anexos.length ? { attachments: anexos, anexos } : {}), ts };
+}
 
 /* 26/09 (ele perguntou "por que fica dessa forma?"): quando a conversa enche, o Claude Code resume
    tudo num texto em inglês ("This session is being continued from a previous conversation...") e
@@ -3884,9 +3977,14 @@ function claudeHistoryTexto(data, maxFalas, maxTools) {
       const c = d.message.content;
       let t = typeof c === 'string' ? c : Array.isArray(c) ? c.filter(x => x && x.type === 'text').map(x => x.text).join('\n') : '';
       t = semResumoDaSessao(tiraBlocos(t));
-      if (t && !ehTecnico(t)) msgs.push({ role: 'user', text: semContexto(t) || t, ts: d.timestamp });
+      if (t && !ehTecnico(t)) msgs.push(falaComAnexos(t, d.timestamp));
     } else if (d.type === 'assistant' && d.message) {
       const c = d.message.content || [];
+      // erro de conta gravado pelo Claude (fala <synthetic>): o mesmo cartão do ao vivo, nunca resposta em inglês
+      if (d.isApiErrorMessage || d.message.model === '<synthetic>') { if (g6FalaDeConta(msgs, d, '')) continue; }
+      // veio resposta de verdade depois: o erro de antes já passou
+      else if (c.some(x => x.type === 'tool_use' || (x.type === 'text' && String(x.text || '').trim())))
+        for (let i = msgs.length - 1; i >= 0; i--) if (msgs[i].role === 'conta') msgs.splice(i, 1);
       for (const x of c) {
         if (x.type === 'text' && x.text && x.text.trim()) msgs.push({ role: 'bot', text: x.text, ts: d.timestamp });
         else if (x.type === 'tool_use') msgs.push({ role: 'tool', name: x.name, arg: claudeToolArg(x.name, x.input) });
@@ -4354,6 +4452,13 @@ function alvoDoTransporte(t) {
   return t.type || '';
 }
 
+// a janela de conectores trabalha na conta EM USO, a mesma dos chats (antes ia sempre na principal)
+function g6EnvDosConectores() {
+  const ca = contasClaude.contaAtiva();
+  contasClaude.juntarConectores();
+  if (ca.dir) contasClaude.prepararDir(ca);
+  return contasClaude.envDaConta(ca, buildEnv());
+}
 handle('mcp:list', async (_e, engine) => {
   // resposta honesta: o Cockpit não configura os conectores de um agente que ele só conversa
   if (motorAcp(engine) || engine === 'gemini') return { error: 'Os conectores do agente ACP se configuram no próprio agente, pelo terminal dele (ex.: "gemini mcp").' };
@@ -4371,7 +4476,7 @@ handle('mcp:list', async (_e, engine) => {
       }));
     } catch (e) { return { error: 'não consegui ler a lista do Codex: ' + String(e.message).slice(0, 160) }; }
   }
-  const r = await rodar(CLAUDE_BIN, ['mcp', 'list'], 90000);
+  const r = await rodar(CLAUDE_BIN, ['mcp', 'list'], 90000, { env: g6EnvDosConectores() });
   const linhas = (r.out + '\n' + r.errout).split('\n').map(l => l.trim()).filter(Boolean);
   const out = [];
   for (const l of linhas) {
@@ -4408,23 +4513,29 @@ handle('mcp:acao', async (_e, { engine, acao, nome, url, comando }) => {
   const nomeBin = aspas(cru);
   if (acao === 'login' || acao === 'logout') {
     // roda no terminal embutido do Cockpit, sem abrir o Terminal do Mac
-    return { terminal: nomeBin + ' mcp ' + acao + ' ' + aspas(nome),
+    // o terminal nasce na conta principal (buildEnv): numa extra, a pasta dela vai na própria linha
+    const pasta = engine === 'claude' && g6EnvDosConectores().CLAUDE_CONFIG_DIR;
+    return { terminal: (pasta ? 'CLAUDE_CONFIG_DIR=' + aspas(pasta) + ' ' : '') + nomeBin + ' mcp ' + acao + ' ' + aspas(nome),
              titulo: (acao === 'login' ? 'Entrar no conector ' : 'Sair do conector ') + nome };
   }
   if (acao === 'remove') {
+    if (engine === 'claude') contasClaude.juntarConectores();
     const r = await rodar(bin, ['mcp', 'remove', nome], 30000);
+    if (engine === 'claude') contasClaude.juntarConectores();
     return r.err ? { error: (r.errout || r.err.message).slice(0, 300) } : { ok: true };
   }
   if (acao === 'add') {
     if (!nome) return { error: 'falta o nome' };
     let args;
     if (url) {
-      args = engine === 'claude' ? ['mcp', 'add', '--transport', 'http', nome, url] : ['mcp', 'add', nome, '--url', url];
+      args = engine === 'claude' ? ['mcp', 'add', '--scope', 'user', '--transport', 'http', nome, url] : ['mcp', 'add', nome, '--url', url];
     } else if (comando) {
       const partes = comando.split(/\s+/).filter(Boolean);
-      args = engine === 'claude' ? ['mcp', 'add', nome, '--', ...partes] : ['mcp', 'add', nome, '--', ...partes];
+      // --scope user: vale em todos os chats; sem ele o conector ficava preso à pasta /
+      args = engine === 'claude' ? ['mcp', 'add', '--scope', 'user', nome, '--', ...partes] : ['mcp', 'add', nome, '--', ...partes];
     } else return { error: 'informe o endereço ou o comando' };
     const r = await rodar(bin, args, 45000);
+    if (engine === 'claude') contasClaude.juntarConectores();
     return r.err ? { error: (r.errout || r.out || r.err.message).slice(0, 300) } : { ok: true };
   }
   return { error: 'ação desconhecida' };
@@ -4898,6 +5009,13 @@ handle('conta:ler', async (_e, engine) => {
       const ca = contasClaude.contaAtiva();
       conta = JSON.parse((await rodar(CLAUDE_BIN, ['auth', 'status'], 25000, ca.dir ? { env: contasClaude.envDaConta(ca, buildEnv()) } : {})).out || '{}');
     } catch {}
+    // conta suspensa ou sem login: a tela mostra o estado, sem número de uso
+    let caida = null;
+    try { caida = contasClaude.estado().contas.find((c) => c.ativa && c.estado); } catch {}
+    if (caida) {
+      return { entrou: true, email: caida.email || conta.email || '', nome: caida.email || '', plano: conta.subscriptionType || '', via: conta.authMethod || '',
+        suspensa: caida.suspensa, precisaEntrar: caida.precisaEntrar, contaPrincipal: !!caida.principal, sessao: null, semana: null, extra: null };
+    }
     const u = await usoDoClaude();
     const velho = (u && u.velho) || 0;
     return {
@@ -5033,6 +5151,9 @@ handle('auth:acao', async (_e, { engine, acao, cwd }) => {
     return { texto: String(r.out || r.errout || (r.err && r.err.message) || '').trim().slice(0, 800) };
   }
 
+  // entrar, trocar ou sair da conta principal: o que se sabia do login dela não vale mais
+  if (ehClaude && !naVps && ['login', 'logout', 'trocar', 'trocarCodigo'].includes(acao)) contasClaude.desmarcar(contasClaude.PRINCIPAL);
+
   // TROCAR de conta: sai da atual e entra na nova numa tacada so.
   // Sem o logout antes, o CLI ve que ja tem sessao e nao troca nada — era o que quebrava.
   const ondeDiz = naVps ? ' na VPS' : '';
@@ -5142,16 +5263,21 @@ function iniciarContasClaude() {
     usoDaAtiva: usoDoClaude,
     aoTrocar: ({ de, para, paraEmail, motivo }) => {
       esquecerUso('claude');
-      const deEmail = contasClaude.emailDaConta(de);
-      const porque = motivo === 'perto-do-limite' ? ' (a anterior passou de 90%)' : motivo === 'limite-batido' ? ' (a anterior bateu o limite)' : '';
+      // no time o aviso não diz de qual conta: e-mail de conta não aparece na tela da equipe
+      const deEmail = EH_EQUIPE ? '' : contasClaude.emailDaConta(de);
+      const porque = motivo === 'perto-do-limite' ? ' (a anterior passou de 90%)' : motivo === 'limite-batido' ? ' (a anterior bateu o limite)' : motivo === 'conta-caiu' ? ' (a anterior parou de responder)' : '';
       anota('conta do Claude trocada:', de, '->', para, motivo);
       if (motivo !== 'manual') {
         for (const [paneId, st] of claudePanes) {
-          if (st && st.conta && !st.provedor) emit(paneId, 'note', { text: 'Claude: troquei' + (deEmail ? ' de ' + deEmail : '') + ' para ' + (paraEmail || 'outra conta') + porque + '. Chats parados passam para a conta nova na próxima mensagem; o que está rodando termina na conta de antes.' });
+          if (!st || !st.conta || st.provedor) continue;
+          const preso = presoNaConta(st);
+          emit(paneId, 'note', { text: 'Claude: troquei' + (deEmail ? ' de ' + deEmail : '') + ' para ' + ((!EH_EQUIPE && paraEmail) || 'outra conta') + porque + '. '
+            + (preso ? 'Este chat fica na conta de antes: ' + preso + '.' : 'Chats parados passam para a conta nova na próxima mensagem; o que está rodando termina na conta de antes.') });
         }
       }
       enviarATodas('contas-claude:mudou', { de, para, motivo });
     },
+    aoMudarEstado: () => enviarATodas('contas-claude:mudou', {}),
   });
 }
 
@@ -5403,7 +5529,8 @@ function arquivosColados() {
 }
 
 const EXT_VIS_IMG = ['png','jpg','jpeg','gif','webp','bmp','svg'];
-const revisaoArquivos = require('./revisao-arquivos').criar();
+const { criar: criarRevisao, motivo: motivoArquivo } = require('./revisao-arquivos');
+const revisaoArquivos = criarRevisao();
 handle('arquivo:revisar', (_e, file) => revisaoArquivos.abrir(file));
 handle('arquivo:revisaoConferir', (_e, o) => revisaoArquivos.conferir(o));
 // Canal interno do servidor HTTP; nao e um comando disponivel pelo WebSocket.
@@ -5424,7 +5551,7 @@ handle('arquivo:ver', (_e, file) => {
       base.tipo = 'outro';
     }
     return base;
-  } catch (e) { return { erro: e.message, path: file, nome: path.basename(file) }; }
+  } catch (e) { return { erro: motivoArquivo(e), path: file, nome: path.basename(file) }; }
 });
 
 /* ---------- o mesmo visor, mas para arquivo que mora NA VPS ----------
@@ -5534,7 +5661,7 @@ function cenaEmTexto(cena) {
   return t.length > QUADRO_MAX_CENA ? null : t;
 }
 
-handle('quadro:salvar', (_e, { png, cena } = {}) => {
+handle('quadro:salvar', (_e, { png, cena, notas } = {}) => {
   try {
     const m = /^data:image\/png;base64,([A-Za-z0-9+/=\s]+)$/.exec(String(png || ''));
     if (!m) return { error: 'o desenho não veio como PNG' };
@@ -5552,8 +5679,11 @@ handle('quadro:salvar', (_e, { png, cena } = {}) => {
     const alvoJson = path.join(dir, base + '.json');
     fs.writeFileSync(alvoPng, cru);
     fs.writeFileSync(alvoJson, texto, 'utf8');
+    // o desenho em texto, que vai anexado ao chat junto da imagem
+    let alvoNotas = '';
+    if (typeof notas === 'string' && notas.trim()) fs.writeFileSync(alvoNotas = path.join(dir, base + '.md'), notas.slice(0, QUADRO_MAX_CENA), 'utf8');
     anota('quadro salvo', alvoPng);
-    return { png: alvoPng, json: alvoJson };
+    return { png: alvoPng, json: alvoJson, ...(alvoNotas ? { notas: alvoNotas } : {}) };
   } catch (e) { return { error: e.message }; }
 });
 
@@ -5807,6 +5937,10 @@ function carimboDoPacote() {
     return st.size + '-' + Math.round(st.mtimeMs);
   } catch { return ''; }
 }
+// o pacote de agora nao e o da ultima vez que o app abriu (o carimbo da copia e de antes)
+const usaTelaViva = () => app.isPackaged || process.env.COCKPIT_TELA_VIVA === '1';   // rodando da pasta do projeto: ja e a quente
+const carimboDaCopia = () => { try { return fs.readFileSync(path.join(TELA_VIVA_DIR(), 'carimbo'), 'utf8').trim(); } catch { return ''; } };
+const pacoteMudou = () => usaTelaViva() && !!carimboDaCopia() && carimboDaCopia() !== carimboDoPacote();
 function copiarPasta(de, para) {
   fs.mkdirSync(para, { recursive: true });
   for (const item of fs.readdirSync(de, { withFileTypes: true })) {
@@ -5816,13 +5950,12 @@ function copiarPasta(de, para) {
 }
 function prepararTelaViva() {
   telaVivaPasta = null;
-  if (!app.isPackaged && process.env.COCKPIT_TELA_VIVA !== '1') return;   // rodando da pasta do projeto: ja e a quente
+  if (!usaTelaViva()) return;
   try {
-    const raiz = TELA_VIVA_DIR(), pasta = path.join(raiz, 'renderer'), marca = path.join(raiz, 'carimbo');
+    const raiz = TELA_VIVA_DIR(), pasta = path.join(raiz, 'renderer');
     const carimbo = carimboDoPacote();
     if (!carimbo) return;
-    let atual = ''; try { atual = fs.readFileSync(marca, 'utf8').trim(); } catch {}
-    if (atual !== carimbo || !fs.existsSync(path.join(pasta, 'index.html'))) {
+    if (carimboDaCopia() !== carimbo || !fs.existsSync(path.join(pasta, 'index.html'))) {
       const nova = raiz + '.nova';
       fs.rmSync(nova, { recursive: true, force: true });
       copiarPasta(path.join(__dirname, 'renderer'), path.join(nova, 'renderer'));
@@ -6007,7 +6140,7 @@ function createWindow() {
 function agentesTrabalhando() {
   let n = detalhesAtivos.size;
   try { n += codex.paneTurn.size; } catch {}
-  try { for (const st of claudePanes.values()) if (st && st.rodando) n++; } catch {}
+  try { for (const st of claudePanes.values()) if (claudeTrabalhando(st)) n++; } catch {}
   try { n += cli.trabalhando(); } catch {}
   try { n += acp.trabalhando(); } catch {}
   return n;
@@ -6018,7 +6151,7 @@ let saindoDoApp = false;
 function agentesDaJanela(n) {
   const pref = 'j' + n + '_';
   let q = 0;
-  try { for (const [id, st] of claudePanes) if (String(id).startsWith(pref) && st && st.rodando) q++; } catch {}
+  try { for (const [id, st] of claudePanes) if (String(id).startsWith(pref) && claudeTrabalhando(st)) q++; } catch {}
   try { for (const id of codex.paneTurn.keys()) if (String(id).startsWith(pref)) q++; } catch {}
   return q;
 }
@@ -6076,6 +6209,15 @@ handle('janela:fecharAgora', (e) => {
   if (w) { w._pronta = true; w.close(); }
   return { ok: !!w };
 });
+
+// "Tela cheia" de uma peça aberta no visor: a janela entra junto, e só sai se foi a peça que pôs
+const cheiaPelaPeca = new Set();
+function janelaCheia(w, sim) {
+  if (!w || w.isDestroyed()) return;
+  if (!sim) { if (cheiaPelaPeca.delete(w.id)) w.setFullScreen(false); }
+  else if (!w.isFullScreen()) { cheiaPelaPeca.add(w.id); w.setFullScreen(true); }
+}
+handle('janela:telaCheia', (e, sim) => { if (!souRemoto(e)) janelaCheia(BrowserWindow.fromWebContents(e.sender), !!sim); });
 
 async function shutdown() {
   paneStarts.clear();
@@ -6181,10 +6323,15 @@ handle('config:set', (_e, c, origem) => {
 });
 handle('sys:home', () => HOME);
 // o que a tela precisa do pessoal.json: se tem servidor, os atalhos de pasta dele e o nome no vault
+// a versão sai do package.json ao lado do código: app.getVersion() devolve a do Electron quando o programa abre por um arquivo
+const VERSAO_DO_APP = (() => { try { return String(require('./package.json').version || ''); } catch { return ''; } })();
 handle('sys:pessoal', () => ({
+  versao: VERSAO_DO_APP,
   servidor: !!SERVIDORES.vps,
   pastasServidor: SERVIDORES.vps ? listaPessoal('pastasServidor') : [],
   nome: typeof PESSOAL.nome === 'string' ? PESSOAL.nome : '',
+  // o endereço com cadeado do celular (Tailscale): é de cada um, por isso não vai cravado no código
+  ...(typeof PESSOAL.linkCelular === 'string' && /^https:\/\//.test(PESSOAL.linkCelular) ? { linkCelular: PESSOAL.linkCelular } : {}),
 }));
 
 /* Escolher pasta sem um ponto de partida cai na home, e de la sao 3 cliques ate os projetos.
@@ -6754,9 +6901,11 @@ function codexSettingsFor(paneId, changes = {}) {
    iPhone, pdf etc.) vira erro claro no texto, nao o caminho cru que o processo remoto nao
    consegue abrir. */
 const CLAUDE_IMG_MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' };
+// o mesmo caminho pode vir com / (da tela) ou com \\ (do Windows): para comparar, vale um só
+const barraReta = (s) => String(s || '').replace(/\\/g, '/');
 function claudeAttachmentContent(text, attachments, remoto) {
   const content = typeof text === 'string' ? text : '';
-  const novos = (attachments || []).filter(file => file && typeof file.path === 'string' && !content.includes(file.path));
+  const novos = (attachments || []).filter(file => file && typeof file.path === 'string' && !barraReta(content).includes(barraReta(file.path)));
   if (!remoto) {
     const paths = novos.map(file => '- ' + file.path);
     const texto = paths.length ? content + (content ? '\n\n' : '') + 'Arquivos anexados pelo usuário:\n' + paths.join('\n') : content;
@@ -6767,6 +6916,10 @@ function claudeAttachmentContent(text, attachments, remoto) {
   for (const file of novos) {
     const ext = path.extname(file.path).slice(1).toLowerCase();
     const mime = CLAUDE_IMG_MIME[ext];
+    if (codexProtocol.ehTextoDoQuadro(file.path)) {   // o texto do desenho vai embutido
+      try { blocks.push({ type: 'text', text: fs.readFileSync(file.path, 'utf8') }); } catch { avisos.push('- ' + path.basename(file.path) + ': não encontrei este arquivo no Mac.'); }
+      continue;
+    }
     if (!mime) { avisos.push('- ' + path.basename(file.path) + ': este tipo de arquivo não pode ser enviado a um chat na VPS (o arquivo ficou só no Mac).'); continue; }
     try { blocks.push({ type: 'image', source: { type: 'base64', media_type: mime, data: fs.readFileSync(file.path).toString('base64') } }); }
     catch { avisos.push('- ' + path.basename(file.path) + ': não encontrei este arquivo no Mac.'); }
@@ -7045,7 +7198,7 @@ handle('pane:start', async (_e, data) => {
     try { await HANDLERS['pane:stop'](null, { paneId: donoAtual.paneId, engine: donoAtual.engine }); }
     catch (e) { anota('nao consegui desligar o dono anterior da conversa:', e && e.message); }
     if (!aberturaAtual()) return false;
-    if (!donoFantasma) emit(donoAtual.paneId, 'note', { text: 'Esta conversa foi aberta ' + (telaDoPane(paneId) === 'Mac' ? 'no Mac' : 'no celular') + ' e passou para lá. Este chat parou.', error: true });
+    if (!donoFantasma) emit(donoAtual.paneId, 'note', { text: 'Esta conversa foi aberta ' + (EH_EQUIPE ? 'em outro aparelho' : telaDoPane(paneId) === 'Mac' ? 'no Mac' : 'no celular') + ' e passou para lá. Este chat parou.', error: true });
   }
   insistiuNoFio.delete(paneId);
   /* Daqui pra frente a conversa e deste painel. Se o motor nao subir, o paneVivo solta sozinho.
@@ -7194,13 +7347,13 @@ handle('pane:settings', async (_e, data) => {
    vivo guarda o login e termina o que começou na conta antiga. */
 function religarSeContaMudou(paneId) {
   const st = claudePanes.get(paneId);
-  if (!st || !st.conta || st.rodando || st.fundo || st.provedor || !st.opts || st.opts.worktree) return false;
+  if (!st || !st.conta || st.rodando || st.provedor || !st.opts || presoNaConta(st)) return false;
   const ativa = contasClaude.contaAtiva();
   if (ativa.id === st.conta) return false;
-  const de = contasClaude.emailDaConta(st.conta);
+  const de = EH_EQUIPE ? '' : contasClaude.emailDaConta(st.conta);
   const opts = { ...st.opts, resumeId: st.sessionId || st.opts.resumeId, fork: undefined };
   if (!claudeStart(paneId, opts)) return false;
-  emit(paneId, 'note', { text: 'Conta do Claude trocada' + (de ? ' de ' + de : '') + ' para ' + (contasClaude.emailDaConta(ativa.id) || 'outra conta') + '. A conversa continua de onde estava.' });
+  emit(paneId, 'note', { text: 'Conta do Claude trocada' + (de ? ' de ' + de : '') + ' para ' + ((!EH_EQUIPE && contasClaude.emailDaConta(ativa.id)) || 'outra conta') + '. A conversa continua de onde estava.' });
   return true;
 }
 
@@ -7224,7 +7377,8 @@ handle('pane:send', async (_e, data) => {
     if (foi) {
       const st = claudePanes.get(paneId);
       if (st) {
-        st.rodando = true; st.somTurno = crypto.randomUUID();
+        if (!st.rodando) st.desde = Date.now();   // começo do turno: a tela que volta mostra o tempo certo
+        st.rodando = true; st.interrompido = false; st.somTurno = crypto.randomUUID();
         somConclusao.iniciar(paneId, st.somTurno);
       }
     }
@@ -7287,8 +7441,11 @@ handle('pane:compactar', async (_e, { paneId, engine }) => {
   if (engine === 'gemini') return { error: 'Comece uma conversa nova no Gemini quando ela ficar longa.' };
   if (motorAcp(engine)) return { error: 'O agente ACP não tem "compactar" por aqui. Comece uma conversa nova quando ela ficar longa.' };
   if (engine === 'claude') {
+    cancelarSono(paneId);
     acordar(paneId);
     if (!escreverClaude(paneId, { type: 'user', message: { role: 'user', content: [{ type: 'text', text: '/compact' }] } })) return { error: 'sessão fora do ar' };
+    const st = claudePanes.get(paneId);
+    if (st) { if (!st.rodando) st.desde = Date.now(); st.rodando = true; st.interrompido = false; }
     return { ok: true };
   }
   const tid = codex.paneToThread.get(paneId);
@@ -7325,6 +7482,8 @@ handle('pane:interrupt', async (_e, { paneId, engine }) => {
   // o ACP tem cancelamento de verdade (session/cancel): o turno termina com stopReason
   if (motorAcp(engine)) { acp.interromper(paneId); return true; }
   if (engine === 'claude') {
+    const st = claudePanes.get(paneId);
+    if (st && st.rodando) st.interrompido = true;   // o 'result' que vem a seguir não é erro: foi o Parar
     escreverClaude(paneId, { type: 'control_request', request_id: 'i' + Date.now(), request: { subtype: 'interrupt' } });
     return true;
   }
@@ -7439,7 +7598,7 @@ function estadoPane(paneId) {
     if (/^claude(?:-|$)/.test(a.kind) && !pedidoClaudeAtual(a)) continue;
     if (a.paneId === paneId && a.evento) { aprovacao = a.evento; break; }
   }
-  return { busy, aprovacao };
+  return { busy, aprovacao, ...(busy && st && st.desde ? { desde: st.desde } : {}) };
 }
 handle('pane:estado', (_e, { paneId }) => estadoPane(paneId));
 
@@ -7553,6 +7712,7 @@ function avisarCatalogo(estado) {
   if (win && !win.isDestroyed() && !win.webContents.isLoading()) {
     enviarATodas('catalogo:atualizado', estado);
   }
+  avisarWeb('catalogo:atualizado', estado);   // celular e time
 }
 handle('catalogo:estado', () => lerCatalogo());
 handle('catalogo:visto', (_e, ids) => {
@@ -7568,13 +7728,16 @@ async function verificarCatalogo() {
   try {
     let estado = lerCatalogo();
     const agora = Date.now();
-    const faltam = ['claude', 'codex'].filter(e => agora - (estado.checadoEm?.[e] || 0) >= UM_DIA);
+    const faltam = (EH_EQUIPE ? ['claude'] : ['claude', 'codex']).filter(e => agora - (estado.checadoEm?.[e] || 0) >= UM_DIA);
     if (!faltam.length) return;
     const resultados = await Promise.allSettled(faltam.map(async (engine) => {
       if (engine === 'claude') {
-        const auth = await rodar(CLAUDE_BIN, ['auth', 'status'], 25000);
-        let conta = {}; try { conta = JSON.parse(auth.out || '{}'); } catch {}
-        if (!conta.loggedIn) return null;
+        // no time a conta vem por token na hora de cada conversa: a lista é pública, vai direto
+        if (!EH_EQUIPE) {
+          const auth = await rodar(CLAUDE_BIN, ['auth', 'status'], 25000);
+          let conta = {}; try { conta = JSON.parse(auth.out || '{}'); } catch {}
+          if (!conta.loggedIn) return null;
+        }
         const resposta = await fetch('https://platform.claude.com/docs/en/models/overview.md',
           { signal: AbortSignal.timeout(20000) });
         if (!resposta.ok) throw new Error('Anthropic respondeu HTTP ' + resposta.status);
@@ -8411,10 +8574,11 @@ function manterAcordado(ligar) {
     }
   } catch (e) { anota('sono:', e); }
 }
+const sortearSenhaDoTelefone = () => crypto.randomBytes(8).toString('hex').match(/.{1,4}/g).join('-');
 function senhaDoTelefone() {
   const cfg = loadConfig();
   if (!cfg.senhaWeb || !/^([a-f0-9]{4}-){3}[a-f0-9]{4}$/i.test(cfg.senhaWeb)) {
-    cfg.senhaWeb = crypto.randomBytes(8).toString('hex').match(/.{1,4}/g).join('-');
+    cfg.senhaWeb = sortearSenhaDoTelefone();
     anotarChaveDoMain('senhaWeb', cfg.senhaWeb);
     saveConfig(cfg);
   }
@@ -8461,6 +8625,16 @@ handle('web:estado', () => ({
 let webDesejado = false;
 let webTransicao = null;
 let webPendente = null, webGeracao = 0;
+/* "Desconectar aparelhos": senha nova, e quem entrou com a antiga sai. Só no Mac. */
+handle('web:desconectar', (_e) => {
+  if (souRemoto(_e)) return { error: 'Só no Mac.' };
+  const cfg = loadConfig();
+  cfg.senhaWeb = sortearSenhaDoTelefone();
+  if (saveConfig(cfg) < 0) return { error: 'Não consegui gravar a senha nova.' };
+  anotarChaveDoMain('senhaWeb', cfg.senhaWeb);
+  for (const s of [webPendente, web]) if (s && s.trocarSenha) s.trocarSenha(cfg.senhaWeb);
+  return HANDLERS['web:estado']();
+});
 function fecharWeb(instancia) {
   if (!instancia) return;
   try { if (instancia.fechar) instancia.fechar(); else instancia.servidor.close(); } catch {}
@@ -8684,7 +8858,22 @@ ipcMain.handle('inbox:consumir', (_e, { arquivo, apagar } = {}) => {
 });
 ipcMain.handle('inbox:pasta', () => PASTA_INBOX());
 
-app.whenReady().then(() => { anota('app iniciou'); usarClaudeDeCaminhoFixo(); menu();
+/* COCKPIT DA EQUIPE: sem janela, sem atualizar motor, sem Codex, sem caixa de entrada. Só o servidor do time,
+   que quem liga é o equipe-main.js (o app do Mac nem leva esse arquivo).
+   donoDoFio: a mesma pessoa em outro aparelho assume a conversa · contasClaude: rodízio de contas e teto da fila */
+function subirEquipe() {
+  usarClaudeDeCaminhoFixo(); iniciarContasClaude(); limparColadosAntigos();
+  try { montarIndiceDeFundo(); } catch (e) { anota('indice:', e); }
+  globalThis.__cockpitInterno = { HANDLERS, ouvintesWeb, pastaDaTela, pendingApprovals, claudePanes, anota, emit, HOME, donoDoFio, contasClaude, claudeBin: () => CLAUDE_BIN, paneVivo, podeAdormecer, adormecidos };
+  // 22/12: a lista de modelos também se atualiza no time (antes só no Mac)
+  setTimeout(verificarCatalogo, 5000);
+  setInterval(verificarCatalogo, 60 * 60 * 1000);
+  try { globalThis.__equipeLigar(); } catch (e) { anota('EQUIPE nao subiu:', e); setTimeout(() => app.exit(3), 500); }
+}
+
+app.whenReady().then(() => { anota('app iniciou');
+  if (EH_EQUIPE) return subirEquipe();
+  usarClaudeDeCaminhoFixo(); menu();
   // clique direito no ícone do Dock: Nova janela (09/10)
   try { if (app.dock) app.dock.setMenu(Menu.buildFromTemplate([{ label: 'Nova janela', click: () => { if (janelaViva(win)) criarJanelaExtra(null); else createWindow(); } }])); } catch {}
   abrirLimpoSeEncerrou();   // antes da janela: a tela le o config uma vez so, no boot
@@ -8943,7 +9132,7 @@ function ligarMidiaLocal() {
     sessao.protocol.handle(midiaLocal.ESQUEMA, midiaLocal.criarAtendente({ chave: CHAVE_MIDIA }));
   } catch (e) { anota('midia:esquema', e); }
 }
-app.whenReady().then(ligarMidiaLocal);
+if (!EH_EQUIPE) app.whenReady().then(ligarMidiaLocal);
 ipcMain.handle('midia:chave', (e) => {
   try {
     if (!ehTelaDoCockpit(e)) return null;
@@ -9141,10 +9330,8 @@ const sugestoesAtivas = new Map();   // paneId → controle do rodar
 let contaSugestao = { ok: false, ate: 0 };
 async function assinaturaParaSugestao(env, controle) {
   if (Date.now() < contaSugestao.ate) return contaSugestao.ok;
-  const auth = await rodar(CLAUDE_BIN, ['auth', 'status'], 10000, { env, cwd: HOME, controle });
+  const ok = await contaEmUsoEhAssinatura(env, controle, 10000);
   if (controle.cancelado) return false;
-  let conta; try { conta = JSON.parse(auth.out); } catch {}
-  const ok = !auth.err && maisDetalhes.contaDeAssinatura(conta);
   contaSugestao = { ok, ate: Date.now() + (ok ? 10 : 2) * 60 * 1000 };
   return ok;
 }
@@ -9169,7 +9356,7 @@ ipcMain.handle('proximo:sugerir', async (_e, o) => {
   const controle = { cancelado: false };
   sugestoesAtivas.set(d.paneId, controle);
   try {
-    const env = maisDetalhes.ambienteDoDetalhe(buildEnv());
+    const env = ambienteDaContaEmUso();
     if (!(await assinaturaParaSugestao(env, controle)) || controle.cancelado) return { itens: [] };
     const r = await rodar(CLAUDE_BIN, proximoPasso.argsDaSugestao(), proximoPasso.PRAZO_MS, { env, cwd: os.tmpdir(), entrada: pedido, controle });
     if (controle.cancelado || r.err) return { itens: [] };
@@ -9335,7 +9522,7 @@ function gravarSegurancaG4(novo) {
   return { ok: true, ...prox };
 }
 // nasce DESLIGADA: ligada, ela mudaria o "sem pedir permissão" que ele já usa. Liga em Ajustes › Entrada.
-const travaLigada = () => lerSeguranca().trava === true;
+const travaLigada = () => !EH_EQUIPE && lerSeguranca().trava === true;   // no time a pessoa pode tudo (ordem dele)
 
 /* ---------- 1. trava de segurança ---------- */
 let ultimoAvisoTravaG4 = '';
@@ -9679,8 +9866,8 @@ const avisosLonge = avisoIMessage.criarAvisos({
     anota((tg ? 'Telegram' : 'iMessage') + ' nao saiu:', e && e.message);
     if (Date.now() - (tg ? falhaTelegramEmG4 : falhaIMessageEmG4) < 30 * 60 * 1000) return;
     if (tg) falhaTelegramEmG4 = Date.now(); else falhaIMessageEmG4 = Date.now();
-    const texto = tg ? 'Não consegui avisar no Telegram: ' + ((e && e.message) || 'a ponte recusou') + '.'
-      : 'Não consegui avisar no iPhone: ' + ((e && e.message) || 'o Mensagens recusou') + '.';
+    const motivo = String((e && e.message) || (tg ? 'a ponte recusou' : 'o Mensagens recusou')).replace(/[.\s]+$/, '');
+    const texto = 'Não consegui avisar no ' + (tg ? 'Telegram' : 'iPhone') + ': ' + motivo + '.';
     try { if (janelaViva(win)) win.webContents.send('seguranca:recado', { texto }); } catch {}
   },
 });
@@ -9704,7 +9891,7 @@ function olharAvisosLonge() {
   } catch (e) { anota('aviso de longe:', e); }
 }
 const appProntoG4 = () => { try { return typeof app.isReady === 'function' && app.isReady(); } catch { return false; } };
-app.whenReady().then(() => {
+if (!EH_EQUIPE) app.whenReady().then(() => {
   try { presencaDoMacG4(); } catch {}
   // a espera de 2 min anda com o relógio, não só com mudança na tela
   const t = setInterval(olharAvisosLonge, 20000);
@@ -9880,7 +10067,8 @@ function g6CadeiaReserva(opts, provedor) {
     const mr = g6Mod('modelo-reserva');
     const cfgR = loadConfig();
     if (!mr.reservaLigada(cfgR)) return '';
-    return mr.cadeiaClaude(opts.model, lerCatalogo(), cfgR).join(',');
+    // no time a reserva vai pelo apelido (sonnet, haiku): o Claude de lá pode não conhecer o nome novo da lista
+    return mr.cadeiaClaude(opts.model, EH_EQUIPE ? {} : lerCatalogo(), cfgR).join(',');
   } catch (e) { anota('modelo reserva:', g6Erro(e)); return ''; }
 }
 function g6AvisarReserva(paneId, m) {
@@ -9888,9 +10076,47 @@ function g6AvisarReserva(paneId, m) {
     if (m.parent_tool_use_id) return;   // agente de dentro não conta
     const mr = g6Mod('modelo-reserva');
     const cat = lerCatalogo();
-    emit(paneId, 'reserva', { texto: mr.avisoReserva(mr.nomeCurto(m.original_model, cat, 'claude'),
-      mr.nomeCurto(m.fallback_model, cat, 'claude'), mr.tipoDoGatilhoClaude(m.trigger)) });
+    emit(paneId, 'reserva', { texto: mr.avisoReserva(mr.nomeCurto(m.fallback_model, cat, 'claude')) });
   } catch (e) { anota('modelo reserva (aviso):', g6Erro(e)); }
+}
+/* erro de conta (limite, suspensa, login): a tela desenha UM cartão no lugar das três falas em inglês. Aqui só se
+   marca o que é MOSTRADO (erro-conta.js); a espera e a troca de conta seguem como estão. GLM, Kimi e cia. têm chave
+   própria: não é conta do Claude. */
+const g6ArquivoErros = () => path.join(app.getPath('userData'), 'erros-de-conta.json');
+let g6Erros = null;   // conversa -> conta que recusou: o histórico do Claude não diz qual era
+function g6LerErros() {
+  if (g6Erros) return g6Erros;
+  try { g6Erros = JSON.parse(fs.readFileSync(g6ArquivoErros(), 'utf8')) || {}; } catch { g6Erros = {}; }
+  return g6Erros;
+}
+function g6Cartao(e, dono, remoto) {
+  return { tipo: e.tipo, titulo: e.titulo, ms: e.ms || 0, id: dono.id || '', email: EH_EQUIPE || e.tipo === 'limite' ? '' : dono.email || '',
+    // na VPS a conta é a de lá; no time só há o que trocar quando existe outra conta
+    trocar: !remoto && (!EH_EQUIPE || contasClaude.todas().length > 1) };
+}
+function g6ErroDeConta(paneId, texto, st = claudePanes.get(paneId)) {
+  try {
+    const e = st && !st.provedor && g6Mod('erro-conta').erroDeConta(texto);
+    if (!e) return {};
+    const remoto = !!(st.opts && ehRemoto(st.opts.cwd));
+    const dono = remoto || !st.conta ? {} : { id: st.conta, email: contasClaude.emailDaConta(st.conta) || '' };
+    const antes = st.sessionId && g6LerErros()[st.sessionId];
+    if (dono.id && st.sessionId && (!antes || antes.id !== dono.id || antes.email !== dono.email)) {
+      const t = g6LerErros(); t[st.sessionId] = dono;
+      for (const k of Object.keys(t).slice(0, -200)) delete t[k];
+      gravarSeguro(g6ArquivoErros(), JSON.stringify(t));
+    }
+    return { conta: g6Cartao(e, dono, remoto) };
+  } catch (err) { anota('cartão de erro de conta:', g6Erro(err)); return {}; }
+}
+// no histórico: true = a fala era erro de conta e virou cartão (um só, mesmo que o Claude repita); arquivo '' = VPS
+function g6FalaDeConta(msgs, d, arquivo) {
+  const texto = (d.message.content || []).map(x => (x && x.type === 'text' ? x.text : '')).join('\n');
+  const e = g6Mod('erro-conta').erroDeConta(texto, d.timestamp ? new Date(d.timestamp) : undefined);
+  if (!e) return false;
+  const dono = (arquivo && g6LerErros()[path.basename(arquivo, '.jsonl')]) || {};
+  if ((msgs[msgs.length - 1] || {}).role !== 'conta') msgs.push({ role: 'conta', conta: g6Cartao(e, dono, !arquivo), ts: d.timestamp });
+  return true;
 }
 /* quedas.js: a nota vermelha de limite de uso ganha { limite: { ms, quando, texto } }. Quem decide
    esperar e mandar "continue" é a tela (renderer/automacao.js), e só quando a troca de conta
@@ -9967,7 +10193,7 @@ ipcMain.handle('conectores:lista', async (_e, o = {}) => {
   // nenhum chat do Claude abriu ainda: os da conta claude.ai só aparecem pelo `claude mcp list`
   if (!g6LerVistos().some((v) => /^claude\.ai\s/i.test(v.nome))) {
     if (!g6SemearVistos) {
-      g6SemearVistos = rodar(CLAUDE_BIN, ['mcp', 'list'], 90000, { cwd: HOME }).then((r) => {
+      g6SemearVistos = rodar(CLAUDE_BIN, ['mcp', 'list'], 90000, { cwd: HOME, env: g6EnvDosConectores() }).then((r) => {
         const servidores = g6Mod('mcp-diagnostico').lerClaudeMcpList(r.out + '\n' + r.errout).map((x) => ({ name: x.nome }));
         if (servidores.length) g6AnotarConectoresVistos(null, { mcp_servers: servidores, tools: [] });
       }).catch(() => {}).finally(() => { g6SemearVistos = null; });
@@ -10064,6 +10290,7 @@ ipcMain.handle('mcp:diagnostico', async (_e, o = {}) => {
   const cwd = g6PastaDoDiagnostico(op.paneId, op.cwd);
   const acao = op.acao || 'lista';
   if (acao === 'lista') {
+    contasClaude.juntarConectores();
     const motores = await Promise.all(G6_MOTORES_MCP.map(async (m) => {
       try { const r = await g6ConfigsMcp(m, cwd); return { motor: m, itens: r.itens.map(diag.resumoParaTela), avisos: r.avisos || [] }; }
       catch (err) { return { motor: m, itens: [], avisos: ['Não consegui ler a configuração: ' + g6Erro(err).slice(0, 120)] }; }
@@ -10080,7 +10307,7 @@ ipcMain.handle('mcp:diagnostico', async (_e, o = {}) => {
     catch (err) { return { motor, nome, estado: 'falha', motivo: 'O teste quebrou: ' + diag.mascarar(g6Erro(err), diag.coletarSegredos(e)).slice(0, 160) }; }
   }
   if (acao === 'cli') {
-    const r = await rodar(CLAUDE_BIN, ['mcp', 'list'], 60000, { cwd });
+    const r = await rodar(CLAUDE_BIN, ['mcp', 'list'], 60000, { cwd, env: g6EnvDosConectores() });
     const itens = diag.lerClaudeMcpList(r.out + '\n' + r.errout).map((x) => ({ ...x,
       alvo: /^https?:\/\//i.test(x.alvo) ? diag.urlSegura(x.alvo) : diag.alvoSeguro({ command: '', args: x.alvo.split(/\s+/) }),
       detalhe: diag.mascarar(x.detalhe, []).slice(0, 200) }));
@@ -10250,7 +10477,7 @@ ipcMain.handle('deFora:pronto', (e) => {
 });
 /* O registro de verdade é o Info.plist (build.protocols no package.json). Isto só garante que o
    Cockpit INSTALADO em /Applications é o dono do cockpit://, nunca uma cópia de teste. */
-if (app && typeof app.whenReady === 'function') {
+if (!EH_EQUIPE && app && typeof app.whenReady === 'function') {
   try {
     app.whenReady().then(() => {
       try {

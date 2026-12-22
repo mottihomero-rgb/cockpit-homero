@@ -13,6 +13,7 @@ test('Revisao preserva original, detecta versao alterada e abre Word antigo pelo
   const doc = path.join(p, 'Antigo.doc'); fs.writeFileSync(doc, 'binario ficticio');
   assert.equal((await s.abrir(doc)).html, '<p>Word convertido</p>');
   assert.ok((await s.abrir('../arquivo')).erro); assert.ok((await s.abrir(p)).erro);
+  assert.equal((await s.abrir(path.join(p, 'mudou de lugar.pdf'))).erro, 'O arquivo não está mais nessa pasta.');
 });
 test('Ticket de revisao so le o documento e seus assets; nao vaza segredo, traversal ou symlink', async t => {
   const p = pasta(t), raiz = path.join(p, 'Pagina'); fs.mkdirSync(raiz); fs.mkdirSync(path.join(raiz, 'Imagens'));

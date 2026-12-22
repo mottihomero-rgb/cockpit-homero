@@ -176,11 +176,8 @@ function classificarErroClaude(texto) {
   return '';
 }
 
-/* "Opus sobrecarregado — segui no Sonnet nesta resposta" (discreto, sem jargão). */
-function avisoReserva(principal, reserva, tipo) {
-  const estado = tipo === 'indisponivel' ? 'indisponível' : tipo === 'erro' ? 'deu erro' : 'sobrecarregado';
-  return principal + ' ' + estado + ' — segui no ' + reserva + ' nesta resposta';
-}
+// a linha discreta do chat: só quem respondeu
+function avisoReserva(reserva) { return 'Respondeu com o ' + reserva; }
 
 /* (antes: ligado por padrão) só desliga com modeloReserva === false nos Ajustes (um nome ou uma lista
    gravados ali contam como ligado: ver listaDoAjuste). */

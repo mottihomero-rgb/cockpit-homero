@@ -201,7 +201,14 @@ function criarExportador(dep) {
       await new Promise((r) => setTimeout(r, espera));   // imagens data: decodificam
       const m = await cdp(wc, 'Page.getLayoutMetrics');
       const tam = m.cssContentSize || m.contentSize || {};
-      const altura = Math.max(80, Math.ceil(Number(tam.height) || 0));
+      // a página nunca mede menos que a janela (900): em resposta curta quem diz a altura é a própria folha
+      let altura = Math.max(80, Math.ceil(Number(tam.height) || 0));
+      if (altura <= 900) try {
+        const { root } = await cdp(wc, 'DOM.getDocument', { depth: 1 });
+        const { nodeId } = await cdp(wc, 'DOM.querySelector', { nodeId: root.nodeId, selector: '.exp-folha' });
+        const { model } = await cdp(wc, 'DOM.getBoxModel', { nodeId });
+        altura = Math.max(80, Math.ceil(Math.max(model.border[5], model.border[7])));
+      } catch {}
       const quando = agora();
       const arquivo = path.join(pasta, nomeDoArquivo(conferido.titulo, quando, conferido.formato, (n) => fs.existsSync(path.join(pasta, n))));
       let saida = { altura, cortado: false };
@@ -219,7 +226,7 @@ function criarExportador(dep) {
         fs.writeFileSync(arquivo, pdf);
         saida = { largura: LARGURA, altura, cortado: false, folhas: Math.max(1, Math.ceil((altura + 24) / TETO_FOLHA_PDF)) };
       }
-      try { revelar(arquivo); } catch (e) { anotar('exportar:revelar', e); }
+      if (!pedido.semRevelar) try { revelar(arquivo); } catch (e) { anotar('exportar:revelar', e); }
       return { ok: true, arquivo, nome: path.basename(arquivo), formato: conferido.formato, ...saida };
     } finally {
       fecharJanela(w);

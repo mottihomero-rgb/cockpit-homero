@@ -61,6 +61,7 @@ function turnSettings(settings, policy) {
 }
 
 const IMAGE_MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' };
+const ehTextoDoQuadro = (p) => /[\\/]quadros[\\/]quadro-[0-9_-]+\.md$/i.test(String(p || ''));
 function userInput(text, attachments = [], { fs, destination = 'local' } = {}) {
   const input = [];
   if (typeof text === 'string' && text.trim()) input.push({ type: 'text', text });
@@ -77,6 +78,9 @@ function userInput(text, attachments = [], { fs, destination = 'local' } = {}) {
         if (stat.size > 20 * 1024 * 1024) throw new Error('A imagem é grande demais para enviar à VPS (máximo 20 MB).');
         input.push({ type: 'image', url: 'data:' + mime + ';base64,' + fs.readFileSync(file.path).toString('base64') });
       }
+    } else if (destination !== 'local' && ehTextoDoQuadro(file.path)) {
+      // o texto do desenho do quadro mora no Mac: na VPS ele vai embutido no pedido
+      input.push({ type: 'text', text: fs.readFileSync(file.path, 'utf8') });
     } else {
       if (destination !== 'local' && !file.path.startsWith(destination + ':')) {
         throw new Error('Este arquivo está no Mac. Envie para um chat local ou anexe o caminho do arquivo na VPS.');
@@ -273,4 +277,4 @@ function mergeApps(listResponse, installedResponse) {
   return result;
 }
 
-module.exports = { decodeOutput, normalizeSettings, threadConfig, turnSettings, userInput, answersFor, requestResponse, imageData, historyItem, appStatus, mergeApps };
+module.exports = { ehTextoDoQuadro, decodeOutput, normalizeSettings, threadConfig, turnSettings, userInput, answersFor, requestResponse, imageData, historyItem, appStatus, mergeApps };

@@ -14,6 +14,9 @@
   'use strict';
   if (!window.SEM_ELECTRON) return;
   const qs = (s, r) => (r || document).querySelector(s);
+  // o time abre esta mesma página no computador: ali só valem anexar e esperar o arquivo subir, nada do que é gesto de telefone
+  const telaDeTelefone = matchMedia(MQ_CELULAR);
+  const noTelefone = () => !EQUIPE || telaDeTelefone.matches;
   const calmo = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const MOLA = 'cubic-bezier(.2,.85,.25,1)';
   let QUIQUE = 'cubic-bezier(.2,.9,.3,1.12)';
@@ -82,9 +85,11 @@
     for (const [cls, nome] of RESTO) {
       const bt = qs('.cmp-bar .' + cls, P.el);
       if (!bt || bt.classList.contains('hidden')) continue;
+      if (EQUIPE && ['p-cwd', 'p-modo', 'p-agentes'].includes(cls)) continue;   // o time não tem estes botões (equipe.css): a linha só dava recusa
       const svg = bt.querySelector('svg');
       let valor = (bt.textContent || '').replace(/\s+/g, ' ').trim();
       if (cls === 'p-cwd') valor = (P.cwd || '').split('/').filter(Boolean).pop() || '';
+      if (cls === 'p-plano' && bt.classList.contains('ligado')) valor = 'Ligado';   // o ícone é o mesmo ligado ou não
       if (valor.length > 32) valor = valor.slice(0, 31) + '…';
       linhas.push('<button class="mv-linha" data-bt="' + cls + '"><span class="mv-li-ic">' + (svg ? svg.outerHTML : '') + '</span>'
         + '<span class="mv-li-n">' + esc(nome) + '</span>' + (valor ? '<span class="mv-li-v">' + esc(valor) + '</span>' : '')
@@ -122,7 +127,7 @@
     inp.type = 'file';
     if (tipo === 'fotos') { inp.accept = 'image/*,video/*'; inp.multiple = true; }
     else if (tipo === 'camera') { inp.accept = 'image/*'; inp.setAttribute('capture', 'environment'); }
-    else { inp.accept = '.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.md,.csv,.json,.zip,image/*,video/*'; inp.multiple = true; }
+    else { if (!EQUIPE) inp.accept = '.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.md,.csv,.json,.zip,image/*,video/*'; inp.multiple = true; }
     inp.style.cssText = 'position:fixed;left:-100px;top:0;width:1px;height:1px;opacity:0';
     document.body.appendChild(inp);
     inp.addEventListener('change', () => {
@@ -158,7 +163,7 @@
     const falhou = (msg) => {
       ficha.classList.add('erro'); pct.textContent = 'falhou'; barra.remove();
       ficha.title = msg;
-      try { avisoTemp(P, 'Não consegui mandar ' + (f.name || 'o arquivo') + ' para o Mac: ' + msg, true); } catch {}
+      try { avisoTemp(P, 'Não consegui mandar ' + (f.name || 'o arquivo') + (EQUIPE ? ': ' : ' para o Mac: ') + msg, true); } catch {}
       ficha.addEventListener('click', () => { ficha.remove(); soltar(); }, { once: true });
     };
     const nome = f.name || 'anexo';
@@ -174,18 +179,48 @@
     xhr.onerror = () => falhou('a conexão caiu no meio do envio');
     xhr.onload = async () => {
       let j = null; try { j = JSON.parse(xhr.responseText); } catch {}
-      if (xhr.status !== 200 || !j || !j.arquivo) return falhou((j && (j.error || j.erro)) || ('o Mac respondeu ' + xhr.status));
-      pct.textContent = '✓'; barra.firstChild.style.width = '100%'; ficha.classList.add('feito');
+      if (xhr.status !== 200 || !j || !j.arquivo) return falhou((j && (j.error || j.erro)) || ((EQUIPE ? 'o Cockpit' : 'o Mac') + ' respondeu ' + xhr.status));
+      pct.textContent = '✓'; barra.firstChild.style.width = '100%';
       try { await anexar(P, [j.arquivo]); } catch (e) { return falhou((e && e.message) || 'não anexou'); }
       // a ficha mostra o nome que ele conhece, nao o "celular-1794..." que o Mac deu ao arquivo
       const a = (P.anexos || []).find(x => x && x.path === j.arquivo);
-      if (a && f.name) { a.nome = f.name; try { pintarAnexos(P); } catch {} }
+      // 22/12: 'feito' so depois de anexado de verdade, porque o envio segurado espera por ele
+      if (!a) return falhou('não anexou');
+      ficha.classList.add('feito');
+      if (f.name) { a.nome = f.name; try { pintarAnexos(P); } catch {} }
       setTimeout(() => { ficha.animate([{ opacity: 1, transform: 'scale(1)' }, { opacity: 0, transform: 'scale(.8)' }], { duration: 180, easing: 'ease-in' }).onfinish = () => { ficha.remove(); soltar(); }; }, 250);
     };
     xhr.send(f);
   }
+  /* 22/12: mandar com o video ainda subindo mandava o texto sem ele. Agora o envio espera as
+     fichinhas terminarem e sai sozinho. Se uma falhar, nada vai: o texto fica na caixa. */
+  function segurarEnvio(P) {
+    const subindo = () => [...P.el.querySelectorAll('.mv-subindo .mv-ficha:not(.erro):not(.feito)')];
+    const vistas = new Set(subindo());
+    if (!vistas.size) return false;
+    if (P._mvSegura) return true;   // tocou de novo: ja esta esperando
+    const botao = qs('.p-send', P.el), dica = botao ? botao.title : '';
+    const soltar = () => { clearInterval(P._mvSegura); P._mvSegura = 0; P.el.classList.remove('ck-segurando'); if (botao) botao.title = dica; };
+    P.el.classList.add('ck-segurando');
+    if (botao) botao.title = 'Vai quando o arquivo terminar de subir';
+    P._mvSegura = setInterval(() => {
+      for (const f of subindo()) vistas.add(f);
+      if (panes.get(P.id) !== P || [...vistas].some(f => f.classList.contains('erro'))) return soltar();
+      if (subindo().length) return;
+      soltar();
+      window.send(P);
+    }, 150);
+    return true;
+  }
   // o "+" de todo chat chama menuAnexo(P): no telefone ele vira o painel
-  window.menuAnexo = function (P) { abrirFolha(P); };
+  // (o time no computador fica com o menu de dois itens: o painel só tem estilo de telefone)
+  const menuDoComputador = window.menuAnexo;
+  window.menuAnexo = function (P) {
+    if (EQUIPE && !matchMedia(MQ_CELULAR).matches) return menuDoComputador(P);
+    abrirFolha(P);
+  };
+  // no time, colar, arrastar e o "+" do computador sobem por aqui
+  window.subirAnexo = subir; window.escolherAnexo = escolher;
 
   /* ======================= 2 a 4. conversa ======================= */
   const vistos = new WeakMap();      // chat -> WeakSet dos filhos que ja estavam la
@@ -210,7 +245,6 @@
   }
 
   // a mensagem que ele mandou fica no topo; o espaco embaixo e reservado para a resposta
-  const BASE = 18;   // o padding-bottom do .pane-chat no celular.css
   function topoDe(chat, el) { return el.getBoundingClientRect().top - chat.getBoundingClientRect().top + chat.scrollTop; }
   function reservar(P) {
     const chat = P.chat, el = P._mvFixa;
@@ -218,14 +252,15 @@
     const extra = P._mvExtra || 0;
     const fim = chat.scrollHeight - extra;
     const precisa = Math.max(0, Math.round(topoDe(chat, el) - 8 + chat.clientHeight - fim));
-    if (precisa !== extra) { P._mvExtra = precisa; chat.style.paddingBottom = (BASE + precisa) + 'px'; }
+    // espaço DENTRO da conversa (movimento.css): como recheio da caixa, ele não deixava a conversa encolher para a pergunta caber
+    if (precisa !== extra) { P._mvExtra = precisa; chat.style.setProperty('--mv-espaco', precisa + 'px'); }
     if (!precisa) soltarTopo(P, true);
   }
   function soltarTopo(P, manterRolagem) {
     P._mvFixa = null;
     if (P._mvExtra) {
       const top = P.chat.scrollTop;
-      P._mvExtra = 0; P.chat.style.paddingBottom = '';
+      P._mvExtra = 0; P.chat.style.removeProperty('--mv-espaco');
       if (manterRolagem) P.chat.scrollTop = top;
     }
   }
@@ -238,12 +273,16 @@
     const passo = (t) => {
       const k = Math.min(1, (t - t0) / ms), e = 1 - Math.pow(1 - k, 3);
       chat.scrollTop = de + dist * e;
-      if (k < 1 && (mao.get(chat) || 0) <= Date.now()) alvos.set(chat, requestAnimationFrame(passo));
-      else alvos.delete(chat);
+      if (k < 1 && (mao.get(chat) || 0) <= Date.now()) { alvos.set(chat, requestAnimationFrame(passo)); return; }
+      alvos.delete(chat);
+      const P = painelDoChat(chat);
+      if (k === 1 && P && P.noFim !== false) seguirFim(chat);   // a resposta já passou da tela enquanto a mensagem subia
     };
     alvos.set(chat, requestAnimationFrame(passo));
   }
   function fixarNoTopo(P, el) {
+    P.noFim = true;
+    if (el.offsetHeight > P.chat.clientHeight - 90) { seguirFim(P.chat); return; }   // mensagem maior que a tela: vale o fim dela e a resposta
     P._mvFixa = el;
     reservar(P);
     rolarAte(P.chat, Math.max(0, topoDe(P.chat, el) - 8), 420);
@@ -273,6 +312,7 @@
     new MutationObserver((lista) => {
       const novos = [];
       for (const m of lista) for (const n of m.addedNodes) if (n.nodeType === 1 && n.parentElement === chat && !ja.has(n)) { ja.add(n); novos.push(n); }
+      if (!noTelefone()) { if (P._mvFixa) soltarTopo(P, true); return; }
       if (P._mvFixa) reservar(P);
       if (!novos.length) return;
       const minha = novos.find(n => n.matches('.msg.user'));
@@ -296,10 +336,11 @@
 
     // enviar: guarda de onde a mensagem saiu e baixa o teclado
     const enviarAntes = window.send;
-    window.send = function (P) {
+    window.send = function (P, textoProgramatico) {
+      if (P && P.el && typeof textoProgramatico !== 'string' && segurarEnvio(P)) return Promise.resolve();
       try {
         const inp = P && qs('.p-input', P.el);
-        if (P && inp && (inp.value.trim() || (P.anexos || []).length)) {
+        if (noTelefone() && P && inp && (inp.value.trim() || (P.anexos || []).length)) {
           const r = inp.getBoundingClientRect();
           P._mvEnviou = { t: Date.now(), de: { left: r.left, top: r.top } };
           soltarTopo(P);
@@ -333,7 +374,7 @@
     if (innerWidth !== largura) { largura = innerWidth; cheia = h; }
     if (!campo || h > cheia) cheia = Math.max(h, campo ? cheia : h);
     const antes = document.body.classList.contains('mv-teclado');
-    document.body.classList.toggle('mv-teclado', campo && cheia - h > 150);
+    document.body.classList.toggle('mv-teclado', noTelefone() && campo && cheia - h > 150);
     if (antes !== document.body.classList.contains('mv-teclado')) { requestAnimationFrame(alinharFoco); setTimeout(alinharFoco, 420); }
   }
   if (vv) { vv.addEventListener('resize', conferirTeclado); vv.addEventListener('scroll', conferirTeclado); }
@@ -353,14 +394,15 @@
   // o teclado abrindo (ou o iPhone puxando o campo para a vista) escorregava a fila de lado e o
   // chat ficava torto, com faixa preta: volta ele pro meio
   function alinharFoco() {
-    const P = focusPane; if (!P || !P.el.isConnected) return;
+    const P = focusPane; if (!noTelefone() || !P || !P.el.isConnected) return;
     const A = abaDe(P); if (!A || A !== abaAtiva) return;
     centralizar(A.corpoEl, P.el);
   }
   const ordemDasAbas = () => [...document.querySelectorAll('#abasLista > [data-aid]')].map(e => abas.get(e.dataset.aid)).filter(A => A && A.ordem.length);
   function vizinha(A, passo) { const l = ordemDasAbas(); const i = l.indexOf(A); return i < 0 ? null : l[i + passo] || null; }
+  telaDeTelefone.addEventListener?.('change', () => todasAsPontes());
   function ponte(A, lado) {
-    const B = vizinha(A, lado === 'depois' ? 1 : -1);
+    const B = noTelefone() ? vizinha(A, lado === 'depois' ? 1 : -1) : null;   // no computador não há o que deslizar: nenhuma cópia de chat
     let el = A.corpoEl.querySelector(':scope > .mv-ponte.' + lado);
     if (!B) { if (el) el.remove(); return null; }
     if (!el) { el = document.createElement('div'); el.className = 'mv-ponte ' + lado; el.setAttribute('aria-hidden', 'true'); }
@@ -378,7 +420,7 @@
   function copiarChat(el, P) {
     const c = P.el.cloneNode(true);
     c.removeAttribute('data-id');
-    c.classList.remove('foco', 'espelho');
+    c.classList.remove('foco', 'focus', 'espelho');   // o chat em foco é um só, nunca a cópia
     c.querySelectorAll('.p-modal, .p-visor, .mv-subindo').forEach(x => x.remove());
     c.querySelectorAll('[id]').forEach(x => x.removeAttribute('id'));
     const chat = c.querySelector('.pane-chat');
@@ -460,11 +502,13 @@
   pontos.className = 'mv-pontos escondido';
   document.body.appendChild(pontos);
   let pintarPend = 0;
+  // com um arquivo, o Leitor, um menu ou a mini página por cima, as bolinhas não aparecem
+  const POR_CIMA = ':is(#telaAtalhos,#novaAba,#qdPainel,#agPainel,.modal.global,.espaco:not(.oculta) .pane :is(.p-modal,.p-visor,.p-leitor)):not(.hidden), .mp-web-grande';
   function pintarPontos() {
     pintarPend = 0;
     const A = abaAtiva;
     const lista = A ? A.ordem.map(id => panes.get(id)).filter(Boolean) : [];
-    if (lista.length < 2 || lista.length > 12) { pontos.classList.add('escondido'); return; }
+    if (!noTelefone() || lista.length < 2 || lista.length > 12 || document.querySelector(POR_CIMA)) { pontos.classList.add('escondido'); return; }
     const c = A.corpoEl.getBoundingClientRect();
     const meio = c.left + c.width / 2;
     let atual = 0, melhor = Infinity;
@@ -472,16 +516,19 @@
     if (pontos.children.length !== lista.length) pontos.replaceChildren(...lista.map(() => document.createElement('i')));
     [...pontos.children].forEach((b, i) => b.classList.toggle('atual', i === atual));
     const cmp = lista[atual].el.querySelector('.pane-cmp');
-    const topo = cmp ? cmp.getBoundingClientRect().top : innerHeight - 90;
+    let topo = cmp ? cmp.getBoundingClientRect().top : innerHeight - 90;
+    // plano, pedido de autorização e aviso moram entre a conversa e a caixa: as bolinhas ficam acima deles
+    for (let e = cmp && cmp.previousElementSibling; e && !e.classList.contains('pane-chat'); e = e.previousElementSibling) { const r = e.getBoundingClientRect(); if (r.height > 4) topo = Math.min(topo, r.top); }
     pontos.style.bottom = Math.max(0, Math.round(innerHeight - topo + 6)) + 'px';
     pontos.classList.remove('escondido');
   }
   const agendarPontos = () => { if (!pintarPend) pintarPend = requestAnimationFrame(pintarPontos); };
   document.addEventListener('scroll', agendarPontos, true);
+  document.addEventListener('click', () => setTimeout(agendarPontos, 60), true);   // o toque pode ter aberto ou fechado algo
   window.addEventListener('resize', agendarPontos);
   if (window.visualViewport) window.visualViewport.addEventListener('resize', agendarPontos);
   setInterval(agendarPontos, 700);   // aba trocada, chat aberto/fechado, caixa que cresceu
 
-  window.MV = { seguirFim, abrirFolha, irPara, centralizar };
+  window.MV = { seguirFim, rolando: (chat) => !!alvos.get(chat), abrirFolha, irPara, centralizar };
   if (window.__cockpitPronto) iniciar(); else window.addEventListener('cockpit:pronto', iniciar, { once: true });
 })();

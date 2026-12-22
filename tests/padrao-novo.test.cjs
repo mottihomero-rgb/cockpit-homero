@@ -15,7 +15,7 @@ function trecho(inicio, fim) {
   assert.ok(i >= 0 && f > i, 'trecho não encontrado: ' + inicio);
   return src.slice(i, f + fim.length);
 }
-const ctx = {};
+const ctx = { EQUIPE: false };
 vm.runInNewContext(trecho('const EF_NOVO', "PADRAO_NOVO[eng].effort) || EF_NOVO;")
   + '\n' + trecho('let MODELOS_CLAUDE = [', '\n];')
   + '\nlet MODELOS_CODEX = null;'
@@ -27,12 +27,12 @@ test('Codex nasce no Sol 6, no Alto', () => {
   assert.equal(esforcoNovo('codex'), 'high');
 });
 
-// 11/11/2026 (pedido dele): conversa nova do Claude nasce no Opus 5.5 com 1M de memória
-test('Claude nasce no Opus 5.5 (1M), no Alto, e o modelo existe na lista', () => {
-  assert.equal(modeloNovo('claude'), 'claude-opus-5-5[1m]');
+// 21/12/2026: conversa nova do Claude nasce no Opus 5.6 com 1M de memória (era o 5.5 desde 11/11)
+test('Claude nasce no Opus 5.6 (1M), no Alto, e o modelo existe na lista', () => {
+  assert.equal(modeloNovo('claude'), 'claude-opus-5-6[1m]');
   assert.equal(esforcoNovo('claude'), 'high');
   const m = MODELOS_CLAUDE.find((x) => x.id === PADRAO_NOVO.claude.model);
-  assert.ok(m, 'Opus 5.5 (1M) sumiu da lista do Claude');
+  assert.ok(m, 'Opus 5.6 (1M) sumiu da lista do Claude');
   assert.ok(m.efforts.includes('high'));
 });
 

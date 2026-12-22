@@ -140,12 +140,18 @@ test('ir até um chat é instantâneo: nenhum caminho de troca de chat chama pis
     var piscou = 0, focou = null, panes = new Map();
     function piscar() { piscou++; }
     function setFocus(P) { focou = P; }
-    function $() { return { focus() {} }; }
+    var fechados = [];
+    function abaDe(P) { return P.aba; }
+    function fecharVisor(P) { P.el.visor = false; fechados.push(P.id); }
+    function $(sel, el) { return sel === '.p-input' ? { focus() {} } : (el.visor ? {} : null); }
     ${pegar('irAoChat')}
-    this.irAoChat = irAoChat; this.panes = panes; this.quantasPiscadas = () => piscou; this.quemFocou = () => focou;`, ctx);
-  const P = { id: 'x', el: {} };
+    this.irAoChat = irAoChat; this.panes = panes; this.quantasPiscadas = () => piscou; this.quemFocou = () => focou; this.fechados = fechados;`, ctx);
+  const P = { id: 'x', el: {}, aba: 1 };
   ctx.panes.set('x', P);
+  ctx.panes.set('vizinho', { id: 'vizinho', el: { visor: true }, aba: 1 });
+  ctx.panes.set('longe', { id: 'longe', el: { visor: true }, aba: 2 });
   ctx.irAoChat(P);
+  assert.equal(ctx.fechados.join(), 'vizinho', 'o arquivo aberto por cima desta aba fecha; o de outra aba fica');
   assert.equal(ctx.quemFocou(), P, 'ir até o chat continua pondo o foco nele');
   assert.equal(ctx.quantasPiscadas(), 0, 'a torre e o "Ir" da faixa voltaram a piscar o painel');
 

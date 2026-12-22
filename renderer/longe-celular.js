@@ -1,5 +1,5 @@
 /* ================= aprovar de longe, no celular (leva 10, bloco D — 14/10/2026) =================
-   O aviso do iMessage/Telegram traz um link https://<mac>.ts.net/#chat=<id>&pedido=<chave>.
+   O aviso do iMessage/Telegram traz um link https://<endereço do Mac>/#chat=<id>&pedido=<chave>.
    Aberto no iPhone (com a senha e a sessão de sempre), esta folha:
      1. lê o link (o #trecho; se a senha pediu login no meio, a página de senha guardou o trecho);
      2. pergunta ao Mac o que aquele chat espera (longe:ver, só leitura);
@@ -110,7 +110,7 @@
     }
     if (r && r.resolvido) { pintarFim(ultimo, 'Já resolvido', 'Esse pedido já foi respondido.'); return; }
     c.querySelectorAll('button').forEach((b) => { b.disabled = false; });
-    recado(c, 'Não deu: ' + ((r && r.error) || 'o Mac não respondeu') + '.', true);
+    recado(c, 'Não deu: ' + String((r && r.error) || 'o Mac não respondeu').replace(/[.\s]+$/, '') + '.', true);
   }
 
   function pintarPedido(r, e) {

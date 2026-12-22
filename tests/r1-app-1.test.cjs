@@ -118,7 +118,7 @@ test('R1-018: ramificarDaqui chama savePanes com o cwd do chat de origem', () =>
   const Q = { el: { focus() {} }, cwd: null };
   const c = baseContext({
     novoChatNaAba: () => Q,
-    pintarPasta: () => {}, pintarNome: () => {}, avisoTemp: () => {}, nomePasta: () => '',
+    pintarPasta: () => {}, pintarNome: () => {}, faixaDeRamo: () => {}, nomePasta: () => '',
     $: () => ({ focus() {} }),
     savePanes: () => { savou++; },
   });

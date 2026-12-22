@@ -9,7 +9,7 @@
    Este arquivo carrega ANTES do app.js. Por isso ele nao usa nada de la:
    nem ico(), nem panes, nem focusPane. So DOM, canvas 2D e window.api.
    As duas unicas portas para o chat sao os ganchos window.abrirQuadroAnexar e
-   window.abrirQuadroTexto, que o app.js publica.
+   window.abrirQuadroResumo, que o app.js publica.
    ========================================================================== */
 (function () {
   'use strict';
@@ -1823,7 +1823,9 @@
     try {
       const r = await window.api.quadroSalvar({ png, cena: limparCena(Q.cena) });
       if (!r || r.error) return toast('Não deu para salvar: ' + ((r && r.error) || 'erro'));
-      if (window.SEM_ELECTRON) toast('Salvo no Mac: ' + r.png);
+      // no time o desenho desce para o computador de quem está no navegador (baixarArquivo, app.js)
+      if (document.documentElement.classList.contains('ck-equipe')) { toast('PNG salvo.'); if (typeof baixarArquivo === 'function') baixarArquivo(r.png); }
+      else if (window.SEM_ELECTRON) toast('Salvo no Mac: ' + r.png);
       else { toast('PNG salvo.'); if (temApi('openPath')) window.api.openPath(r.png); }
     } catch (e) { toast('Não deu para salvar: ' + (e.message || e)); }
   }
@@ -1863,22 +1865,18 @@
     try {
       const png = gerarPNG();
       const cena = limparCena(Q.cena);
-      const r = await window.api.quadroSalvar({ png, cena });
+      const d = descrever(cena);
+      // o desenho em texto (e mermaid) vai num arquivo anexado junto da imagem: nada entra na caixa de escrever
+      const r = await window.api.quadroSalvar({ png, cena, notas: montarTextoDoEnvio(d) });
       if (!r || r.error || !r.png) throw new Error((r && r.error) || 'não deu para salvar o desenho');
       if (!destinoAtual()) return;
       if (JSON.stringify(limparCena(Q.cena)) !== JSON.stringify(cena)) return toast('O desenho mudou enquanto eu salvava. Toque em mandar novamente.');
-      const d = descrever(cena);
-      let txt = montarTextoDoEnvio(d);
-      if (typeof window.abrirQuadroAnexar === 'function') {
-        // await obrigatorio: anexar() e async e a barra de anexos so pinta depois
-        await window.abrirQuadroAnexar(P, r.png);
-      } else {
-        txt = 'Desenhei um fluxograma. Abra a imagem antes de responder: ' + r.png + '\n\n' + txt;
-      }
+      // await obrigatorio: anexar() e async e a barra de anexos so pinta depois
+      for (const arquivo of [r.png, r.notas]) if (arquivo) await window.abrirQuadroAnexar(P, arquivo);
       if (!destinoAtual()) return;
       if (JSON.stringify(limparCena(Q.cena)) !== JSON.stringify(cena)) return toast('O desenho mudou enquanto eu anexava. Toque em mandar novamente.');
-      // o resumo vai junto para a aba nao nascer chamada "Desenhei um fluxograma no quadro…"
-      if (typeof window.abrirQuadroTexto === 'function') window.abrirQuadroTexto(P, txt, d.resumo);
+      // o resumo vai junto para a aba nao nascer com o nome do arquivo
+      if (typeof window.abrirQuadroResumo === 'function') window.abrirQuadroResumo(P, d.resumo);
       Q.enviado = true;
       Q.rascunho.enviadoEm = Date.now();
       const salvo = await gravarRascunho();
@@ -2250,6 +2248,8 @@
     if (jaAberto) { agendar(); return !bloqueado; }
 
     el.classList.remove('hidden');
+    const com = document.activeElement;   // letra solta aqui é atalho do quadro: não pode cair na caixa do chat de trás
+    if (com && com !== document.body && !el.contains(com)) com.blur();
     Q.aberto = true;
     const abertura = ++Q.abertura;
     document.addEventListener('keydown', aoTeclar, true);

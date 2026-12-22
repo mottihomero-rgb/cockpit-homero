@@ -241,6 +241,9 @@ function leitorTituloDaResposta(msg) {
   return 'Resposta';
 }
 
+/* o celular espelho abre o Leitor nele mesmo, mas so tem o desenho: o texto original vai daqui */
+function leitorParaCelular(msg) { return { md: textoDaResposta(msg), titulo: leitorTituloDaResposta(msg) }; }
+
 /* ---------------- as portas ---------------- */
 // na barrinha da resposta (botoesDeCopia, só a primeira fala dela)
 function botaoLeitor(msg) {
@@ -253,6 +256,7 @@ function botaoLeitor(msg) {
   bt.title = 'Ler em tela cheia';
   bt.setAttribute('aria-label', 'Ler em tela cheia');
   bt.addEventListener('click', (e) => { e.stopPropagation(); abrirLeitorDaResposta(msg); });
+  bt.paraCelular = () => leitorParaCelular(msg);
   barraDeAcoes(msg).appendChild(bt);
   return bt;
 }
@@ -285,6 +289,7 @@ function leitorAoFimDoTurno(P) {
       c.innerHTML = '<span class="ltc-ic" aria-hidden="true">' + ico('doc-text') + '</span><span class="ltc-txt"><span class="ltc-nome">Documento</span>'
         + '<span class="ltc-meta"></span></span><button type="button" class="ltc-ler">' + ico('fit') + '<span>Ler em tela cheia</span></button>';
       $('.ltc-ler', c).addEventListener('click', (e) => { e.stopPropagation(); abrirLeitorDaResposta(el); });
+      $('.ltc-ler', c).paraCelular = () => leitorParaCelular(el);
       el._ltCartao = c;
     }
     $('.ltc-meta', c).textContent = ' · ' + leitorTempoTxt(leitorMinutos(md));
@@ -325,6 +330,7 @@ function leitorLinksMd(P, el) {
     const caminho = typeof caminhoDoPainel === 'function' ? caminhoDoPainel(P, bruto) : bruto;
     const b = document.createElement('button');
     b.type = 'button'; b.className = 'lt-ler-md';
+    b.dataset.ler = caminho;
     b.title = 'Ler em tela cheia'; b.setAttribute('aria-label', 'Ler ' + bruto.split(typeof SEP_LOCAL !== 'undefined' ? SEP_LOCAL : '/').pop() + ' em tela cheia');
     b.innerHTML = ico('fit');
     b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); abrirLeitorDeArquivo(P, caminho); });

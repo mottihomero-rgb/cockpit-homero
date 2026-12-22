@@ -15,6 +15,7 @@
    Nada aqui fala com tela, motor ou rede: so' texto, relogio e dois arquivos. */
 const fs = require('fs');
 const path = require('path');
+const { mascarar, girar } = require('./registro.js');
 
 /* ---------- limite de uso ---------- */
 /* "rate limit" (sobrecarga de alguns segundos) NAO entra: aquilo passa sozinho e a queda tem
@@ -158,9 +159,10 @@ function criarRegistro(pastaDados) {
       fs.mkdirSync(dir, { recursive: true });
       const arq = path.join(dir, 'motores.log');
       // passou de 1 MB: vira .1 (o .1 anterior sai) e comeca um novo
-      try { if (fs.statSync(arq).size > TETO_LOG) fs.renameSync(arq, arq + '.1'); } catch {}
+      girar(arq, TETO_LOG);
       const linha = { hora: new Date().toISOString(), ...info };
-      if (linha.cauda) linha.cauda = String(linha.cauda).slice(-2000);
+      // 22/12: o rabo do stderr pode trazer chave ou senha
+      if (linha.cauda) linha.cauda = mascarar(String(linha.cauda).slice(-8000)).slice(-2000);
       fs.appendFileSync(arq, JSON.stringify(linha) + '\n');
       return arq;
     } catch { return null; }

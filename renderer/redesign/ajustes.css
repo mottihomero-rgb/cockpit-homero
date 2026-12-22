@@ -29,7 +29,7 @@
   & :is(.aj-seg-linha input[type="text"],.aj-campo){height:28px;box-sizing:border-box;border:0;border-radius:var(--r-mini);
     background:var(--fill-2);color:var(--label-1);font:400 12px/16px var(--font-sans);outline:none}
   & .aj-campo:focus{box-shadow:var(--anel-foco)}
-  & ::placeholder{color:var(--label-3)}
+  & ::placeholder{color:var(--label-dica)}
 
   /* controle embaixo do título, na largura toda */
   & .aj.aj-pilha,& .aj:has(> #btnDefCwd),& .aj:has(> #btnInboxAbrir){
@@ -44,6 +44,12 @@
   & .aj-conta .ajc-txt{display:contents}
   & .aj-conta .ajc-n{grid-column:2;grid-row:1;font:600 12px/24px var(--font-sans)}
   & .aj-conta .ajc-bt{grid-column:3;grid-row:1}
+  /* estado de cada conta do Claude: em uso, suspensa (linha apagada) e entrar de novo */
+  & .aj-conta .ajc-est{grid-column:3;grid-row:1;justify-self:end;font:600 12px/24px var(--font-sans)}
+  & .aj-conta .ajc-est.ok{color:var(--status-ok)}
+  & .aj-conta .ajc-est.ruim{color:var(--status-error)}
+  & .aj-conta .ajc-bt.atencao{color:var(--status-wait-text)}
+  & .aj-conta.conta-suspensa :is(.ajc-logo,.ajc-n,.ajc-e){opacity:.5}
   & .aj-conta :is(.ajc-e,.ajc-u){grid-column:2/4;font:400 11px/15px var(--font-sans);color:var(--label-2)}
   & .aj-conta .ajc-e{grid-row:2;white-space:normal;overflow-wrap:anywhere}
   & .aj-conta .ajc-u{grid-row:3;white-space:normal;font-variant-numeric:tabular-nums}

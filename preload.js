@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('api', {
   getConfig: () => ipcRenderer.invoke('config:get'),
@@ -35,6 +35,7 @@ contextBridge.exposeInMainWorld('api', {
   catalogoEstado: () => ipcRenderer.invoke('catalogo:estado'),
   catalogoVisto: (ids) => ipcRenderer.invoke('catalogo:visto', ids),
   onCatalogoAtualizado: (cb) => ipcRenderer.on('catalogo:atualizado', (_e, estado) => cb(estado)),
+  onSessaoRenomeada: (cb) => ipcRenderer.on('sessao:renomeada', (_e, d) => cb(d)),
   codexApiStatus: () => ipcRenderer.invoke('codex:api-status'),
   codexApiKey: (chave) => ipcRenderer.invoke('codex:api-key:set', chave),
   codexApiTest: () => ipcRenderer.invoke('codex:api-test'),
@@ -62,6 +63,8 @@ contextBridge.exposeInMainWorld('api', {
   pickPhoto: () => ipcRenderer.invoke('user:pickPhoto'),
   anexoLer: (f) => ipcRenderer.invoke('anexo:ler', f),
   colados: () => ipcRenderer.invoke('clipboard:anexos'),
+  // o Electron novo tirou o File.path; o caminho do arquivo arrastado ou colado vem por aqui
+  caminhoDoArquivo: (f) => { try { return webUtils.getPathForFile(f) || ''; } catch { return ''; } },
   // imagem que a tela gerou (foto da webcam) vira arquivo em colados/
   imagemSalvar: (o) => ipcRenderer.invoke('imagem:salvar', o),
   // o texto que está DENTRO de uma imagem (OCR local, pela Vision da Apple)
@@ -76,6 +79,8 @@ contextBridge.exposeInMainWorld('api', {
   janelaNova: (o) => ipcRenderer.invoke('janela:nova', o),
   janelaInicial: () => ipcRenderer.invoke('janela:inicial'),
   janelaFecharAgora: () => ipcRenderer.invoke('janela:fecharAgora'),
+  // "Tela cheia" de uma peça aberta no visor: a janela entra e sai junto
+  telaCheia: (sim) => ipcRenderer.invoke('janela:telaCheia', sim),
   onJanelaEncerrar: (cb) => ipcRenderer.on('janela:encerrar', () => cb()),
   // uso do computador (CPU, memoria, disco) para os aneis do topo
   sistemaUso: () => ipcRenderer.invoke('sistema:uso'),
@@ -106,6 +111,7 @@ contextBridge.exposeInMainWorld('api', {
   auth: (o) => ipcRenderer.invoke('auth:acao', o),
   webEstado: () => ipcRenderer.invoke('web:estado'),
   webLigar: (v) => ipcRenderer.invoke('web:ligar', v),
+  webDesconectar: () => ipcRenderer.invoke('web:desconectar'),
   contaLer: (e) => ipcRenderer.invoke('conta:ler', e),
   // IAs de chave (DeepSeek, MiMo, Muse Spark): colar a chave confere e guarda; remover apaga
   geminiModelos: () => ipcRenderer.invoke('gemini:modelos'),

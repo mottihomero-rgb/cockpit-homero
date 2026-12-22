@@ -63,7 +63,7 @@
   const motivoDaTrava = (p) => (ehTrava(p) ? linhaCurta(p.reason || p.motivo || '', 120) : '');
 
   /* ---------- 2. o link direto ----------
-     https://<mac>.ts.net/#chat=<id do chat no Mac>&pedido=<chave do pedido>. Vai no #trecho: o
+     https://<endereço do Mac>/#chat=<id do chat no Mac>&pedido=<chave do pedido>. Vai no #trecho: o
      trecho nunca sai do celular (nem para o servidor nem para log de rede), e a página que abre
      é a de sempre, com a senha e a sessão de sempre. Sem endereço http(s) do celular, sem link. */
   const RE_ID = /^[A-Za-z0-9_-]{1,80}$/;

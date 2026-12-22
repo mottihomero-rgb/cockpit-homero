@@ -12,6 +12,8 @@ const TIPOS = { '.pdf': 'application/pdf', '.docx': 'application/vnd.openxmlform
   '.ttf': 'font/ttf', '.otf': 'font/otf' };
 const MAX_DOCUMENTO = 200 * 1024 * 1024;
 const MAX_HTML = 8 * 1024 * 1024;
+// o motivo aparece na tela: em português quando o arquivo mudou de lugar
+const motivo = (e) => e && e.code === 'ENOENT' ? 'O arquivo não está mais nessa pasta.' : e.message;
 const hashArquivo = async (file) => {
   const h = crypto.createHash('sha256');
   for await (const pedaco of fs.createReadStream(file)) h.update(pedaco);
@@ -42,7 +44,7 @@ function criar({ converterWord = converterDoc, agora = Date.now } = {}) {
       return { path: file, nome: path.basename(file), ext, bytes: st.size, hash, ticket,
         tipo: ext === 'pdf' ? 'pdf' : ext === 'docx' ? 'docx' : 'html', html,
         url: pathToFileURL(real).href, baseUrl: pathToFileURL(path.dirname(real) + path.sep).href };
-    } catch (e) { return { erro: e.message }; }
+    } catch (e) { return { erro: motivo(e) }; }
   }
   function conteudo({ ticket, recurso = 'arquivo' } = {}) {
     try {
@@ -94,4 +96,4 @@ function responderArquivo(req, res, item) {
   res.on('close', () => stream.destroy());
   stream.pipe(res);
 }
-module.exports = { criar, responderArquivo, hashArquivo };
+module.exports = { criar, responderArquivo, hashArquivo, motivo };

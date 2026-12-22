@@ -27,6 +27,7 @@
     if (!chat) return lista;
     for (let n = chat.nextElementSibling; n && !n.classList.contains('pane-cmp'); n = n.nextElementSibling) {
       if (soEspelho && n.dataset.esp !== '1') continue;
+      if (n.classList.contains('p-fim-base')) continue;   // o botão "ir para o fim" é desta tela, não se espelha
       lista.push(n);
     }
     return lista;
@@ -54,7 +55,9 @@
       return k;
     }
     function reescreverSrc(html) {
-      // foto do disco do Mac nao abre no celular: passa pela rota do servidor (so imagem e video)
+      // foto do disco do Mac nao abre no celular: passa pela rota do servidor (so imagem, video, audio e PDF)
+      // o player usa cockpit-midia://, que so existe no Mac: vai o mesmo arquivo, sem a chave do Mac
+      html = html.replace(/(\s(?:src|poster)=")cockpit-midia:\/\/arquivo\/[^"\/]+\/([^"]+)"/g, (m, a, cam) => a + '/espelho-arquivo?c=' + cam + '"');
       return html.replace(/(\s(?:src|poster)=")(file:\/\/[^"]+|\/(?:Users|private|tmp|var|Volumes)\/[^"]+)"/g, (m, a, v) => {
         let cam = v;
         if (cam.startsWith('file://')) { try { cam = decodeURI(cam.slice(7)); } catch { cam = cam.slice(7); } }
@@ -62,11 +65,13 @@
         return a + '/espelho-arquivo?c=' + encodeURIComponent(cam) + '"';
       });
     }
+    let inerte = null;   // copia num documento parado: nao carrega foto nem video de novo
     function serializar(el) {
       let alvo = el;
-      if (el.matches('input,textarea,select') || el.querySelector('input,textarea,select')) {
-        alvo = el.cloneNode(true);
-        const sel = 'input,textarea,select';
+      const sel = 'input,textarea,select';
+      if (el.matches(sel) || el.querySelector(sel + ',canvas,.vb-desenho,img[data-arquivo]')) {
+        inerte = inerte || document.implementation.createHTMLDocument('');
+        alvo = inerte.importNode(el, true);
         const orig = [el, ...el.querySelectorAll(sel)].filter(x => x.matches(sel));
         const copia = [alvo, ...alvo.querySelectorAll(sel)].filter(x => x.matches(sel));
         orig.forEach((o, i) => {
@@ -76,8 +81,31 @@
           else if (o.type === 'checkbox' || o.type === 'radio') d.toggleAttribute('checked', o.checked);
           else d.setAttribute('value', o.value);
         });
+        fotografar(el, alvo);
       }
       return reescreverSrc(alvo.outerHTML);
+    }
+
+    function fotografar(el, copia) {
+      // o desenho sai com as cores do tema do Mac: vai dito qual é, para o celular em outro tema acertar (celular.css)
+      const escuro = /^dark/.test(document.documentElement.getAttribute('data-theme') || '') ? '1' : '0';
+      for (const d of copia.querySelectorAll('.vb-desenho')) d.dataset.escuro = escuro;
+      // grafico e desenho num canvas, que nao viaja no HTML: vai a foto dele
+      const originais = [...el.querySelectorAll('canvas')];
+      [...copia.querySelectorAll('canvas')].forEach((c, i) => {
+        const url = fotoDoGrafico(originais[i]);
+        if (!url) return;
+        const img = inerte.createElement('img');
+        img.className = 'vb-foto'; img.alt = c.getAttribute('aria-label') || ''; img.src = url;
+        const lugar = c.closest('.vb-desenho'); if (lugar) lugar.removeAttribute('style');   // a altura era a do Mac
+        c.replaceWith(img);
+      });
+      // foto de arquivo vai pelo endereco: inteira dentro do HTML o celular baixava tudo de uma vez
+      for (const img of copia.querySelectorAll('img[data-arquivo]')) {
+        const cam = img.dataset.arquivo;
+        if (!/^data:/.test(img.getAttribute('src') || '') || !/\.(png|jpe?g|gif|webp)$/i.test(cam) || /^vps:/i.test(cam)) continue;
+        img.setAttribute('src', '/espelho-arquivo?c=' + encodeURIComponent(cam) + '&v=' + (img.dataset.v || ''));
+      }
     }
 
     function acompanhar(P) {
@@ -135,6 +163,8 @@
         let espera = false; try { espera = estadoDoPainel(P).cls === 'espera'; } catch {}
         ps[P.id] = {
           engine: P.engine, model: P.model, effort: P.effort, mode: P.mode, cwd: P.cwd,
+          envio: P.envio, plano: P.collaborationMode || 'default', velocidade: P.serviceTier || '', memoria: !!P.experimentalContext,
+          agentes: !!agTrabalhando(P),
           titulo: (qs('.pn-txt', P.el) || {}).textContent || P.titulo || '',
           sessao: P.sessaoId || P.resumeId || '', dot: P.dotEstado || 'off', busy: !!P.busy, espera,
           dotCls: pt ? pt.className : '', stop: !!(stop && !stop.classList.contains('hidden')),
@@ -197,6 +227,49 @@
       return { ok: true };
     }
 
+    /* Pedido do celular NUNCA abre caixa no Mac: confirm/alert param a tela inteira (e o espelho) até
+       alguém clicar lá. A pergunta volta para o celular; no sim, o pedido vem de novo com confirmado.
+       A troca dura só o começo da função, que é onde trocarMotor, escolherModo e cia. perguntam. */
+    function semCaixa(c, fazer) {
+      const antes = { confirm: window.confirm, alert: window.alert, prompt: window.prompt };
+      let pergunta = '', erro = '', feito;
+      window.confirm = (t) => { if (c.confirmado === true) return true; pergunta = String(t); return false; };
+      window.alert = (t) => { erro = String(t); };
+      window.prompt = () => null;
+      try { feito = fazer(); } finally { Object.assign(window, antes); }
+      return Promise.resolve(feito).then(() => pergunta ? { precisaConfirmar: pergunta } : erro ? { error: erro } : { ok: true });
+    }
+    // escolha que ele fez no celular agora: vale aqui pelas mesmas funções dos botões do Mac
+    function ajustar(P, c) {
+      const v = c.valor, ja = { ok: true };
+      if (c.campo === 'modo') {
+        const mo = (MODOS[P.engine] || []).find(m => m.id === v);
+        if (!mo) return { error: 'Essa permissão não existe no Mac.' };
+        return mo.id === modoDe(P).id ? ja : semCaixa(c, () => escolherModo(P, mo));
+      }
+      if (c.campo === 'modelo') {
+        const mo = modelosDe(P).find(m => m.id === v);
+        if (!mo) return { error: 'Esse modelo não está disponível no Mac.' };
+        return mo.id === P.model ? ja : semCaixa(c, () => escolherModelo(P, mo));
+      }
+      if (c.campo === 'forca') {
+        if (!esforcosDe(P).some(e => e.id === v)) return { error: 'Essa força não existe no modelo do Mac.' };
+        return v === P.effort ? ja : semCaixa(c, () => trocarEsforco(P, v));
+      }
+      if (c.campo === 'envio') {
+        const b = qs('.p-modoenvio', P.el);
+        if (b && (v === 'entra' || v === 'fila') && P.envio !== v) b.click();
+        return ja;
+      }
+      if (c.campo === 'codex') {
+        if (P.engine !== 'codex') return { error: 'Este chat não é do Codex no Mac.' };
+        const muda = {};
+        for (const k of ['collaborationMode', 'serviceTier', 'experimentalContext']) if (v && k in v) muda[k] = v[k];
+        return semCaixa(c, () => mudarEscolhasCodex(P, muda));
+      }
+      if (c.campo === 'resumir') { compactarConversa(P); return ja; }   // o aviso dele aparece no chat, que o celular espelha
+      return { error: 'Pedido desconhecido.' };
+    }
     async function executar(c) {
       const P = c.paneId ? panes.get(c.paneId) : null;
       const semChat = { error: 'Este chat não está mais aberto no Mac.' };
@@ -204,6 +277,9 @@
         case 'ligar': ligar(); return { ok: true };
         case 'desligar': desligar(); return { ok: true };
         case 'enviar': return P ? enviarNoPainel(P, c.texto, c.anexos) : semChat;
+        // o cartão de erro de conta tocado no celular: quem tem as contas é o Mac
+        case 'contas': { const e = await api.contasClaudeEstado(false); return { ok: true, contas: ((e && e.contas) || []).map(x => ({ id: x.id, email: x.email, ativa: x.ativa, estado: x.estado })) }; }
+        case 'usarConta': return (await api.contasClaudeUsar(String(c.conta || ''))) || { ok: true };
         case 'rascunho': {
           if (!P) return semChat;
           const inp = qs('.p-input', P.el);
@@ -211,14 +287,23 @@
           return { ok: true };
         }
         case 'clique': {
-          const el = P && acharAlvo(P, c.zona, c.ek, c.caminho);
+          let el = P && acharAlvo(P, c.zona, c.ek, c.caminho);
+          while (el && !el.click) el = el.parentElement;   // alvo dentro de um desenho (SVG): vale quem esta em volta
           if (!el) return { error: 'Isto mudou no Mac antes do toque chegar. Tente de novo.' };
-          for (const t of ['pointerdown', 'mousedown', 'pointerup', 'mouseup']) {
-            const Ev = t.startsWith('pointer') && window.PointerEvent ? PointerEvent : MouseEvent;
-            el.dispatchEvent(new Ev(t, { bubbles: true, cancelable: true, view: window, button: 0 }));
-          }
-          el.click();
-          return { ok: true };
+          P.respostaDoBotao = null;   // botão que ainda pergunta depois de esperar deixa aqui a promessa dele
+          return semCaixa(c, () => {
+            for (const t of ['pointerdown', 'mousedown', 'pointerup', 'mouseup']) {
+              const Ev = t.startsWith('pointer') && window.PointerEvent ? PointerEvent : MouseEvent;
+              el.dispatchEvent(new Ev(t, { bubbles: true, cancelable: true, view: window, button: 0 }));
+            }
+            el.click();
+            return P.respostaDoBotao;
+          });
+        }
+        case 'pegar': {   // o celular abre nele mesmo e pede so o que o desenho nao leva (nada abre aqui)
+          const el = P && acharAlvo(P, c.zona, c.ek, c.caminho);
+          if (!el || !el.paraCelular) return { error: 'Isto mudou no Mac antes do toque chegar. Tente de novo.' };
+          return { ok: true, dados: await el.paraCelular(c.acao) };
         }
         case 'valor': {
           const el = P && acharAlvo(P, c.zona, c.ek, c.caminho);
@@ -230,15 +315,16 @@
         case 'tecla': {
           const el = P && acharAlvo(P, c.zona, c.ek, c.caminho);
           if (!el) return { error: 'O campo mudou no Mac.' };
-          el.dispatchEvent(new KeyboardEvent('keydown', { key: c.key || 'Enter', bubbles: true, cancelable: true }));
-          return { ok: true };
+          return semCaixa(c, () => { el.dispatchEvent(new KeyboardEvent('keydown', { key: c.key || 'Enter', bubbles: true, cancelable: true })); });
         }
         case 'parar': { if (!P) return semChat; const b = qs('.p-stop', P.el); if (b) b.click(); return { ok: true }; }
         case 'fechar': if (!P) return { ok: true }; await closePane(P.id, true); return { ok: true };
-        case 'motor': if (!P) return semChat; await trocarMotor(P, c.motor); return { ok: true };
+        case 'motor': if (!P) return semChat; return semCaixa(c, () => trocarMotor(P, c.motor));
+        case 'ajuste': return P ? ajustar(P, c) : semChat;
         case 'novoChat': {
           const A = abaDoCaminho(c.cwd || HOME, true);
-          const Q = newPane({ engine: c.engine, cwd: c.cwd || A.cwd, aba: A, model: c.model, effort: c.effort, mode: c.mode });
+          const Q = newPane({ engine: c.engine, cwd: c.cwd || A.cwd, aba: A, model: c.model, effort: c.effort, mode: c.mode, collaborationMode: c.collaborationMode });
+          if (c.envio === 'entra' || c.envio === 'fila') { Q.envio = c.envio; Q.pintarEnvio(); }
           if (c.texto || (c.anexos || []).length) await enviarNoPainel(Q, c.texto, c.anexos);
           return { ok: true, paneId: Q.id };
         }
@@ -278,9 +364,32 @@
     let escondidoDesde = 0, focoPendente = '', locaisPorTrocar = new Map();
     let criando = false, ultimaMeta = null;
     const ultimoRascunhoMac = new Map(), digitouEm = new Map();
-    const cmd = (o) => api.espelhoCmd(o).catch(e => ({ error: (e && e.message) || 'O Mac não respondeu.' }));
+    const esperando = new Set();   // 22/12: envios sem resposta: { P, texto, anexos, bolha }
+    // parar, fechar e trocar de motor nao tem quem olhe a resposta: se o cano cair, ele precisa saber
+    const cmd = (o, vez) => api.espelhoCmd(o, vez).catch(e => {
+      const erro = (e && e.message) || 'O Mac não respondeu.';
+      const P = o && ['parar', 'fechar', 'motor'].includes(o.tipo) && mapa.get(o.paneId);
+      if (P) { try { avisoTemp(P, erro, true); } catch {} }
+      return { error: erro, incerto: !!(e && e.incerto) };
+    });
     const doMac = (P) => P && P.espelho;
     const painelDoEl = (el) => { const id = el && el.dataset.id; return id ? panes.get(id) : null; };
+
+    // as contas do Claude do Mac, para escolher em qual os próximos chats rodam
+    async function contasNoCelular(P) {
+      const r = await cmd({ tipo: 'contas' });
+      if (!r || r.error || !Array.isArray(r.contas)) { avisoTemp(P, (r && r.error) || 'Não consegui ler as contas.', true); return; }
+      const m = novoMenu(P);
+      m.appendChild(tituloPopup('Conta do Claude'));
+      for (const c of r.contas) {
+        m.appendChild(elItem({ nome: c.email || 'Conta do Claude', on: c.ativa, tag: c.estado === 'suspensa' ? 'suspensa' : c.estado ? 'entrar no Mac' : '', off: !!c.estado }, async () => {
+          if (c.ativa) return;
+          avisoTemp(P, 'Testando a conta…');   // o Mac só troca se ela responder
+          const x = await cmd({ tipo: 'usarConta', conta: c.id });
+          avisoTemp(P, x && x.error ? x.error : 'Conta trocada' + (c.email ? ' para ' + c.email : ''), !!(x && x.error));
+        }));
+      }
+    }
 
     // ---- receber ----
     async function sincronizar(inicio) {
@@ -313,7 +422,12 @@
       for (const [mid, P] of [...mapa]) {
         if (vivos.has(mid) && panes.get(P.id) === P) continue;
         mapa.delete(mid);
-        if (panes.get(P.id) === P) { try { closePane(P.id, true); } catch {} }
+        if (panes.get(P.id) !== P) continue;
+        // 22/12: tem envio daqui esperando (ou que acabou de voltar para a caixa): o chat fica, solto do Mac
+        if (P._fila?.n || (P._fila?.voltou && (qs('.p-input', P.el)?.value || P.anexos.length))) {
+          P.espelho = null; P._mid = null; P.el.classList.remove('espelho'); continue;
+        }
+        try { closePane(P.id, true); } catch {}
       }
       // 2) abas e chats na mesma ordem do Mac
       criando = true;
@@ -348,9 +462,14 @@
       for (const [mid, P] of mapa) {
         const m = meta.panes[mid]; if (!m) continue;
         if (m.engine && P.engine !== m.engine) { P.engine = m.engine; try { fillModels(P); } catch {} }
-        if (m.model && P.model !== m.model) P.model = m.model;
+        // a escolha feita no Mac aparece aqui: modelo, força, permissão, Entra/Fila e as do Codex
+        if (m.model && P.model !== m.model) { P.model = m.model; try { fillModels(P); } catch {} P.model = m.model; }
         if (m.effort) P.effort = m.effort;
-        try { paintEngine(P); } catch {}
+        if (m.mode) P.mode = m.mode;
+        if (m.envio && P.envio !== m.envio) { P.envio = m.envio; try { P.pintarEnvio(); } catch {} }
+        P.collaborationMode = m.plano || 'default'; P.serviceTier = m.velocidade || ''; P.experimentalContext = !!m.memoria;
+        P.agentesMac = !!m.agentes;
+        try { paintEngine(P); pintarModo(P); } catch {}
         P.sessaoId = m.sessao || null; P.resumeId = m.sessao || null;
         if ((m.titulo || '') !== (P.titulo || '')) { P.titulo = m.titulo || ''; try { pintarNome(P); } catch {} }
         P.busy = !!m.busy; P.dotEstado = m.dot;
@@ -365,6 +484,10 @@
       for (const [mid, local] of [...locaisPorTrocar]) {
         const P = mapa.get(mid); if (!P) continue;
         locaisPorTrocar.delete(mid);
+        if (local?._fila) {   // o que ainda espera resposta muda de chat junto
+          P._fila = local._fila;
+          for (const it of esperando) if (it.P === local) { it.P = P; if (it.bolha) P.chat.appendChild(it.bolha); }
+        }
         if (local && panes.get(local.id) === local) { try { closePane(local.id, true); } catch {} }
         focoPendente = mid;
       }
@@ -375,6 +498,8 @@
         const na = qs('#novaAba');
         if (mapa.size && na) { na.dataset.travada = ''; na.classList.add('hidden'); }
         seguirFocoDoMac();
+        // os chats do Mac ja estao na tela: o mobile.js repoe o anexo guardado e o envio pendente
+        window.dispatchEvent(new CustomEvent('cockpit:espelho-pronto'));
       }
     }
     function focar(P) {
@@ -394,6 +519,8 @@
     const rascunhoEsperando = new Map();
     function aplicarRascunho(mid, P, texto) {
       if (ultimoRascunhoMac.get(mid) === texto) return;
+      // o que ja foi mandado daqui e ainda espera resposta nao volta para a caixa pelo rascunho do Mac
+      for (const it of esperando) if (it.P === P && it.texto === texto) return;
       const inp = qs('.p-input', P.el);
       if (!inp || inp.value === texto) { ultimoRascunhoMac.set(mid, texto); return; }
       // ele esta digitando aqui agora: o Mac so esta ecoando o que veio daqui, nao atropela.
@@ -479,7 +606,7 @@
       const P = mapa.get(z.paneId);
       if (!P || panes.get(P.id) !== P) return true;
       const chat = P.chat;
-      const noFim = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 140;
+      const noFim = P.noFim !== false;   // quem está no fim; subir com o dedo solta (ligarIrAoFim, app.js)
       const atuais = new Map();
       for (const e of raizesDe(P, z.zona, true)) if (e.dataset.ek) atuais.set(e.dataset.ek, e);
       const html = z.html || {};
@@ -499,6 +626,7 @@
       }
       const ficam = new Set(novos);
       for (const e of atuais.values()) if (!ficam.has(e)) e.remove();
+      const chegaram = z.zona === 'chat' ? novos.filter(e => !atuais.has(e.dataset.ek) && e.matches('.msg.user')) : [];
       if (z.zona === 'chat') {
         // o que esta tela escreveu sozinha (aviso de erro do envio) fica embaixo de tudo
         const proprios = [...chat.children].filter(e => !e.dataset.ek && !e.classList.contains('pane-empty'));
@@ -509,6 +637,7 @@
           ref = el.nextSibling;
         }
         for (const e of proprios) chat.appendChild(e);
+        for (const el of chegaram) darLugar(P, el);
         // acompanhar a resposta deslizando (movimento.js); sem ele, pula direto pro fim
         if (noFim) { if (animar && window.MV && window.MV.seguirFim) window.MV.seguirFim(chat); else chat.scrollTop = chat.scrollHeight; }
       } else {
@@ -517,6 +646,8 @@
         // a ordem relativa entre eles
         let ref = cmp;
         for (let i = novos.length - 1; i >= 0; i--) { if (novos[i].nextElementSibling !== ref) P.el.insertBefore(novos[i], ref); ref = novos[i]; }
+        // sem pergunta aberta, a próxima volta a começar com o plano numa linha (mobile.js)
+        if (!novos.some(n => n.classList.contains('pane-perguntas'))) P.el.classList.remove('plano-aqui');
       }
       return !faltou;
     }
@@ -528,42 +659,165 @@
     });
 
     // ---- mandar ----
+    /* 22/12: sem conexao a mensagem sai da caixa e fica na conversa com o relogio, num balao
+       provisorio, ate o do Mac chegar. Varias vao na ordem: cada chat tem a sua fila. */
+    function mostrarEsperando(it) {
+      const P = it.P;
+      if (panes.get(P.id) !== P || (it.bolha && it.bolha.isConnected)) return;
+      if (!it.bolha) {
+        const d = document.createElement('div'); d.className = 'msg user ck-provisorio';
+        d.innerHTML = '<div class="msg-role">Você<span class="msg-hora"></span></div><div class="msg-anx hidden"></div><div class="msg-body"></div>';
+        qs('.msg-hora', d).textContent = horaCurta(Date.now());
+        for (const a of it.anexos) { const cx = qs('.msg-anx', d); cx.classList.remove('hidden'); cx.appendChild(fichaAnexo(a, false, null, P)); }
+        const corpo = qs('.msg-body', d); corpo.textContent = it.texto; corpo.classList.toggle('hidden', !it.texto);
+        window.marcarEsperandoConexao?.(d);
+        it.bolha = d;
+      }
+      const vazio = qs('.pane-empty', P.chat); if (vazio && !vazio.dataset.ek) vazio.remove();
+      P.chat.appendChild(it.bolha);
+      P.chat.scrollTop = P.chat.scrollHeight;
+    }
+    function tirarEsperando(it) { it.bolha?.remove(); it.bolha = null; if (it.entregue) esperando.delete(it); }
+    // chegou o balao de verdade, vindo do Mac: o provisorio sai na hora, sem aparecer dobrado
+    function darLugar(P, el) {
+      const dito = qs('.msg-body', el)?.textContent || '';
+      for (const it of esperando) {
+        if (it.P !== P || !it.bolha) continue;
+        if (it.texto.trim() ? !dito.includes(it.texto.trim()) : !qs('.msg-anx:not(.hidden)', el)) continue;
+        if (P._mvFixa === it.bolha) P._mvFixa = el;
+        tirarEsperando(it);
+        return;
+      }
+    }
+    window.addEventListener('cockpit:cano', () => { for (const it of esperando) if (!it.entregue) mostrarEsperando(it); });
+
     const enviarOriginal = window.send;
     window.send = async function (P, textoProg, opcoes) {
       if (!P || criando) return enviarOriginal.apply(this, arguments);
       const programatico = typeof textoProg === 'string';
       const inp = qs('.p-input', P.el);
       const texto = programatico ? textoProg : (inp ? inp.value : '');
-      const anexos = programatico ? [] : (P.anexos || []).map(a => a && a.path).filter(Boolean);
-      const limpar = () => {
-        if (programatico || !inp) return;
+      const guardados = programatico ? [] : (P.anexos || []).filter(a => a && a.path);
+      const anexos = guardados.map(a => a.path);
+      const temAlgo = !!texto.trim() || !!anexos.length;
+      // chat aberto aqui no celular (ainda sem dono no Mac): o Mac abre um igual e manda
+      if (!doMac(P) && !P._mid && !temAlgo) return enviarOriginal.apply(this, arguments);
+      const retorno = (ok) => (opcoes && opcoes.ajustes ? { ok } : undefined);
+      const fila = P._fila || (P._fila = { n: 0, ultima: Promise.resolve(true), voltou: '' });
+      const item = { P, texto, anexos: guardados, bolha: null };
+      const pendente = temAlgo && !programatico ? window.Pendentes?.anotar(P, texto, guardados) : null;
+      if (!programatico && inp) {
         inp.value = ''; inp.style.height = 'auto';
         P.anexos = []; try { pintarAnexos(P); } catch {}
         if (doMac(P)) { ultimoRascunhoMac.set(P.espelho, ''); digitouEm.set(P.espelho, 0); }
         window.dispatchEvent(new CustomEvent('cockpit:salvar-rascunhos'));
-      };
-      const devolver = (r) => {
-        if (!programatico && inp && !inp.value) inp.value = texto;
-        try { avisoTemp(P, 'Não consegui mandar para o Mac: ' + ((r && r.error) || 'sem resposta'), true); } catch {}
-      };
-      const retorno = (ok) => (opcoes && opcoes.ajustes ? { ok } : undefined);
-      if (doMac(P)) {
-        limpar();
-        const r = await cmd({ tipo: 'enviar', paneId: P.espelho, texto, anexos });
-        if (!r || r.error) { devolver(r); return retorno(false); }
-        return retorno(true);
       }
-      // chat aberto aqui no celular (ainda sem dono no Mac): o Mac abre um igual e manda
-      if (!texto.trim() && !anexos.length) return enviarOriginal.apply(this, arguments);
-      const fio = P.sessaoId || P.resumeId;
-      limpar();
-      const r = await cmd(fio
-        ? { tipo: 'abrirSessao', s: { id: fio, engine: P.engine, cwd: P.cwd, file: P.sessaoFile || '' }, texto, anexos }
-        : { tipo: 'novoChat', engine: P.engine, cwd: P.cwd, model: P.model, effort: P.effort, mode: P.mode, texto, anexos });
-      if (!r || r.error || !r.paneId) { devolver(r); return retorno(false); }
-      locaisPorTrocar.set(r.paneId, P);
+      if (temAlgo && !programatico) {
+        esperando.add(item);
+        if (window.CANO && !window.CANO.ligado()) mostrarEsperando(item);
+      }
+      const mandar = async () => {
+        const Q = item.P, mid = Q.espelho || Q._mid;
+        if (mid) return cmd({ tipo: 'enviar', paneId: mid, texto, anexos }, pendente?.vez);
+        const fio = Q.sessaoId || Q.resumeId;
+        const r = await cmd(fio
+          ? { tipo: 'abrirSessao', s: { id: fio, engine: Q.engine, cwd: Q.cwd, file: Q.sessaoFile || '' }, texto, anexos }
+          : { tipo: 'novoChat', engine: Q.engine, cwd: Q.cwd, model: Q.model, effort: Q.effort, mode: Q.mode,
+            collaborationMode: Q.collaborationMode, envio: Q.envioEscolhido ? Q.envio : undefined, texto, anexos }, pendente?.vez);
+        if (!r || r.error) return r;
+        if (!r.paneId) return { error: 'sem resposta' };
+        Q._mid = r.paneId;
+        locaisPorTrocar.set(r.paneId, Q);
+        sincronizar();
+        return r;
+      };
+      // um de cada vez: se o de antes voltou para a caixa, este volta junto, na ordem
+      fila.n++;
+      const vez = fila.ultima.then(async (foi) => (foi ? (await mandar()) || { error: 'sem resposta' } : { error: 'a anterior não foi', junto: true }));
+      fila.ultima = vez.then(r => !r.error);
+      const r = await vez;
+      const Q = item.P;
+      const deuCerto = !r.error;
+      if (deuCerto) {
+        fila.voltou = '';
+        item.entregue = true;
+        // o balao do Mac costuma chegar DEPOIS da resposta: o provisorio espera por ele (e nao para sempre)
+        if (item.bolha) setTimeout(() => tirarEsperando(item), 4000); else esperando.delete(item);
+      } else {
+        tirarEsperando(item); esperando.delete(item);
+        devolver(Q, item, r, programatico);
+      }
+      pendente?.fim();
+      if (!--fila.n) fila.ultima = Promise.resolve(true);
+      return retorno(deuCerto);
+    };
+    // nao foi: texto e foto voltam para a caixa, na ordem em que ele mandou, antes do que escreveu depois
+    function devolver(P, item, r, programatico) {
+      const campo = qs('.p-input', P.el);
+      if (!programatico && campo) {
+        const fila = P._fila;
+        const antes = fila.voltou && campo.value.startsWith(fila.voltou) ? fila.voltou : '';
+        const depois = campo.value.slice(antes.length).replace(/^\n+/, '');
+        fila.voltou = [antes, item.texto].filter(Boolean).join('\n\n');
+        campo.value = [fila.voltou, depois].filter(Boolean).join('\n\n');
+        campo.dispatchEvent(new Event('input', { bubbles: true }));
+        for (const a of item.anexos) if (!P.anexos.some(x => x.path === a.path)) P.anexos.push(a);
+        try { pintarAnexos(P); } catch {}
+        window.dispatchEvent(new CustomEvent('cockpit:salvar-rascunhos'));
+      }
+      if (r.junto) return;
+      try { avisoTemp(P, r.incerto ? r.error : 'Não consegui mandar para o Mac: ' + r.error, true); } catch {}
+    }
+
+    // pedido que pode precisar de um sim ou falhar: quem pergunta e quem avisa é o celular
+    async function pedir(P, o) {
+      let r = await cmd(o);
+      if (r && r.precisaConfirmar) {
+        if (!confirm(r.precisaConfirmar)) return false;
+        r = await cmd({ ...o, confirmado: true });
+      }
+      if (!r || r.error) { try { avisoTemp(P, (r && r.error) || 'O Mac não respondeu.', true); } catch {} sincronizar(); return false; }
+      return true;
+    }
+
+    /* O que ele escolhe aqui vale no Mac. Só vai quando ele mexe no botão: nunca junto com a mensagem
+       nem na abertura, senão a escolha velha deste aparelho trocaria a do Mac. */
+    const ajustar = (P, campo, valor) => pedir(P, { tipo: 'ajuste', paneId: P.espelho, campo, valor });
+    const vaiAoMac = (nome, fazer) => {
+      const daqui = window[nome];
+      window[nome] = function (P, ...resto) { return doMac(P) ? fazer(P, ...resto) : daqui.apply(this, [P, ...resto]); };
+    };
+    vaiAoMac('escolherModo', async (P, mo) => { if (mo.id !== modoDe(P).id && await ajustar(P, 'modo', mo.id)) { P.mode = mo.id; pintarModo(P); } });
+    vaiAoMac('escolherModelo', async (P, mo) => { if (mo.id !== P.model && await ajustar(P, 'modelo', mo.id)) { P.model = mo.id; fillModels(P); } });
+    vaiAoMac('trocarEsforco', async (P, id) => {
+      if (id === P.effort) return true;
+      const foi = await ajustar(P, 'forca', id);
+      if (foi) P.effort = id;
+      return foi;                                             // false: a barra volta para onde estava
+    });
+    vaiAoMac('mudarEscolhasCodex', async (P, muda) => {       // plano, velocidade e memória do Codex
+      const antes = {};
+      for (const k in muda) antes[k] = P[k];
+      Object.assign(P, muda); pintarControlesCodex(P);
+      if (!await ajustar(P, 'codex', muda)) { Object.assign(P, antes); pintarControlesCodex(P); }
+    });
+    vaiAoMac('compactarConversa', (P) => ajustar(P, 'resumir'));
+
+    // o X da pasta fecha no Mac também, com uma pergunta só para a pasta inteira
+    const fecharAbaDaqui = window.fecharAba;
+    window.fecharAba = async function (A) {
+      const chats = A ? A.ordem.map(id => panes.get(id)).filter(Boolean) : [];
+      if (!chats.some(doMac)) return fecharAbaDaqui.apply(this, arguments);
+      const ocupados = chats.filter(q => q.busy || q.esperaMac || q.agentesMac).length;
+      if (ocupados && !confirm(perguntaDeFecharPasta(ocupados))) return;
+      let falha = '';
+      for (const q of chats) {
+        if (!doMac(q)) { if (panes.get(q.id) === q) closePane(q.id, true); continue; }
+        const r = await cmd({ tipo: 'fechar', paneId: q.espelho });   // um por vez: cada um entra no "reabrir" do Mac
+        if (!r || r.error) falha = (r && r.error) || 'sem resposta';
+      }
+      if (falha) alert('Não consegui fechar a pasta no Mac: ' + falha);
       sincronizar();
-      return retorno(true);
     };
 
     // abrir conversa pela gaveta: quem abre e o Mac, e aqui so leva ate ela
@@ -611,7 +865,7 @@
       e.preventDefault(); e.stopImmediatePropagation();
       clearTimeout(t.__espRel);
       const onde = { paneId: P.espelho, zona: raiz.zona, ek: raiz.el.dataset.ek, caminho: caminhoDe(t, raiz.el) };
-      cmd({ tipo: 'valor', ...onde, valor: t.value }).then(() => cmd({ tipo: 'tecla', ...onde, key: 'Enter' }));
+      cmd({ tipo: 'valor', ...onde, valor: t.value }).then(() => pedir(P, { tipo: 'tecla', ...onde, key: 'Enter' }));
     }, true);
 
     function raizEspelhada(t, P) {
@@ -630,11 +884,15 @@
     }
     const INTERATIVO = 'button, summary, [role="button"], [role="tab"], [role="option"], [role="checkbox"], [role="radio"], [role="menuitem"], label, input[type="checkbox"], input[type="radio"], select, [data-acao]';
     function interativo(t, raiz) {
+      // 1o o botao de verdade, subindo ate a raiz; so depois a maozinha. O desenho do icone herda a
+      // maozinha do botao e era mandado no lugar dele (SVG nao tem .click: "el.click is not a function")
       for (let n = t; n && n !== raiz.parentElement; n = n.parentElement) {
         if (n.nodeType !== 1) continue;
         if (n.matches('input[type="text"], textarea, input:not([type])')) return null;   // campo: so foca, aqui mesmo
         if (n.matches(INTERATIVO)) return n;
-        try { if (getComputedStyle(n).cursor === 'pointer') return n; } catch {}
+      }
+      for (let n = t; n && n !== raiz.parentElement; n = n.parentElement) {
+        try { if (n instanceof HTMLElement && getComputedStyle(n).cursor === 'pointer') return n; } catch {}
       }
       return null;
     }
@@ -642,19 +900,30 @@
     document.addEventListener('click', (e) => {
       const t = e.target;
       if (!t || !t.closest) return;
+      // chat que ainda é só daqui: o Entra/Fila que ele escolher vai junto quando o Mac abrir o chat
+      if (t.closest('.p-modoenvio')) { const Q = painelDoEl(t.closest('.pane')); if (Q && !doMac(Q)) Q.envioEscolhido = true; }
       const paneEl = t.closest('.pane.espelho'); if (!paneEl) return;
       const P = painelDoEl(paneEl); if (!doMac(P)) return;
       const para = () => { e.preventDefault(); e.stopImmediatePropagation(); };
-      if (t.closest('.p-stop')) { para(); cmd({ tipo: 'parar', paneId: P.espelho }); return; }
+      if (t.closest('.p-stop')) { para(); pedir(P, { tipo: 'parar', paneId: P.espelho }); return; }
       if (t.closest('.p-close')) {
         para();
-        if ((P.busy || P.esperaMac) && !confirm('Este chat está trabalhando no Mac. Fechar joga fora o que ele está fazendo. Fechar mesmo assim?')) return;
-        cmd({ tipo: 'fechar', paneId: P.espelho });
+        if ((P.busy || P.esperaMac || P.agentesMac) && !confirm('Este chat está trabalhando no Mac. Fechar joga fora o que ele está fazendo. Fechar mesmo assim?')) return;
+        pedir(P, { tipo: 'fechar', paneId: P.espelho });
+        return;
+      }
+      if (t.closest('.p-modoenvio')) {
+        para();
+        const antes = P.envio;
+        P.envio = antes === 'entra' ? 'fila' : 'entra'; P.pintarEnvio();
+        ajustar(P, 'envio', P.envio).then(foi => { if (!foi) { P.envio = antes; P.pintarEnvio(); } });
         return;
       }
       const lado = t.closest('.ch-lado');
-      if (lado && lado.dataset.motor && lado.dataset.motor !== P.engine) { para(); cmd({ tipo: 'motor', paneId: P.espelho, motor: lado.dataset.motor }); return; }
+      if (lado && lado.dataset.motor && lado.dataset.motor !== P.engine) { para(); pedir(P, { tipo: 'motor', paneId: P.espelho, motor: lado.dataset.motor }); return; }
       const raiz = raizEspelhada(t, P); if (!raiz) return;
+      if (t.closest('.mp-web')) return;                        // mini pagina rodando aqui: os botoes dela sao daqui
+      if (abrirAqui(t, P, raiz)) { para(); return; }
       if (t.closest('a[href]')) return;                        // link: o celular abre do jeito dele
       const alvo = interativo(t, raiz.el); if (!alvo) return;
       // ouvir (30/11): toca NESTE aparelho, com a voz clonada; sem ela, segue indo pro Mac como antes
@@ -663,6 +932,8 @@
         try { window.ouvirNoCelular(alvo, P); } catch {}
         return;
       }
+      // a janela da Conta abriria no Mac, sem ninguém ver: a lista abre aqui
+      if (alvo.matches('.bt-trocar-conta')) { para(); contasNoCelular(P); return; }
       if (alvo.matches('.bt-copiar')) {
         // copiar e do celular: o texto vai para a area de copiar DESTE aparelho
         para();
@@ -672,9 +943,70 @@
         return;
       }
       para();
-      cmd({ tipo: 'clique', paneId: P.espelho, zona: raiz.zona, ek: raiz.el.dataset.ek, caminho: caminhoDe(alvo, raiz.el) })
-        .then(r => { if (r && r.error) { try { avisoTemp(P, r.error, true); } catch {} sincronizar(); } });
+      pedir(P, { tipo: 'clique', paneId: P.espelho, zona: raiz.zona, ek: raiz.el.dataset.ek, caminho: caminhoDe(alvo, raiz.el) });
     }, true);
+
+    /* Abrir, ampliar, exportar e copiar sao DESTE aparelho, com as mesmas funcoes que o time usa no
+       navegador (antes o toque virava clique no Mac e a janela abria la). O celular so tem o desenho:
+       o que falta (o texto original, a lista de mudancas) ele pede ao Mac com 'pegar'. */
+    function abrirAqui(t, P, raiz) {
+      const no = (sel) => { const n = t.closest(sel); return n && raiz.el.contains(n) ? n : null; };
+      // o endereco do botao e tirado NA HORA do toque: o Mac pode redesenhar enquanto o menu esta aberto
+      const pedir = (n) => {
+        const onde = { tipo: 'pegar', paneId: P.espelho, zona: raiz.zona, ek: raiz.el.dataset.ek, caminho: caminhoDe(n, raiz.el) };
+        return async (acao) => {
+          const r = await cmd({ ...onde, acao });
+          if (r && !r.error) return r.dados || {};
+          try { avisoTemp(P, (r && r.error) || 'O Mac não respondeu.', true); } catch {}
+          sincronizar(); return null;
+        };
+      };
+      const arquivo = (c) => { verArquivo(P, caminhoDoPainel(P, c)); return true; };
+      const cartao = (n) => n.closest('.vb');
+      const com = (n, fazer) => { pedir(n)().then((d) => { if (d) fazer(d); }); return true; };
+      let n;
+      if ((n = no('a.arquivo'))) return arquivo(n.dataset.caminho || n.title);
+      if ((n = no('[data-ler]'))) { abrirLeitorDeArquivo(P, n.dataset.ler); return true; }
+      if ((n = no('[data-abrir]'))) return arquivo(n.dataset.abrir);
+      if ((n = no('.pa-img'))) return com(n, (d) => verImagemGrande(P, d.src));
+      if ((n = no('.pc-quadro'))) return com(n, (d) => abrirPrintGrande(P, d.alvo, d.pr));
+      if ((n = no('.pc-marcar'))) return com(n, (d) => marcarPrint(P, d.alvo, d.pr));
+      if ((n = no('.turno-prints'))) return com(n, (d) => mostrarPrintsDoTurno(P, d.prints));
+      if ((n = no('.turno-mudancas'))) return com(n, (d) => mostrarMudancasDoTurno(P, d.mudancas, d.diffTurno));
+      if ((n = no('.bt-leitor, .ltc-ler'))) return com(n, (d) => montarLeitor(P, { tipo: 'resposta', md: d.md, msgEl: raiz.el, titulo: d.titulo }));
+      if ((n = no('.msg-volta'))) {
+        const fim = pedir(n);
+        return com(n, (d) => menuVoltarNoTempo(P, raiz.el, d.texto, { n: d.n, fazer: async (acao) => {
+          if (acao === 'desfazer' && d.n && !confirm('Desfazer no Mac ' + (d.n === 1 ? '1 edição' : d.n + ' edições') + ' de código?')) return;
+          const r = await fim(acao);
+          if (r && r.msg) avisoTemp(P, r.msg);
+          if (r && r.paneId) { focoPendente = r.paneId; sincronizar(); }
+        } }));
+      }
+      if ((n = no('.bt-exportar'))) {
+        const exportar = pedir(n);
+        if (expMenuAberto && expMenuAberto.bt === n) { fecharMenuExportar(); return true; }
+        abrirMenuExportar(raiz.el, n, async (_msg, formato) => {
+          n.classList.add('exportando');
+          const r = await exportar(formato);
+          n.classList.remove('exportando');
+          if (r && r.ok) verArquivo(P, r.arquivo);   // o Mac gerou; o arquivo abre aqui
+          else if (r) avisoTemp(P, 'Não consegui exportar: ' + (r.error || 'erro desconhecido'), true);
+        });
+        return true;
+      }
+      // desenhos: o que o toque faz e so trocar o que ESTE aparelho mostra
+      if ((n = no('.vb-ampliar'))) { const c = cartao(n); vbCarregar('vendor/chart.umd.min.js', 'Chart').then(() => ampliarVisual(c)); return true; }
+      if ((n = no('.vb-alternar'))) { cartao(n).classList.toggle('vb-ver-codigo'); vbPintarAlternar(cartao(n), n); return true; }
+      if ((n = no('.vb-copiar'))) { copiarTexto(vbFonte(cartao(n)), n); return true; }
+      if ((n = no('.tv-copiar'))) { tvCopiar(n.closest('.tv').querySelector('table'), n); return true; }
+      if ((n = no('.mp-bt-codigo'))) { mpAlternarCodigo(cartao(n), n); return true; }
+      if ((n = no('.mp-bt-grande'))) { mpWebAbrir(cartao(n), true); return true; }
+      if ((n = no('.mp-bt-recarregar'))) { mpWebAbrir(cartao(n), null, true); return true; }
+      if ((n = no('.mp-bt-abrir, .mp-principal'))) { mpWebAbrir(cartao(n)); return true; }
+      if ((n = no('.mp-previa'))) { if (!cartao(n).querySelector('.mp-web')) mpWebAbrir(cartao(n)); return true; }
+      return false;
+    }
 
     // ---- voltar do fundo ----
     document.addEventListener('visibilitychange', () => {

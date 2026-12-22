@@ -142,12 +142,12 @@ test('a bolinha fixa da aba não é pintada de azul (azul é "resposta nova")', 
   }
 });
 
-test('no iPhone a dica da Aparência fala do iPhone, não do Mac', () => {
+test('no navegador a dica da Aparência fala do aparelho, não do Mac', () => {   // a mesma página serve o iPhone e o computador do time
   // no telefone quem responde o claro/escuro e o Safari do iPhone; o nativeTheme do Mac nao chega la
   const dica = (html) => (html.match(/Aparência<button class="info"[^>]*data-dica="([^"]*)"/) || [])[1] || '';
   const web = dica(ler('renderer/index-web.html'));
-  assert.match(web, /iPhone/);
-  assert.doesNotMatch(web, /\bMac\b/, 'a dica do celular promete seguir o Mac: ' + web);
+  assert.match(web, /aparelho/);
+  assert.doesNotMatch(web, /\bMac\b|iPhone/, 'a dica promete seguir outro aparelho: ' + web);
   /* 22/11 (index.html: "um cartão por assunto"): no Mac "Aparência" virou o título do cartão
      (aj-gtit) e a linha das miniaturas se chama "Tema". A dica mora agora nessa linha. */
   const mac = ler('renderer/index.html');

@@ -226,6 +226,8 @@
   .pane-chat{-webkit-mask-image:linear-gradient(to bottom,transparent 0,#000 10px,#000 calc(100% - 28px),transparent 100%) !important;
     mask-image:linear-gradient(to bottom,transparent 0,#000 10px,#000 calc(100% - 28px),transparent 100%) !important;
     padding-bottom:26px !important}
+  /* a mensagem mandada para no topo: o espaço que a resposta ainda vai ocupar (reservar, movimento.js) */
+  .pane-chat::after{content:"";flex:none;height:var(--mv-espaco,0px)}
 
   /* bolinhas de pagina (movimento.js): centralizadas, logo acima da caixa */
   .mv-pontos{position:fixed;left:50%;transform:translateX(-50%);z-index:30;display:flex;gap:8px;

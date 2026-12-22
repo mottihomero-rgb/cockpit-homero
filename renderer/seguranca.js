@@ -216,7 +216,8 @@
     const L = PP();
     if (L && texto.trim()) {
       const passos = L.passosDoPlano(texto);
-      if (passos.length >= 2 && typeof desenharPlano === 'function') { try { desenharPlano(P, passos); savePanes(); } catch (_) {} }
+      // planoVivo fora: aprovado mas ainda não começado, o fim deste turno não diz que "parou"
+      if (passos.length >= 2 && typeof desenharPlano === 'function') { try { planoChegou(P, passos); P.planoVivo = false; savePanes(); } catch (_) {} }
     }
     if (NO_CELULAR || !texto.trim() || !api.planoGuardar || (typeof NA_VPS === 'function' && NA_VPS(P.cwd))) return;
     const d = est && est.el;

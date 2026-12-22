@@ -268,7 +268,7 @@
         if (pergunta) A.janela.push({ de: 'eu', texto: pergunta });
         A.janela.push({ de: 'ia', texto: res.texto });
         bolha('ia', res.texto);
-      } else bolha('ia', 'Não consegui explicar agora: ' + ((res && res.error) || 'sem resposta') + '. Tente de novo.').classList.add('md-erro');
+      } else bolha('ia', 'Não consegui explicar agora: ' + String((res && res.error) || 'sem resposta').replace(/[.\s]+$/, '') + '. Tente de novo.').classList.add('md-erro');
       inp.focus();
     };
     const enviar = () => {
@@ -321,8 +321,8 @@
     d.appendChild(el('span', 'ri-pt'));
     const txt = el('span', 'ri-txt');
     txt.appendChild(el('span', 'ri-tit', r.nome || r.label));
-    txt.appendChild(el('span', 'ri-est', rodando ? 'Rodando agora' : falhou ? 'Parou: ' + (t.motivo || 'motivo desconhecido') : desligada ? 'Desligada' : 'Ligada'));
-    const ult = r.ultimo ? (r.ultimo.ok ? 'último ' : 'última falhou ') + quando(r.ultimo.quando) : 'ainda não rodou';
+    txt.appendChild(el('span', 'ri-est', rodando ? 'Rodando agora' : falhou ? 'Parou: ' + (t.motivo || 'motivo desconhecido') : desligada ? 'Desligado' : 'Ligado'));
+    const ult = r.ultimo ? (r.ultimo.ok ? 'último ' : 'último falhou ') + quando(r.ultimo.quando) : 'ainda não rodou';
     txt.appendChild(el('span', 'ri-quando', maiuscula([r.quando, ult].filter(Boolean).join(' · '))));
     d.appendChild(txt);
     d.title = r.label;
@@ -363,14 +363,14 @@
       return b;
     };
     botao(desligada ? 'Ligar' : 'Desligar', desligada ? 'rd-principal' : 'rd-destrutivo', () => ligar(r, desligada),
-      desligada ? 'Passa a rodar sozinha no horário dela' : 'Para de rodar sozinha. Nada é apagado.');
+      desligada ? 'Passa a rodar sozinho no horário dele' : 'Para de rodar sozinho. Nada é apagado.');
     const bRodar = botao('Rodar agora', '', () => rodarAgora(r), desligada ? 'Ligue antes: o launchd só roda rotina ligada' : 'Roda agora, como se fosse a hora marcada');
     if (desligada) bRodar.disabled = true;
     botao(est.logs.has(r.label) ? 'Ocultar log' : 'Ver log', '', () => alternarLog(r), 'As últimas linhas que ela escreveu');
     botao('Abrir pasta', '', () => abrirPasta(r), 'A pasta da rotina: Resultados, saida.log e rotina.json');
     botao('Apagar', 'rd-destrutivo', () => apagar(r), 'Tira do launchd e manda o arquivo e a pasta da rotina para a Lixeira');
     f.appendChild(acoes);
-    f.appendChild(el('div', 'ri-nota', 'Criada pelo Cockpit. Roda sozinha, sem ninguém para aprovar: o que pedir permissão é negado. O resultado fica na pasta Resultados dela.'));
+    f.appendChild(el('div', 'ri-nota', 'Criado pelo Cockpit. Roda sozinho, sem ninguém para aprovar: o que pedir permissão é negado. O resultado fica na pasta Resultados dele.'));
     const log = est.logs.get(r.label);
     if (log) f.appendChild(caixaDoLog(log));
     return f;
@@ -398,12 +398,12 @@
   }
   async function ligar(r, ligarAgora) {
     const pergunta = ligarAgora
-      ? 'Ligar "' + r.nome + '"?\n\nEla passa a rodar sozinha (' + (r.quando || 'no gatilho dela') + '), sem ninguém para aprovar, e gasta a cota do Claude a cada vez.'
-      : 'Desligar "' + r.nome + '"?\n\nEla para de rodar sozinha. Nada é apagado: dá para ligar de novo aqui.';
+      ? 'Ligar "' + r.nome + '"?\n\nEle passa a rodar sozinho (' + (r.quando || 'no gatilho dele') + '), sem ninguém para aprovar, e gasta a cota do Claude a cada vez.'
+      : 'Desligar "' + r.nome + '"?\n\nEle para de rodar sozinho. Nada é apagado: dá para ligar de novo aqui.';
     if (!confirm(pergunta)) return;
     await comTrava(r, async () => {
       let res; try { res = await api().rotinasLigar({ nome: r.label, ligar: !!ligarAgora }); } catch (e) { res = { error: String((e && e.message) || e) }; }
-      aviso('rotina', res && res.error ? 'Não consegui ' + (ligarAgora ? 'ligar' : 'desligar') + ' "' + r.nome + '": ' + res.error : '"' + r.nome + '" foi ' + (ligarAgora ? 'ligada.' : 'desligada.'), res && res.error ? 'erro' : 'info');
+      aviso('rotina', res && res.error ? 'Não consegui ' + (ligarAgora ? 'ligar' : 'desligar') + ' "' + r.nome + '": ' + res.error : '"' + r.nome + '" foi ' + (ligarAgora ? 'ligado.' : 'desligado.'), res && res.error ? 'erro' : 'info');
     });
   }
   async function rodarAgora(r) {
@@ -429,7 +429,7 @@
     if (!confirm('Apagar a rotina "' + r.nome + '"?\n\nEla para de rodar e não volta. O arquivo dela e a pasta com os resultados vão para a Lixeira.')) return;
     await comTrava(r, async () => {
       let res; try { res = await api().rotinasApagar({ nome: r.label }); } catch (e) { res = { error: String((e && e.message) || e) }; }
-      aviso('rotina', res && res.error ? 'Não consegui apagar "' + r.nome + '": ' + res.error : '"' + r.nome + '" foi apagada.', res && res.error ? 'erro' : 'info');
+      aviso('rotina', res && res.error ? 'Não consegui apagar "' + r.nome + '": ' + res.error : '"' + r.nome + '" foi apagado.', res && res.error ? 'erro' : 'info');
       if (!(res && res.error) && est.aberta === r.label) est.aberta = '';
     });
   }
@@ -446,9 +446,9 @@
     const temOutros = computador.length > 0 || !!srv;
     if (est.lendo && !est.doCockpit.length && !temOutros) { corpo.appendChild(el('div', 'g6-vazio', 'Lendo as rotinas…')); return; }
     if (est.erro) corpo.appendChild(el('div', 'g6-vazio', 'Não consegui ler tudo agora: ' + est.erro));
-    if (est.doCockpit.length || !temOutros) corpo.appendChild(el('div', 'g6-grupo', 'Criadas pelo Cockpit'));
+    if (est.doCockpit.length || !temOutros) corpo.appendChild(el('div', 'g6-grupo', 'Criados pelo Cockpit'));
     if (!est.doCockpit.length && !temOutros) {
-      corpo.appendChild(el('div', 'g6-vazio', noCelular() ? 'Nenhuma rotina criada pelo Cockpit.' : 'Nenhuma ainda. Toque em + para criar um robô que roda sozinho num horário, quando chega arquivo numa pasta ou ao ligar o Mac. Ela nasce desligada.'));
+      corpo.appendChild(el('div', 'g6-vazio', 'Nenhum robô'));
     } else {
       for (const r of est.doCockpit) corpo.appendChild(linhaDaRotina(r));
     }
@@ -599,14 +599,14 @@
       : gatilho.tipo === 'horario' && !/^\d{1,2}:\d{2}$/.test(gatilho.hora || '') ? 'Escolha a hora.'
       : gatilho.tipo === 'pasta' && !gatilho.vigiar ? 'Escolha a pasta que o robô vai vigiar.' : '';
     if (F.erro) { pintarForm(); return; }
-    if (p.ligar && !confirm('Criar "' + p.nome + '" já ligada?\n\nEla vai rodar sozinha, sem ninguém para aprovar, e gasta a cota do Claude a cada vez.')) return;
+    if (p.ligar && !confirm('Criar "' + p.nome + '" já ligado?\n\nEle vai rodar sozinho, sem ninguém para aprovar, e gasta a cota do Claude a cada vez.')) return;
     F.enviando = true; pintarForm();
     let r; try { r = await api().rotinasCriar(p); } catch (e) { r = { error: String((e && e.message) || e) }; }
     if (est.form !== F) return;
     F.enviando = false;
     if (!r || r.error) { F.erro = (r && r.error) || 'Não consegui criar a rotina.'; pintarForm(); return; }
     fecharForm();
-    aviso('rotina-criada', '"' + (r.nome || p.nome) + '" criada · ' + (r.quando || '') + (r.ligada ? ' · ligada' : ' · desligada (toque em Ligar quando quiser)'), 'info');
+    aviso('rotina-criada', '"' + (r.nome || p.nome) + '" criado · ' + (r.quando || '') + (r.ligada ? ' · ligado' : ' · desligado (toque em Ligar quando quiser)'), 'info');
     est.aberta = r.label || '';
     await atualizar();
   }
@@ -645,7 +645,7 @@
 
   /* ====================================================================== 2. reserva e chat que não cai
      Ligados por padrão; os dois desligam nos Ajustes (Automação). Nada aqui envia texto novo: só o
-     "continue" de sempre (enviarContinue, o mesmo da troca de conta), e só com o campo vazio. */
+     "continue" de sempre (enviarContinue, o mesmo da troca de conta), sem mexer no que está na caixa. */
   const naoCaiLigado = () => cfgAtual().chatQueNaoCai === true;   // nasce desligado
   const RE_LOGIN = /not logged in|please run \/login|unauthori[sz]ed|authentication|invalid api key|log ?in again|revoked/i;
   function aoEvento(ev) {
@@ -653,9 +653,8 @@
     const P = panes.get(ev.paneId);
     if (!P) return;
     const k = ev.kind;
-    if (k === 'reserva') { setTimeout(() => { if (panes.get(P.id) === P) note(P, '↪ ' + String(ev.texto || '')); }, 0); return; }
     if (k === 'conta-continuar') { P.g6TrocouConta = Date.now(); cancelarEspera(P); return; }
-    if (k === 'busy' || k === 'text-delta' || k === 'tool-start') { if (P.g6Espera && k === 'busy') cancelarEspera(P); return; }
+    if (k === 'busy' || k === 'text-delta' || k === 'tool-start') { if (P.g6Espera) cancelarEspera(P); return; }
     if (k === 'note' && ev.error) {
       P.g6UltimoErro = { texto: String(ev.text || ''), em: Date.now() };
       if (ev.limite) armarEsperaDoLimite(P, ev.limite);
@@ -678,15 +677,15 @@
       cancelarEspera(P);
       P.g6Espera = { token, ate: Date.now() + espera, timer: setTimeout(() => {
         if (!P.g6Espera || P.g6Espera.token !== token) return;
-        P.g6Espera = null;
+        cancelarEspera(P);
         if (panes.get(P.id) !== P || P.busy || P.g6NoTerminal || !naoCaiLigado()) return;
-        note(P, 'O limite liberou: mandei "continue" para seguir de onde parou.');
-        enviarContinue(P);
+        enviarContinue(P, 'Limite voltou');
       }, espera) };
-      note(P, 'Limite de uso — volta sozinho às ' + (lim.quando || lim.hora) + '. Nessa hora eu mando "continue" (escreva qualquer coisa antes para cancelar).');
+      // mandar outra mensagem antes também cancela
+      P.g6Espera.linha = linhaAuto(P, 'Volta sozinho ' + quandoVolta(ms), () => cancelarEspera(P));
     }, 25000);
   }
-  function cancelarEspera(P) { if (P && P.g6Espera) { clearTimeout(P.g6Espera.timer); P.g6Espera = null; } }
+  function cancelarEspera(P) { if (P && P.g6Espera) { clearTimeout(P.g6Espera.timer); if (P.g6Espera.linha) P.g6Espera.linha.remove(); P.g6Espera = null; } }
   // 2b. o motor morreu NO MEIO do trabalho: religa sozinho uma vez, na mesma conversa
   function aoCair(P, estavaTrabalhando) {
     if (!estavaTrabalhando || !naoCaiLigado() || P.g6NoTerminal) return;
@@ -701,8 +700,8 @@
     P.g6Religou = Date.now();
     setTimeout(() => {
       if (panes.get(P.id) !== P || P.busy || !P.resumeId) return;
-      note(P, 'A conexão caiu no meio do trabalho. Religuei sozinho e mandei "continue" na mesma conversa.');
-      enviarContinue(P);
+      tirarErrosDoFim(P);
+      enviarContinue(P, 'Conexão caiu');
     }, 2500);
   }
   if (api().onPaneEvent) api().onPaneEvent((ev) => { try { aoEvento(ev); } catch (e) { console.error('g6', e); } });
@@ -806,20 +805,22 @@
     const geracao = 'g6dg' + Date.now() + Math.random();
     cx.dataset.geracaoDiag = geracao;
     const aindaAqui = () => cx.dataset.geracaoDiag === geracao && !modal.classList.contains('hidden') && modal.dataset.codexSurface === 'diagnostico-mcp';
-    const topo = '<div class="mo-top"><span class="mo-tit" title="Abre cada conector como o motor abriria, faz o aperto de mão e fecha. Não chama nenhuma ferramenta.">Diagnóstico dos conectores</span><button class="mo-x">' + icone('x') + '</button></div>';
-    cx.innerHTML = topo + '<div class="mo-carregando">Lendo a configuração dos conectores…</div>';
+    let dono = '';   // o e-mail da conta do Claude em uso
+    const topo = () => '<div class="mo-top"><span class="mo-tit" title="Abre cada conector como o motor abriria, faz o aperto de mão e fecha. Não chama nenhuma ferramenta.">Diagnóstico dos conectores<span class="mo-dono">' + escHtml(dono) + '</span></span><button class="mo-x">' + icone('x') + '</button></div>';
+    cx.innerHTML = topo() + '<div class="mo-carregando">Lendo a configuração dos conectores…</div>';
+    if (P.engine === 'claude') emailDaContaEmUso().then((email) => { dono = email; const el = aindaAqui() && q('.mo-dono', cx); if (el) el.textContent = dono; });
     q('.mo-x', cx).onclick = () => fecharModal(P);
     const base = { paneId: P.id, cwd: P.cwd };
     const lista = await api().mcpDiagnostico({ ...base, acao: 'lista' }).catch((e) => ({ error: String((e && e.message) || e) }));
     if (!aindaAqui()) return;
-    if (!lista || lista.error) { cx.innerHTML = topo + '<div class="mo-erro"></div>'; q('.mo-erro', cx).textContent = (lista && lista.error) || 'Não consegui ler a configuração.'; q('.mo-x', cx).onclick = () => fecharModal(P); return; }
+    if (!lista || lista.error) { cx.innerHTML = topo() + '<div class="mo-erro"></div>'; q('.mo-erro', cx).textContent = (lista && lista.error) || 'Não consegui ler a configuração.'; q('.mo-x', cx).onclick = () => fecharModal(P); return; }
     const ordem = [...DG_MOTORES].sort((a, b) => (b === P.engine) - (a === P.engine));
     const motores = ordem.map((m) => lista.motores.find((x) => x.motor === m)).filter(Boolean);
     const resultados = new Map(), doCli = new Map(), noPainel = new Map(), testados = new Set();
     let cliEstado = '';
     const chave = (m, n) => m + '\u0000' + n;
     const podeRecarregar = P.engine === 'claude' || P.engine === 'codex';
-    cx.innerHTML = topo + '<div class="mo-sub">Abre cada conector como o motor abriria e fecha em seguida. Nenhuma ferramenta é chamada.</div><div class="dg-corpo"></div>'
+    cx.innerHTML = topo() + '<div class="mo-sub">Abre cada conector como o motor abriria e fecha em seguida. Nenhuma ferramenta é chamada.</div><div class="dg-corpo"></div>'
       + '<div class="dg-pe"><div class="mo-dica hidden" id="g6dgRecado"></div><div class="mo-rodape">'
       + (podeRecarregar ? '<button class="mo-btn" id="g6dgRecarregar" title="Religa os conectores que caíram neste painel, sem perder a conversa">Recarregar no painel</button>' : '')
       + '<button class="mo-btn destaque" id="g6dgTodos">Testar todos de novo</button></div></div>';
@@ -1005,7 +1006,7 @@
     if (!f) {
       f = el('div', 'g6-terminal'); f.setAttribute('role', 'status');
       f.innerHTML = icone('terminal') + '<span class="g6t-txt"><b>Continuando no Terminal</b><span class="g6t-sub"></span></span><button class="rd-bt" type="button">Trazer de volta</button>';
-      q('button', f).addEventListener('click', (e) => { e.stopPropagation(); trazerDoTerminal(P); });
+      q('button', f).addEventListener('click', (e) => { e.stopPropagation(); P.respostaDoBotao = trazerDoTerminal(P); });
       const cmp = q('.pane-cmp', P.el) || (inp && inp.closest('.pane-cmp, .caixa, form')) || null;
       if (cmp && cmp.parentNode) cmp.parentNode.insertBefore(f, cmp); else P.el.appendChild(f);
     }
@@ -1015,9 +1016,10 @@
   async function trazerDoTerminal(P) {
     const t = P && P.g6NoTerminal;
     if (!t || panes.get(P.id) !== P) return false;
+    const perguntar = confirm;   // pego antes de esperar: no pedido do celular quem responde é o espelho.js
     if (api().terminalAberto) {
       let r = null; try { r = await api().terminalAberto({ sessaoId: t.sessao }); } catch (_) {}
-      if (r && r.aberto && !confirm('A conversa ainda está aberta no Terminal.\n\nFeche lá primeiro (digite /exit ou feche a janela). Trazendo agora, os dois podem escrever na mesma conversa. Trazer mesmo assim?')) return false;
+      if (r && r.aberto && !perguntar('A conversa ainda está aberta no Terminal.\n\nFeche lá primeiro (digite /exit ou feche a janela). Trazendo agora, os dois podem escrever na mesma conversa. Trazer mesmo assim?')) return false;
     }
     if (P.g6NoTerminal !== t) return false;
     P.g6NoTerminal = null;

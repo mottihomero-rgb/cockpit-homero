@@ -155,6 +155,9 @@ function montarCartaoMini(cartao) {
   if (!cartao.dataset.mpId) cartao.dataset.mpId = 'mp' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   cartao.dataset.mpTitulo = v.titulo;
   const mac = mpDisponivel();
+  /* Cockpit da Equipe (ordem 09, 11/12/2026): no navegador a mini página roda AQUI, num quadro trancado
+     (iframe sandbox sem allow-same-origin + /mini-casca com CSP sem rede). Sem acesso ao site, aos cookies nem à internet. */
+  const web = !mac && document.documentElement.classList.contains('ck-equipe');
   const nome = cartao.querySelector('.vb-nome span');
   if (nome) nome.textContent = 'Mini página';
   const previa = cartao.querySelector('.mp-previa');
@@ -170,8 +173,8 @@ function montarCartaoMini(cartao) {
   tit.className = 'mp-titulo'; tit.textContent = v.titulo; tit.title = v.titulo;
   const sub = document.createElement('span');
   sub.className = 'mp-sub';
-  sub.textContent = mac ? 'Página interativa · roda isolada, sem internet · ' + mpTamanho(v.bytes)
-    : 'Página interativa · abra no Mac para usar. Aqui só o código.';
+  sub.textContent = (mac || web) ? 'Página interativa' : 'Página interativa · só o código';
+  if (web) foto.innerHTML = mpIco('pagina');
   info.append(tit, sub);
   capa.append(foto, info);
   if (mac) {
@@ -184,9 +187,24 @@ function montarCartaoMini(cartao) {
     // clicar na prévia (fora dos botões) também abre
     previa.addEventListener('click', (e) => { if (!e.target.closest('button')) abrirMini(cartao); });
   }
+  if (web) {
+    const abrir = document.createElement('button');
+    abrir.type = 'button'; abrir.className = 'mp-principal';
+    abrir.innerHTML = mpIco('abrir') + '<span>Abrir</span>';
+    abrir.title = 'Abrir a mini página aqui na conversa';
+    abrir.addEventListener('click', (e) => { e.stopPropagation(); mpWebAbrir(cartao); });
+    capa.appendChild(abrir);
+  }
   previa.appendChild(capa);
   const acoes = cartao.querySelector('.vb-acoes');
   acoes.innerHTML = '';
+  if (web) {
+    acoes.append(
+      mpBotao('mp-bt-abrir', 'abrir', 'Abrir', 'Abrir a mini página aqui na conversa', () => mpWebAbrir(cartao)),
+      mpBotao('mp-bt-grande', 'grande', 'Tela grande', 'Abrir em tela grande', () => mpWebAbrir(cartao, true)),
+      mpBotao('mp-bt-recarregar', 'recarregar', '', 'Recarregar a mini página', () => mpWebAbrir(cartao, null, true)),
+    );
+  }
   if (mac) {
     acoes.append(
       mpBotao('mp-bt-abrir', 'abrir', 'Abrir', 'Abrir a mini página no painel', () => abrirMini(cartao)),
@@ -661,3 +679,62 @@ window.MiniPagina = {
   aberta: () => (mpAberta ? { chave: mpAberta.chave, onde: mpAberta.onde, ficha: mpAberta.ficha, deArquivo: !!mpAberta.arquivo, caminho: mpAberta.arquivo ? mpAberta.arquivo.caminho : '' } : null),
   TETO: MP_TETO, LINGUAS: MP_LINGUAS,
 };
+
+
+/* ---------------- Cockpit da Equipe (ordem 09): mini página no navegador ----------------
+   O quadro aponta para /mini-casca (o servidor manda com CSP: sandbox allow-scripts, sem rede, sem
+   formulário, sem quadro dentro). O iframe também é sandbox SEM allow-same-origin: origem opaca,
+   sem cookie, sem localStorage do site, sem tocar na tela do Cockpit. O HTML vai por postMessage. */
+function mpWebAbrir(cartao, grande, recarregar) {
+  if (!cartao) return;
+  const fonte = mpFonte(cartao);
+  const v = conferirMini(fonte);
+  if (!v.ok) return;
+  let caixa = cartao.querySelector('.mp-web');
+  if (caixa && !recarregar && grande == null) { caixa.remove(); cartao.classList.remove('mp-aberta'); mpWebBotoes(cartao, false); return; }
+  if (caixa && grande != null && !recarregar) { mpWebGrande(caixa, true); return; }
+  if (caixa) caixa.remove();
+  caixa = document.createElement('div');
+  caixa.className = 'mp-web';
+  const barra = document.createElement('div'); barra.className = 'mp-web-barra';
+  const t = document.createElement('span'); t.className = 'mp-web-tit'; t.textContent = v.titulo + ' · sem internet';
+  const bg = document.createElement('button'); bg.type = 'button'; bg.className = 'mp-web-bt'; bg.innerHTML = mpIco('grande'); bg.title = 'Tela grande';
+  bg.onclick = (e) => { e.stopPropagation(); mpWebGrande(caixa, !caixa.classList.contains('mp-web-grande')); };
+  const bx = document.createElement('button'); bx.type = 'button'; bx.className = 'mp-web-bt'; bx.innerHTML = mpIco('fechar'); bx.title = 'Fechar a mini página';
+  bx.onclick = (e) => { e.stopPropagation(); caixa.remove(); cartao.classList.remove('mp-aberta'); mpWebBotoes(cartao, false); };
+  barra.append(t, bg, bx);
+  const f = document.createElement('iframe');
+  f.className = 'mp-web-quadro';
+  f.setAttribute('sandbox', 'allow-scripts');
+  f.setAttribute('referrerpolicy', 'no-referrer');
+  f.setAttribute('allow', '');
+  f.title = v.titulo;
+  f.src = '/mini-casca?v=1';
+  f.addEventListener('load', () => { try { f.contentWindow.postMessage({ miniPagina: fonte }, '*'); } catch (_) {} }, { once: true });
+  caixa.append(barra, f);
+  const previa = cartao.querySelector('.mp-previa');
+  (previa || cartao).after(caixa);
+  cartao.classList.add('mp-aberta');
+  mpWebBotoes(cartao, true);
+  if (grande) mpWebGrande(caixa, true);
+}
+function mpWebBotoes(cartao, aberta) {
+  for (const b of cartao.querySelectorAll('.mp-bt-abrir, .mp-principal')) {
+    b.setAttribute('aria-pressed', aberta ? 'true' : 'false');
+    const s = b.querySelector('span'); if (s) s.textContent = aberta ? 'Fechar' : 'Abrir';
+  }
+}
+/* Tela grande: a caixa sobe para a camada de cima do navegador (popover) sem sair do lugar dela na conversa.
+   Tirar do lugar recarregaria a página e perderia o que a pessoa digitou; só com z-index o X ficava atrás do topo do celular. */
+function mpWebGrande(caixa, sim) {
+  if (!!sim === caixa.classList.contains('mp-web-grande')) return;
+  caixa.classList.toggle('mp-web-grande', !!sim);
+  if (typeof caixa.showPopover === 'function') {
+    if (sim) { caixa.setAttribute('popover', 'manual'); try { caixa.showPopover(); } catch { caixa.removeAttribute('popover'); } }
+    else if (caixa.hasAttribute('popover')) { try { caixa.hidePopover(); } catch {} caixa.removeAttribute('popover'); }
+  }
+  if (sim) {
+    const esc = (e) => { if (e.key !== 'Escape') return; document.removeEventListener('keydown', esc, true); if (!caixa.isConnected || !caixa.classList.contains('mp-web-grande')) return; e.preventDefault(); e.stopPropagation(); mpWebGrande(caixa, false); };
+    document.addEventListener('keydown', esc, true);
+  }
+}

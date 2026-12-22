@@ -24,7 +24,8 @@
     }],
     ['.ch-lado', (el) => nomeIA(el), (el, t) => el.classList.contains('apagado') && t
       ? t : 'Passa a conversa para o ' + nomeIA(el) + '. Ele continua de onde parou.'],
-    ['.p-compactar', 'Memória da conversa', (el, t) => {
+    ['.p-compactar', (el, t) => /sem leitura/.test(t || '') ? 'Memória: sem leitura' : 'Memória da conversa', (el, t) => {
+      if (/sem leitura/.test(t || '')) return '';
       const pct = (/(\d+)%/.exec(t || '') || [])[1];
       return 'Quanto da conversa a IA ainda lembra.' + (pct ? ' Agora: ' + pct + '%.' : '') + ' Clique para ver e resumir.';
     }],
@@ -60,6 +61,7 @@
     ['.p-stop', 'Parar', 'Interrompe o que ele está fazendo agora.'],
     ['.bt-copiar.da-msg', 'Copiar', 'Copia esta resposta.'],
     ['.bt-copiar', 'Copiar', 'Copia o texto desta mensagem.'],
+    ['.bt-tirar', 'Tirar da fila', 'Apaga esta mensagem antes de ela sair.'],
     ['.msg-bt', (el, t) => /Voltar/i.test(t || '') ? 'Voltar até aqui' : 'Corrigir',
       (el, t) => /Voltar/i.test(t || '') ? 'Desfaz o que foi feito depois daqui ou abre um ramo da conversa.'
         : 'Edita esta mensagem e manda de novo.'],

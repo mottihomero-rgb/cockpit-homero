@@ -141,39 +141,142 @@ test('Telefone só alcança os comandos da tela dele, e cookie de outro site nã
   ws.close();
 });
 
-function ponte() {
-  const sockets = [], timers = new Map(), events = [], listeners = {}, urls = [];
+// os pedidos de verdade que o navegador mandou (sem a batida que confere o cano)
+const pedidos = ws => ws.sent.filter(m => m.nome !== 'cano:batida');
+
+const gavetaFalsa = () => { const g = new Map(); return { getItem: k => g.get(k) ?? null, setItem: (k, v) => g.set(k, v) }; };
+function ponte({ versao = '', naTela = {}, gaveta = gavetaFalsa() } = {}) {
+  const sockets = [], timers = new Map(), prazos = new Map(), events = [], listeners = {}, urls = [];
   let seq = 0;
   class Socket {
-    constructor() { this.readyState = 0; this.sent = []; sockets.push(this); }
+    constructor(url) { this.url = url; this.readyState = 0; this.sent = []; sockets.push(this); }
     send(txt) { this.sent.push(JSON.parse(txt)); }
     abrir() { this.readyState = 1; this.onopen(); }
     fechar(code = 1006, reason = '') { this.readyState = 3; this.onclose({ code, reason }); }
+    mensagem(m) { this.onmessage({ data: JSON.stringify(m) }); }
   }
   const window = { dispatchEvent: e => events.push(e), addEventListener: (k, f) => { listeners[k] = f; } };
   vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, '../renderer/web.js'), 'utf8'), {
     window, WebSocket: Socket, CustomEvent: class { constructor(type, x) { this.type = type; this.detail = x?.detail; } },
-    document: { body: { classList: { add() {}, remove() {} } }, addEventListener() {} },
+    document: { body: { classList: { add() {}, remove() {} } }, addEventListener() {},
+      documentElement: { dataset: { v: versao }, classList: { contains: () => false } }, querySelector: () => naTela.anexo || null },
+    sessionStorage: gaveta,
     location: { protocol: 'http:', host: 'teste', replace: u => urls.push(u) },
-    setTimeout: f => { const id = ++seq; timers.set(id, f); return id; }, clearTimeout: id => timers.delete(id),
+    setTimeout: (f, ms) => { const id = ++seq; timers.set(id, f); prazos.set(id, ms); return id; }, clearTimeout: id => timers.delete(id),
   });
-  return { api: window.api, sockets, timers, events, urls, listeners };
+  // religa como o iPhone faz quando a internet volta, e o servidor se apresenta
+  const voltar = (instancia) => {
+    listeners.online(); const ws = sockets.at(-1); ws.abrir();
+    if (instancia) ws.mensagem({ tipo: 'ola', instancia });
+    return ws;
+  };
+  return { api: window.api, cano: window.CANO, sockets, timers, prazos, events, urls, listeners, voltar };
 }
 
-test('Pedido vencido enquanto estava offline nunca é enviado ao reconectar', async () => {
-  const b = ponte(); const p = b.api.paneSend({ text: 'não enviar atrasado' });
-  const erro = assert.rejects(p, /não respondeu/);
-  [...b.timers.values()][0](); await erro;
-  b.sockets[0].abrir(); assert.equal(b.sockets[0].sent.length, 0);
+/* 22/12: antes, queda = pedido jogado fora. Agora ele espera a conexao, vai sozinho e nao roda duas vezes. */
+test('Pedido feito sem conexão espera e vai quando volta; o prazo só corre com conexão', async () => {
+  const b = ponte(); const p = b.api.paneSend({ text: 'escrito sem internet' });
+  assert.ok(![...b.timers.keys()].some(id => b.prazos.get(id) === 120000), 'sem conexão o prazo não conta');
+  b.sockets[0].abrir(); b.sockets[0].mensagem({ tipo: 'ola', instancia: 'a' });
+  const [pedido] = pedidos(b.sockets[0]);
+  assert.equal(pedidos(b.sockets[0]).length, 1); assert.ok(pedido.vez, 'vai com número próprio');
+  b.sockets[0].mensagem({ tipo: 'resposta', id: pedido.id, resposta: true });
+  assert.equal(await p, true);
 });
 
-test('Queda não repete envio e sessão expirada volta ao login preservando rascunhos', async () => {
-  const b = ponte(); b.sockets[0].abrir();
-  const p = b.api.paneSend({ text: 'uma vez' }); const erro = assert.rejects(p, /conexão/);
-  b.sockets[0].fechar(); await erro;
-  b.listeners.online(); b.sockets[1].abrir(); assert.equal(b.sockets[1].sent.length, 0);
-  b.sockets[1].fechar(1008, 'sessao expirou');
+test('Duas quedas seguidas reenviam com o mesmo número, e sessão expirada volta ao login preservando rascunhos', async () => {
+  const b = ponte(); b.sockets[0].abrir(); b.sockets[0].mensagem({ tipo: 'ola', instancia: 'a' });
+  const p = b.api.paneSend({ text: 'uma vez' });
+  const vez = pedidos(b.sockets[0])[0].vez;
+  for (let n = 0; n < 2; n++) {
+    b.sockets.at(-1).fechar();
+    const ws = b.voltar();
+    assert.equal(ws.sent.length, 0, 'primeiro espera saber se o servidor é o mesmo');
+    ws.mensagem({ tipo: 'ola', instancia: 'a' });
+    assert.deepEqual(pedidos(ws).map(m => m.vez), [vez]);
+  }
+  const ws = b.sockets.at(-1);
+  ws.mensagem({ tipo: 'resposta', id: pedidos(ws)[0].id, resposta: true });
+  assert.equal(await p, true);
+  ws.fechar(1008, 'sessao expirou');
   assert.equal(b.events.at(-1).type, 'cockpit:salvar-rascunhos'); assert.deepEqual(b.urls, ['/']);
+});
+
+test('Servidor reiniciado: o que tinha saído não repete; o que nunca saiu vai', async () => {
+  const b = ponte(); b.sockets[0].abrir(); b.sockets[0].mensagem({ tipo: 'ola', instancia: 'a' });
+  const saiu = b.api.paneSend({ text: 'saiu' });
+  const erro = assert.rejects(saiu, e => e.incerto === true && /Confira a conversa/.test(e.message));
+  b.sockets[0].fechar();
+  b.api.paneSend({ text: 'nunca saiu' });
+  const ws = b.voltar('b'); await erro;
+  assert.deepEqual(pedidos(ws).map(m => m.arg.text), ['nunca saiu']);
+});
+
+test('Parar com mais de 30 s de queda volta com erro em vez de ir atrasado', async () => {
+  const b = ponte(); b.sockets[0].abrir(); b.sockets[0].mensagem({ tipo: 'ola', instancia: 'a' });
+  b.sockets[0].fechar();
+  const parar = b.api.paneInterrupt({ paneId: 'p1' });
+  const erro = assert.rejects(parar, /conexão caiu/);
+  const [id] = [...b.timers.keys()].filter(k => b.prazos.get(k) > 20000 && b.prazos.get(k) <= 30000);
+  b.timers.get(id)(); await erro;
+  assert.equal(pedidos(b.voltar('a')).length, 0);
+});
+
+/* 22/12: depois de uma atualização, a página que já estava aberta se troca sozinha, com o texto guardado. */
+test('A página diz a versão ao ligar; com algo que não volta, liga sem dizer e fica como está', async () => {
+  const b = ponte({ versao: 'a1b2c3' });
+  assert.match(b.sockets[0].url, /\/ws\?ola=a1b2c3$/);
+  assert.match(ponte({ versao: 'a1b2c3', naTela: { anexo: {} } }).sockets[0].url, /\?ola=$/, 'anexo que ainda não foi enviado');
+  b.sockets[0].abrir(); b.sockets[0].mensagem({ tipo: 'ola', instancia: 'a' });
+  b.api.paneSend({ text: 'no meio' }).catch(() => {}); b.sockets[0].fechar();
+  assert.match(b.voltar().url, /\?ola=$/, 'mensagem no meio do caminho');
+});
+test('Mandada trocar de versão: guarda o que estava escrito, abre de novo e não entra em roda', () => {
+  const gaveta = gavetaFalsa(), b = ponte({ versao: 'velha', gaveta });
+  b.sockets[0].abrir(); b.sockets[0].fechar(1008, 'sessao: a tela mudou de versao');
+  assert.equal(b.events.at(-1).type, 'cockpit:salvar-rascunhos'); assert.deepEqual(b.urls, ['/']);
+  assert.match(ponte({ versao: 'velha', gaveta }).sockets[0].url, /\?ola=$/, 'acabou de trocar: não pede outra vez');
+});
+test('Servidor: página de outra versão (ou de antes de existir versão) é mandada abrir de novo; a de agora fica', async t => {
+  const { origin, login } = await servidor(t); const cookie = await login();
+  const v = /<html data-v="([a-f0-9]{12})"/.exec(await (await fetch(origin, { headers: { Cookie: cookie } })).text())[1];
+  const navegador = 'Mozilla/5.0 (iPhone)';
+  const ligar = async (cauda, ua) => {
+    const ws = new WebSocket(origin.replace('http:', 'ws:') + '/ws' + cauda, { headers: { Origin: origin, Cookie: cookie, ...(ua ? { 'User-Agent': ua } : {}) } });
+    const fim = once(ws, 'close').then(([codigo, motivo]) => codigo + ' ' + motivo), r = await Promise.race([fim, new Promise(ok => setTimeout(() => ok('ligada'), 150))]);
+    ws.terminate(); return r;
+  };
+  assert.match(await ligar('', navegador), /^1008 sessao/); assert.match(await ligar('?ola=abcabcabcabc', navegador), /^1008 sessao.*versao/);
+  for (const [cauda, ua] of [['?ola=' + v, navegador], ['?ola=', navegador], ['?ola', navegador], ['', '']]) assert.equal(await ligar(cauda, ua), 'ligada', cauda || 'sem navegador');
+});
+
+test('Caiu depois de o servidor receber e antes da resposta: o pedido roda uma vez só', async t => {
+  let vezes = 0, soltar; const pronto = new Promise(ok => { soltar = ok; });
+  const { origin, login } = await servidor(t, { handlers: { 'pane:send': async () => { vezes++; await pronto; return 'feito'; } } });
+  const cookie = await login();
+  const ligar = async () => {
+    const ws = new WebSocket(origin.replace('http:', 'ws:') + '/ws?ola', { headers: { Origin: origin, Cookie: cookie } });
+    const fila = [], espera = [];
+    ws.on('message', d => { const m = JSON.parse(String(d)); espera.length ? espera.shift()(m) : fila.push(m); });
+    const proxima = () => fila.length ? Promise.resolve(fila.shift()) : new Promise(ok => espera.push(ok));
+    await once(ws, 'open');
+    return { ws, proxima, mandar: m => ws.send(JSON.stringify({ tipo: 'chamada', ...m })) };
+  };
+  const a = await ligar(); const ola = await a.proxima();
+  assert.equal(ola.tipo, 'ola'); assert.ok(ola.instancia);
+  a.mandar({ id: 1, nome: 'pane:send', vez: 'n1' });
+  while (!vezes) await new Promise(ok => setTimeout(ok, 5));
+  a.ws.terminate();
+  const b = await ligar(); assert.equal((await b.proxima()).instancia, ola.instancia);
+  b.mandar({ id: 2, nome: 'pane:send', vez: 'n1' });
+  soltar();
+  assert.deepEqual(await b.proxima(), { tipo: 'resposta', id: 2, resposta: 'feito', erro: null });
+  b.mandar({ id: 3, nome: 'cano:feito', arg: { vez: 'n1' } });
+  assert.equal((await b.proxima()).resposta.feito, true);
+  b.mandar({ id: 4, nome: 'cano:feito', arg: { vez: 'nunca' } });
+  assert.equal((await b.proxima()).resposta.feito, false);
+  b.ws.close();
+  assert.equal(vezes, 1);
 });
 
 /* ===================== foto e video do celular (rota /upload) ===================== */

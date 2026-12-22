@@ -78,7 +78,7 @@ test('quadro: chat fechado enquanto PNG salva não recebe anexo nem texto', asyn
   h.q.Q.aberto = true; h.q.Q.cena = cena('Fluxo'); h.q.Q.P = { el: {}, engine: 'claude', cwd: '/teste' };
   h.window.api.quadroSalvar = () => d.promise;
   h.window.abrirQuadroAnexar = () => { acoes.push('anexo'); };
-  h.window.abrirQuadroTexto = () => { acoes.push('texto'); };
+  h.window.abrirQuadroResumo = () => { acoes.push('texto'); };
   const enviando = h.q.mandarProChat();
   h.q.fechar(); d.resolve({ png: '/teste/fluxo.png' }); await enviando;
   assert.deepEqual(acoes, []);
@@ -90,7 +90,7 @@ test('quadro: fechar e reabrir enquanto marca o envio não apaga a marca no disc
   h.q.Q.aberto = true; h.q.Q.cena = cena('Enviado'); h.q.Q.P = P;
   h.window.api.quadroSalvar = async () => ({ png: '/teste/fluxo.png' });
   h.window.abrirQuadroAnexar = async () => {};
-  h.window.abrirQuadroTexto = () => {};
+  h.window.abrirQuadroResumo = () => {};
   h.window.api.quadroRascunhoGravar = async value => { writes.push(value); return d.promise; };
   const enviando = h.q.mandarProChat();
   await new Promise(r => setImmediate(r));
@@ -107,7 +107,7 @@ test('quadro: edição durante anexação não marca desenho novo como enviado',
   h.q.Q.aberto = true; h.q.Q.cena = cena('A'); h.q.Q.P = { el: {}, engine: 'claude', cwd: '/teste' };
   h.window.api.quadroSalvar = async () => ({ png: '/teste/fluxo.png' });
   h.window.abrirQuadroAnexar = () => d.promise;
-  h.window.abrirQuadroTexto = (_p, texto) => textos.push(texto);
+  h.window.abrirQuadroResumo = (_p, texto) => textos.push(texto);
   h.window.api.quadroRascunhoGravar = async value => { writes.push(value); return { ok: true }; };
   const enviando = h.q.mandarProChat();
   await new Promise(r => setImmediate(r));
@@ -122,7 +122,7 @@ test('quadro: erro de disco ao marcar envio não é tratado como rascunho salvo'
   h.q.Q.aberto = true; h.q.Q.cena = cena('A'); h.q.Q.P = { el: {}, engine: 'claude', cwd: '/teste' };
   h.window.api.quadroSalvar = async () => ({ png: '/teste/fluxo.png' });
   h.window.abrirQuadroAnexar = async () => {};
-  h.window.abrirQuadroTexto = () => {};
+  h.window.abrirQuadroResumo = () => {};
   h.window.api.quadroRascunhoGravar = async () => ({ error: 'disco cheio' });
   await h.q.mandarProChat();
   assert.equal(h.q.Q.rascunho.ultimo, '');

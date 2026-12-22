@@ -75,3 +75,18 @@ test('Mac desligando ou reiniciando não marca: as abas voltam', () => {
   encerrar();
   assert.equal(h.files.has(marca), false);
 });
+
+test('encerrou para receber a versão nova: as abas voltam como estavam, e só dessa vez', () => {
+  const { h, marca, ler, encerrar } = montar();
+  h.evaluate('janelaJaAbriu = true; globalThis.pacote = "10-1"; carimboDoPacote = () => pacote; process.env.COCKPIT_TELA_VIVA = "1";');
+  h.put(path.posix.join(h.HOME, 'app-data', 'tela-viva', 'carimbo'), '10-1');
+  encerrar();
+  h.evaluate('pacote = "12-9";');   // instalou por baixo
+  assert.equal(h.evaluate('abrirLimpoSeEncerrou()'), false);
+  assert.equal(ler().abas.length, 2, 'as abas de antes da atualização voltam');
+  assert.equal(h.files.has(marca), false, 'a marca não sobra para a próxima abertura');
+  h.put(path.posix.join(h.HOME, 'app-data', 'tela-viva', 'carimbo'), '12-9');   // a cópia da tela já é a nova
+  h.evaluate('saindoDoApp = false;');
+  encerrar();
+  assert.equal(h.evaluate('abrirLimpoSeEncerrou()'), true, 'encerrar com a mesma versão continua abrindo limpo');
+});

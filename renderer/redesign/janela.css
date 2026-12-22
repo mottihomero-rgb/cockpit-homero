@@ -307,6 +307,11 @@ body:has(> #novaAba:not(.hidden)) .aba.ativa:hover{background:var(--fill-3);colo
   transition:color var(--dur-fast) ease-out}
 .ut-ia:not(:disabled):is(:hover,:focus-visible) .ut-pct{color:var(--label-1)}
 .ut-ia:not(:disabled):is(:hover,:focus-visible)[data-nivel="alto"] .ut-pct{color:var(--status-error)}
+/* conta caída: a cor do estado fica sempre, sem precisar do mouse */
+:is(.ut-ia,.ul-chefe)[data-estado="suspensa"] .ut-trilho{stroke:var(--status-error)}
+:is(.ut-ia,.ul-chefe)[data-estado="entrar"] .ut-trilho{stroke:var(--status-wait)}
+.ut-ia[data-estado="suspensa"] .ut-pct{color:var(--status-error)}
+.ut-ia[data-estado="entrar"] .ut-pct{color:var(--status-wait-text)}
 
 /* ---------- limites das IAs na barra de ícones (07/12/2026, pedido dele) ----------
    Embaixo do Robôs, um ícone por IA (o anel da conta em uso, sem número). Mouse em cima abre a

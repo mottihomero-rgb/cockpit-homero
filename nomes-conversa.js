@@ -253,6 +253,8 @@ function validarNome(saida) {
 function interpretarSaida(saida, atual) {
   const linhas = String(saida || '').split('\n').map(l => l.trim()).filter(Boolean);
   if (linhas.length === 1 && /^["'“”*_`\s]*manter["'“”*_`.!\s]*$/i.test(linhas[0])) return String(atual || '').trim();
+  // "Título atual descreve o trabalho, MANTER": explicou em vez de so responder (virou nome em 21/12)
+  if (/\bMANTER\b/.test(saida) || /\bt[íi]tulo atual\b/i.test(saida)) return String(atual || '').trim();
   return validarNome(saida);
 }
 

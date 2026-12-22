@@ -43,9 +43,7 @@
    cabeçalho que ordena ganha a setinha. Cores só dos tokens: claro e escuro. */
 .msg-body .tv{position:relative;margin:0 0 10px;max-width:100%}
 .msg-body .tv > table{margin:0}
-.tv-barra{display:flex;justify-content:flex-end;gap:2px;height:24px;margin:0 0 2px;opacity:.55;
-  transition:opacity var(--dur-fast) ease-out}
-.tv:hover .tv-barra,.tv-barra:focus-within{opacity:1}
+.tv-barra{display:flex;justify-content:flex-end;gap:2px;height:24px;margin:0 0 2px}
 .tv-bt{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 7px;border:0;border-radius:6px;
   background:transparent;color:var(--label-2);font:400 11px/14px var(--font-sans);cursor:pointer;
   transition:background-color var(--dur-fast) ease-out,color var(--dur-fast) ease-out}
@@ -64,7 +62,7 @@
 .msg-body .tv :is(th,td).tv-num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 .tv > .vb{margin:8px 0 0}
 .tv > .vb[hidden]{display:none}
-@media (max-width: 500px){.tv-barra{opacity:1}.tv-seta{opacity:.6}}
+@media (max-width: 500px){.tv-seta{opacity:.6}}
 
 /* Leva 13, G2 (item 6): exportar a resposta — exportar-resposta.js. O botão mora na barrinha da
    resposta (mesmo visual do copiar/ouvir); o menu é um popover de vidro preso a ele (raio 12,

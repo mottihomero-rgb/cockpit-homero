@@ -102,7 +102,7 @@
 
   async function comecar(P) {
     if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      aviso(P, 'No celular o áudio só funciona pelo link com cadeado (https) do Tailscale.'); return;
+      aviso(P, 'No celular o áudio só funciona pelo link com cadeado' + (window.LINK_CELULAR ? ': ' + window.LINK_CELULAR : ' (https) do Tailscale.')); return;
     }
     // o AudioContext tem de nascer DENTRO do toque, senão o iPhone o deixa mudo
     let ctx = null;
@@ -119,7 +119,8 @@
     }
     const tipo = tipoGravacao();
     let rec;
-    try { rec = new MediaRecorder(fluxo, tipo ? { mimeType: tipo } : undefined); }
+    // 22/12: voz a 32 kbit/s. Em 10 minutos sao 2,4 MB, bem abaixo dos 6 MB que o motor aceita
+    try { rec = new MediaRecorder(fluxo, { ...(tipo ? { mimeType: tipo } : {}), audioBitsPerSecond: 32000 }); }
     catch (e) {
       try { fluxo.getTracks().forEach(t => t.stop()); ctx && ctx.close(); } catch {}
       aviso(P, 'Não consegui gravar o áudio: ' + ((e && e.message) || 'erro')); return;

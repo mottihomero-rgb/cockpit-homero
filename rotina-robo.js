@@ -45,6 +45,9 @@
 const fsPadrao = require('fs');
 const path = require('path');
 const childProcess = require('child_process');
+// a máscara do registro vai junto na pasta do robô; se faltar (pasta antiga), o robô roda igual
+let mascarar = (t) => t;
+try { mascarar = require(path.join(__dirname, 'registro.js')).mascarar; } catch {}
 
 const VERSAO = 1;
 const MIN = 60 * 1000;
@@ -286,7 +289,7 @@ function rodarClaude(cfg, pedido, deps) {
 async function executar(dir, deps0) {
   const deps = { fs: fsPadrao, spawn: childProcess.spawn, agora: Date.now, env: process.env, log: (l) => process.stdout.write(l + '\n'), ...(deps0 || {}) };
   const fs = deps.fs;
-  const log = (txt) => deps.log(linhaDeLog(deps.agora(), txt));
+  const log = (txt) => deps.log(linhaDeLog(deps.agora(), mascarar(txt)));   // 22/12: o stderr do Claude pode trazer senha
   const cfg = JSON.parse(fs.readFileSync(path.join(dir, 'rotina.json'), 'utf8'));
   const g = cfg.gatilho || {};
   if (cfg.pularAte && deps.agora() < Number(cfg.pularAte)) { log('acabou de ser criada ou religada: a primeira vez é no próximo login'); return { pulou: 'criada' }; }
@@ -407,13 +410,13 @@ function logNoArquivo(dir, fs) {
 if (require.main === module && EH_WIN) {
   const log = logNoArquivo(__dirname, fsPadrao);
   executar(__dirname, { log }).then((r) => process.exit(r && Number.isInteger(r.codigo) ? r.codigo : 0), (e) => {
-    log(linhaDeLog(Date.now(), 'o robô quebrou: ' + ((e && e.stack) || e)));
+    log(linhaDeLog(Date.now(), 'o robô quebrou: ' + mascarar(String((e && e.stack) || e))));
     process.exit(1);
   });
 } else if (require.main === module) {
   // código ≠ 0 só na pasta vigiada sem leitura (o selo do painel) — o resto já está na caixa
   executar(__dirname).then((r) => process.exit(r && Number.isInteger(r.codigo) ? r.codigo : 0), (e) => {
-    process.stderr.write(linhaDeLog(Date.now(), 'o robô quebrou: ' + ((e && e.stack) || e)) + '\n');
+    process.stderr.write(linhaDeLog(Date.now(), 'o robô quebrou: ' + mascarar(String((e && e.stack) || e))) + '\n');
     process.exit(1);
   });
 }

@@ -34,9 +34,10 @@
 .pl-seta{display:flex;color:var(--label-3)}
 .pl-seta .ic{width:12px;height:12px}
 .pl-tit{font-size:12px;font-weight:600;color:var(--label-2)}
-.pl-conta{font-variant-numeric:tabular-nums;color:var(--label-2)}
+.pl-conta{font-variant-numeric:tabular-nums;color:var(--label-2);white-space:nowrap}
 .pl-barra{flex:1;height:3px;border-radius:2px;background:var(--fill-1);margin-left:4px;min-width:30px}
 .pl-cheio{border-radius:2px;background:var(--accent);transition:width var(--dur-base) var(--ease-in-out)}
+.pl-parou .pl-cheio{background:var(--label-3)}   /* parou no meio: a barra fica cinza */
 .pl-corpo{padding:0 0 0 2px;display:flex;flex-direction:column;gap:1px}
 /* o texto de um passo longo quebra em vez de sumir: 16 de linha + 2 em cima e embaixo = 20 */
 .pl-item{display:flex;align-items:flex-start;gap:8px;min-height:20px;padding:2px 0;
@@ -214,6 +215,7 @@
 /* ================================== 2. SÓ NO MAC ==================================
    O contrário exato do celular.css, que vale em "(max-width: 820px), (pointer: coarse) and
    (max-width: 1100px)". */
+.p-fim-base{display:none}   /* no celular o dedo já leva até o fim */
 @media (min-width: 821px) and (not (pointer: coarse)), (min-width: 1101px) {
 
   /* ---------- esmaecimento de 28pt acima da pilha ----------
@@ -234,6 +236,20 @@
     background:var(--glass-regular);-webkit-backdrop-filter:var(--blur-glass);backdrop-filter:var(--blur-glass);
     box-shadow:var(--shadow-float)}
   .pane.focus .pane-cmp{border-color:transparent;box-shadow:var(--shadow-float)}
+
+  /* ---------- na largura da conversa (21/12) ----------
+     Em tela larga a caixa ia de ponta a ponta enquanto a conversa parava em 700 no meio. A pilha
+     toda (autorização, perguntas, uso, caixa) e o nome do chat acompanham a coluna. */
+  .pane > .pane-chat ~ :is(.pane-perm,.pane-perguntas,.p-uso,.pane-cmp){box-sizing:border-box;
+    width:calc(100% - 16px);max-width:760px;margin-left:auto;margin-right:auto}
+  .pane > .pane-chat ~ .pane-plano{box-sizing:border-box;width:calc(100% - 32px);max-width:700px;margin-left:auto;margin-right:auto}
+  .pane > .pane-nome{padding-left:max(16px,calc((100% - 700px) / 2))}
+
+  /* "ir para o fim": flutua sobre o pé da conversa */
+  .p-fim-base{display:block;flex:none;height:0;position:relative;z-index:5}
+  .p-fim{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);width:34px;height:34px;padding:0;
+    display:grid;place-items:center;border-radius:17px;border:1px solid var(--line);background:var(--bg3);
+    color:var(--label-1);box-shadow:var(--shadow-float);cursor:pointer}
   /* Uma janela aberta por cima esconde o contorno do chat. Janelas de outra aba não contam. */
   body:has(.espaco:not(.oculta) .pane .p-modal:not(.hidden), .espaco:not(.oculta) .pane .p-visor:not(.hidden), #telaAtalhos:not(.hidden),
     #novaAba:not(.hidden), #modalGrupo:not(.hidden), #popGrupo:not(.hidden), #qdPainel:not(.hidden),
@@ -244,7 +260,7 @@
   /* texto 14/21 com 2 6 4 em volta; placeholder "Mensagem para Claude" em --label-3 */
   .cmp-top{padding:2px 6px 4px}
   .p-input{font:400 14px/21px var(--font-sans);color:var(--label-1);padding:0;min-height:21px}
-  .p-input::placeholder{color:var(--label-3)}
+  .p-input::placeholder{color:var(--label-dica)}
   /* o ditado ao vivo desenha por cima do campo: mesmas medidas, senão a letra dança */
   .p-fantasma{inset:2px 6px 4px;padding:0;font:400 14px/21px var(--font-sans);color:var(--label-1)}
   .pf-parcial{color:var(--label-3);opacity:1}
@@ -362,6 +378,7 @@
     .modo-nome{display:inline}
     .modo-btn.p-modo{justify-content:flex-start}
     .pane-plano{margin:0 28px 8px}
+    .pane > .pane-chat ~ .pane-plano{width:calc(100% - 56px);margin:0 auto 8px}
   }
   /* < 400: modo de envio, plano, quadro e time vão para o "…". Ditado e microfone gravando
      continuam na barra. */
@@ -373,6 +390,8 @@
 
 /* ================================ 3. SÓ NO CELULAR ================================ */
 @media (max-width: 820px), (pointer: coarse) and (max-width: 1100px) {
+  .pp-yes,.pp-no,.pp-sempre{height:40px;padding:0 16px;border-radius:20px}
+  .pp-tecla{display:none}
   /* a fileira do celular é apertada: o anel continua só aparecendo a partir de 20% */
   .p-compactar.baixo{display:none}
   /* A ponta direita (anel · parar · enviar) gruda JUNTA na borda. No celular.css só o enviar e o
@@ -460,7 +479,7 @@
 .pq-ck .ic{width:13px;height:13px}
 .pq-in{flex:1;min-width:0;height:22px;margin:0;padding:0;border:0;background:transparent;color:var(--label-1);
   font:400 13px/17px var(--font-sans);outline:none}
-.pq-in::placeholder{color:var(--label-3)}
+.pq-in::placeholder{color:var(--label-dica)}
 .pq-rodape{display:flex;align-items:center;gap:8px;padding-top:2px}
 .pq-voltar,.pq-seguir{height:28px;padding:0 14px;border:0;border-radius:14px;background:var(--fill-2);color:var(--label-1);
   font:500 13px/16px var(--font-sans);cursor:default}
@@ -560,6 +579,8 @@
 #maisDetalhes .md-ia > :first-child{margin-top:0}
 #maisDetalhes .md-ia > :last-child{margin-bottom:0}
 #maisDetalhes .md-ia p{margin:0 0 8px}
+#maisDetalhes .md-ia :is(ol,ul){margin:0 0 8px;padding-left:20px}
+#maisDetalhes .md-ia li{margin:0 0 4px}
 #maisDetalhes .md-ia code{font:400 12.5px/18px var(--font-mono);padding:1px 4px;border-radius:4px;background:var(--fill-3)}
 #maisDetalhes .md-pensando{display:flex;align-items:center;gap:8px;color:var(--label-2);font-size:13px}
 #maisDetalhes .md-erro{color:var(--status-error)}
@@ -567,7 +588,7 @@
   background:var(--fill-3);box-shadow:inset 0 0 0 1px var(--separator)}
 #maisDetalhes .md-in{flex:1;min-height:20px;max-height:120px;resize:none;border:0;outline:0;background:transparent;color:var(--label-1);
   font:400 14px/20px var(--font-sans);padding:3px 0}
-#maisDetalhes .md-in::placeholder{color:var(--label-3)}
+#maisDetalhes .md-in::placeholder{color:var(--label-dica)}
 #maisDetalhes .md-ir{flex:none;width:28px;height:28px;display:grid;place-items:center;padding:0;border:0;border-radius:50%;
   background:var(--accent);color:var(--on-accent)}
 #maisDetalhes .md-ir .ic{width:14px;height:14px}

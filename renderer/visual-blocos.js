@@ -438,6 +438,33 @@ async function desenharGraficoEm(cartao, spec) {
   return chart;
 }
 
+/* foto do grafico para o celular espelho (o canvas nao viaja no HTML). E um desenho proprio, do tamanho
+   de um celular: o da tela depende da janela do Mac e, numa aba escondida, mede zero. Vai com o fundo do
+   cartao (as letras seguem o tema do Mac). Guardada no canvas: redesenhou, e canvas novo e foto nova. */
+const vbFotos = new WeakMap();
+function fotoDoGrafico(canvas) {
+  if (vbFotos.has(canvas)) return vbFotos.get(canvas);
+  const cartao = canvas.closest('.vb'), est = cartao && vbEstado.get(cartao);
+  if (!est || !est.spec || !window.Chart) return '';
+  const folha = document.createElement('canvas');
+  folha.width = 360; folha.height = vbAlturaGrafico(est.spec);
+  const cfg = configDoGrafico(est.spec);
+  Object.assign(cfg.options, { responsive: false, devicePixelRatio: 3 });
+  let chart = null, url = '';
+  try {
+    chart = new window.Chart(folha, cfg);
+    const pronta = document.createElement('canvas'); pronta.width = folha.width; pronta.height = folha.height;
+    const g = pronta.getContext('2d');
+    g.fillStyle = vbCor('--code-bg', vbEscuro() ? '#1a1a19' : '#fcfcfb');
+    g.fillRect(0, 0, pronta.width, pronta.height);
+    g.drawImage(folha, 0, 0);
+    url = pronta.toDataURL('image/png');
+  } catch (e) { console.warn('[visual] foto do grafico', e); }
+  finally { if (chart) chart.destroy(); }
+  if (url) vbFotos.set(canvas, url);
+  return url;
+}
+
 /* ---------------- diagrama (mermaid) ---------------- */
 let vbFilaMermaid = Promise.resolve();
 let vbContaMermaid = 0;
@@ -530,18 +557,19 @@ function vbMotivo(e, tipo) {
 /* ---------------- botões, troca desenho/código, aviso ---------------- */
 const vbFonte = (cartao) => { const c = cartao.querySelector('.vb-fonte code'); return c ? c.textContent : ''; };
 
+function vbPintarAlternar(cartao, botao) {
+  const codigo = cartao.classList.contains('vb-ver-codigo');
+  botao.innerHTML = codigo ? vbIco('desenho') + '<span>Desenho</span>' : vbIco('codigo') + '<span>Código</span>';
+  botao.title = codigo ? 'Ver o desenho' : 'Ver o código-fonte';
+}
+
 function vbBotoes(cartao) {
   const acoes = cartao.querySelector('.vb-acoes');
   if (!acoes || acoes.childNodes.length) return;
   const alternar = document.createElement('button');
   alternar.type = 'button'; alternar.className = 'vb-bt vb-alternar';
-  const pintar = () => {
-    const codigo = cartao.classList.contains('vb-ver-codigo');
-    alternar.innerHTML = codigo ? vbIco('desenho') + '<span>Desenho</span>' : vbIco('codigo') + '<span>Código</span>';
-    alternar.title = codigo ? 'Ver o desenho' : 'Ver o código-fonte';
-  };
-  alternar.addEventListener('click', (e) => { e.stopPropagation(); cartao.classList.toggle('vb-ver-codigo'); pintar(); });
-  pintar();
+  alternar.addEventListener('click', (e) => { e.stopPropagation(); cartao.classList.toggle('vb-ver-codigo'); vbPintarAlternar(cartao, alternar); });
+  vbPintarAlternar(cartao, alternar);
   const copiar = document.createElement('button');
   copiar.type = 'button'; copiar.className = 'vb-bt vb-copiar bt-copiar'; copiar.title = 'Copiar o código';
   copiar.innerHTML = vbIco('copiar');
@@ -698,6 +726,7 @@ function redesenharVisuais() {
   try { if (typeof panes !== 'undefined') for (const P of panes.values()) if (P && P.solta && P.el) raizes.push(P.el); } catch {}
   for (const c of raizes.flatMap((r) => [...r.querySelectorAll('.vb.vb-pronto')])) {
     if (VB_EXTRAS[c.dataset.vb]) continue;   // mini página não tem desenho de tema para refazer
+    if (c.closest('.pane.espelho .pane-chat')) continue;   // celular: o desenho vem pronto do Mac
     const est = vbEstado.get(c) || {};
     const promessa = c.dataset.vb === 'grafico' && est.spec ? desenharGraficoEm(c, est.spec).catch(() => {}) : desenharMermaidEm(c, vbFonte(c)).catch(() => {});
     vbEstado.set(c, { ...vbEstado.get(c), promessa });

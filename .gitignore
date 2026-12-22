@@ -10,3 +10,5 @@ _backup-*/
 *.log
 config.json
 .subir-sozinho.*
+node_modules
+bancada/prints/

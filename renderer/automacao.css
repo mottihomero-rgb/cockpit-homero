@@ -209,7 +209,7 @@
   background:var(--fill-3);box-shadow:inset 0 0 0 1px var(--separator)}
 #roboAjuda .md-in{flex:1;min-height:20px;max-height:120px;resize:none;border:0;outline:0;background:transparent;color:var(--label-1);
   font:400 14px/20px var(--font-sans);padding:3px 0}
-#roboAjuda .md-in::placeholder{color:var(--label-3)}
+#roboAjuda .md-in::placeholder{color:var(--label-dica)}
 #roboAjuda .md-ir{flex:none;width:28px;height:28px;display:grid;place-items:center;padding:0;border:0;border-radius:50%;
   background:var(--accent);color:var(--on-accent)}
 #roboAjuda .md-ir .ic{width:14px;height:14px}

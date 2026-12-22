@@ -1,6 +1,19 @@
 /* Ponte para o telefone: o mesmo window.api, só que falando por WebSocket com o Mac. */
 (function () {
   window.SEM_ELECTRON = true;   // estamos no telefone, pelo navegador
+  /* Na versão da equipe nenhum aviso fala "Mac": quem usa está num navegador e o Cockpit roda em outro
+     computador. O telefone do dono continua como era. */
+  const raiz = document.documentElement;
+  const TIME = !!(raiz && raiz.classList && raiz.classList.contains('ck-equipe'));
+  // "só funciona no Mac" vira "não funciona no navegador"; o resto ("a conexão com o Mac caiu") troca o nome
+  const SO_DE_LA = /\bsó\b.*\bMac\b|\b(pelo|no|do|é do|são do|sai do) Mac\.?$/i;
+  const semMac = (t) => (!TIME || typeof t !== 'string' || !/\bMac\b/.test(t) ? t
+    : SO_DE_LA.test(t) && !/conexão|consegui|respondeu/i.test(t) ? 'Isto não funciona no navegador.' : t.replace(/Cockpit (do|no) Mac\b/g, 'Cockpit').replace(/\bMac\b/g, 'Cockpit'));
+  const limpar = (r) => {
+    if (!TIME || !r || typeof r !== 'object' || Array.isArray(r)) return r;
+    for (const k of ['error', 'erro', 'motivo']) if (typeof r[k] === 'string') r[k] = semMac(r[k]);
+    return r;
+  };
   document.addEventListener('submit', (ev) => {
     if (ev.target && ev.target.id === 'formSairCelular') {
       window.dispatchEvent(new CustomEvent('cockpit:salvar-rascunhos'));
@@ -8,55 +21,146 @@
   });
   const pend = new Map();
   const ouvintes = Object.create(null);
-  let seq = 0, ws = null, fila = [], religar = null;
+  let seq = 0, ws = null, religar = null;
   let jaConectou = false;
-  /* 16/11: voltar do fundo derruba o cano por 1 ou 2 segundos e a faixa "reconectando ao Mac"
-     piscava toda vez, parecendo que tinha desconectado. A faixa so aparece se a queda durar. */
-  let faixaRel = 0;
-  const mostrarSemMac = () => { clearTimeout(faixaRel); faixaRel = setTimeout(() => document.body.classList.add('sem-mac'), 2500); };
-  const esconderSemMac = () => { clearTimeout(faixaRel); faixaRel = 0; document.body.classList.remove('sem-mac'); };
+  /* 22/12: o servidor se apresenta ao abrir o cano ({tipo:'ola'}). 'instancia' diz quem esta do
+     outro lado: mudou = ele reiniciou no meio, e o que ja tinha saido nao da para repetir. */
+  let pronto = false, instancia = null, apresentacao = 0, segurando = false, quedaDesde = 0;
+  const INCERTO = 'Confira a conversa antes de mandar de novo.';
+  /* A página diz a versão dela ao ligar. Se o Cockpit foi atualizado no meio, o servidor fecha o cano e ela abre de
+     novo já atualizada, com o texto guardado. Com algo que não volta (anexo, gravação, envio no meio), ou se acabou
+     de fazer isso, liga sem dizer a versão e fica como está até a próxima vez. */
+  const VERSAO = (raiz && raiz.dataset && raiz.dataset.v) || '';
+  function versaoParaDizer() {
+    try { if (Date.now() - Number(sessionStorage.getItem('ck-trocou') || 0) < 60000) return ''; } catch (_) { return ''; }
+    if (document.querySelector('.p-anexos > *, .gravando, .zap, .mv-subindo > *') || [...pend.values()].some(p => p.vez)) return '';
+    return VERSAO;
+  }
+  const CAIU = 'A conexão com o Mac caiu. Confira a conversa antes de enviar de novo.';
 
-  function encerrarPedido(id, erro, resposta) {
+  /* ---- a faixa ----
+     16/11: voltar do fundo derruba o cano por 1 ou 2 segundos e a faixa piscava toda vez. Por isso
+     ela espera 2,5 s quando ele acabou de voltar. Com a tela aberta na frente dele, aparece na hora. */
+  let faixaRel = 0, voltouEm = 0;
+  function mostrarSemMac(naHora) {
+    if (naHora) { clearTimeout(faixaRel); faixaRel = 0; document.body.classList.add('sem-mac'); return; }
+    if (faixaRel) return;   // ja esta contando: tentativa de religar que falha nao recomeca o relogio
+    faixaRel = setTimeout(() => { faixaRel = 0; document.body.classList.add('sem-mac'); },
+      document.hidden || Date.now() - voltouEm < 3000 ? 2500 : 900);
+  }
+  function esconderSemMac() { clearTimeout(faixaRel); faixaRel = 0; document.body.classList.remove('sem-mac'); }
+
+  /* ---- numero unico por pedido ----
+     22/12: quem cai e volta manda de novo com o MESMO numero, e o servidor nao faz duas vezes.
+     Leitura que pode rodar outra vez vai sem numero; na duvida, o pedido TEM numero. */
+  const REPETIVEL = /^(sessions:|espelho:estado$|config:get$|fs:|arquivo:ver|arquivo:revisar$|anexo:ler$|sys:|skills:|uso:|git:status$|motores:|catalogo:|agentes:|conta:ler$|cano:)/;
+  const PESADO = /^(sessions:|config:get$|arquivo:|anexo:ler$)/;
+  const novaVez = () => Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+  /* Parar, permissao e resposta de pergunta valem para o que ele VIU na tela: com mais de 30 s de
+     queda voltam com erro, em vez de cair minutos depois em cima de outro trabalho. */
+  const DE_AGORA = (nome, arg) => /^(pane:(interrupt|stop|approve|respond|perguntas|plano)|longe:responder)$/.test(nome)
+    || (nome === 'espelho:cmd' && !!arg && ['parar', 'clique', 'tecla', 'valor', 'motor', 'fechar'].includes(arg.tipo));
+  const TETO_QUEDA = 30000;
+
+  function encerrarPedido(id, erro, resposta, incerto) {
     const p = pend.get(id);
     if (!p) return;
-    pend.delete(id); clearTimeout(p.timer);
-    fila = fila.filter(x => x.id !== id);
-    erro ? p.rej(new Error(erro)) : p.res(resposta);
+    pend.delete(id); clearTimeout(p.relogio); clearTimeout(p.fora);
+    if (!erro) return p.res(limpar(resposta));
+    const e = new Error(semMac(erro));
+    if (incerto) e.incerto = true;
+    p.rej(e);
+  }
+  function vencer(p) {
+    encerrarPedido(p.id, 'O Mac não respondeu.');
+    if (p.nome === 'detalhe:perguntar' && ws && ws.readyState === 1) chamar('detalhe:cancelar', { requestId: p.requestId }).catch(() => {});
+  }
+  // o prazo de 120 s so corre com conexao: comeca quando o pedido sai e para quando o cano cai
+  function sair(p) {
+    try { ws.send(p.txt); } catch (e) { return encerrarPedido(p.id, (e && e.message) || 'Não consegui enviar para o Mac.'); }
+    p.saiu = true; p.instancia = instancia;
+    clearTimeout(p.fora); p.fora = 0; clearTimeout(p.relogio);
+    p.relogio = setTimeout(() => vencer(p), p.prazo);
+    if (p.vez) {
+      avisarSaida(p);
+      bater();   // cano que parece aberto e morreu: descobre em 4 s, nao no proximo ciclo
+    }
+  }
+  function avisarSaida(p) { if (p.vez) window.dispatchEvent(new CustomEvent('cockpit:saiu', { detail: { vez: p.vez, instancia: p.instancia } })); }
+  function armarFora(p) {
+    if (!p.deAgora || p.fora || !quedaDesde) return;
+    p.fora = setTimeout(() => encerrarPedido(p.id, 'A conexão caiu. Confira antes de tentar de novo.'),
+      Math.max(0, quedaDesde + TETO_QUEDA - Date.now()));
+  }
+
+  function apresentado(quem) {
+    if (!pronto) return despachar(quem);
+    instancia = quem;   // o que saiu antes da apresentacao chegar: anota para quem foi
+    for (const p of pend.values()) if (p.saiu && !p.instancia) { p.instancia = quem; avisarSaida(p); }
+  }
+  // o cano esta pronto: manda o que esta guardado, na ordem
+  function despachar(quem) {
+    if (pronto) return;
+    clearTimeout(apresentacao); segurando = false;
+    pronto = true; instancia = quem; quedaDesde = 0;
+    esconderSemMac();
+    for (const p of [...pend.values()]) {
+      if (!p.saiu || !p.vez || (quem && p.instancia === quem)) sair(p);
+      // ja tinha saido e nao da para saber se foi feito: nao repete
+      else encerrarPedido(p.id, quem ? INCERTO : CAIU, null, true);
+    }
+    const reconectou = jaConectou; jaConectou = true;
+    window.dispatchEvent(new CustomEvent('cockpit:conectado', { detail: { reconectou } }));
+  }
+  // o cano caiu: nada e jogado fora, so o relogio para
+  function caiu(naHora) {
+    const estava = pronto;
+    pronto = false; segurando = false; clearTimeout(apresentacao); pararBatida();
+    if (!quedaDesde) quedaDesde = Date.now();
+    for (const p of pend.values()) { clearTimeout(p.relogio); armarFora(p); }
+    mostrarSemMac(naHora);
+    if (estava) window.dispatchEvent(new CustomEvent('cockpit:cano', { detail: { ligado: false } }));
+  }
+  function derrubar(naHora) {
+    const velho = ws; ws = null;   // o onclose do velho vem atrasado e e ignorado
+    if (velho) { try { velho.close(); } catch (_) {} }
+    caiu(naHora);
+    ligar();
   }
 
   function ligar() {
     clearTimeout(religar);
     if (ws && (ws.readyState === 0 || ws.readyState === 1)) return;
-    ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
+    ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws?ola=' + versaoParaDizer());
     const conexao = ws;
+    // rede que engole tudo deixa a ligacao "abrindo" para sempre: 8 s e tenta outra
+    const demora = conexao.readyState === 0 ? setTimeout(() => { if (ws === conexao && conexao.readyState === 0) derrubar(false); }, 8000) : 0;
     ws.onopen = () => {
+      clearTimeout(demora);
       if (ws !== conexao) return;
-      esconderSemMac();
-      const aguardando = fila; fila = [];
-      aguardando.forEach(x => {
-        if (!pend.has(x.id)) return;
-        try { conexao.send(x.txt); }
-        catch (_) { encerrarPedido(x.id, 'A conexão com o Mac caiu. Confira a conversa antes de enviar de novo.'); }
-      });
-      const reconectou = jaConectou; jaConectou = true;
-      window.dispatchEvent(new CustomEvent('cockpit:conectado', { detail: { reconectou } }));
+      // so o que ja tinha saido precisa saber se o servidor e o mesmo; sem isso, vai na hora
+      if (![...pend.values()].some(p => p.saiu && p.vez)) return despachar(null);
+      segurando = true;
+      apresentacao = setTimeout(() => despachar(null), 1500);
     };
     ws.onclose = (ev) => {
+      clearTimeout(demora);
       if (ws !== conexao) return;
-      mostrarSemMac();
-      // Nunca repetir um envio que talvez já tenha chegado ao Mac.
-      for (const id of [...pend.keys()]) encerrarPedido(id, 'A conexão com o Mac caiu. Confira a conversa antes de enviar de novo.');
+      caiu(false);
       if (ev.code === 1008 && /sessao/.test(ev.reason || '')) {
         window.dispatchEvent(new CustomEvent('cockpit:salvar-rascunhos'));
+        if (/versao/.test(ev.reason)) try { sessionStorage.setItem('ck-trocou', String(Date.now())); } catch (_) {}
         location.replace('/'); return;
       }
       religar = setTimeout(ligar, document.hidden ? 1500 : 400);
     };
     ws.onmessage = (ev) => {
       if (ws !== conexao) return;
+      pararBatida();   // chegou qualquer coisa: o cano esta vivo
       let m; try { m = JSON.parse(ev.data); } catch { return; }
       if (!m || typeof m !== 'object' || Array.isArray(m)) return;
-      if (m.tipo === 'resposta') {
+      if (m.tipo === 'ola') apresentado(String(m.instancia || '') || null);
+      else if (m.tipo === 'resposta') {
         encerrarPedido(m.id, m.erro, m.resposta);
       } else if (m.tipo === 'evento') {
         (ouvintes[m.canal] || []).slice().forEach(f => {
@@ -65,41 +169,61 @@
       }
     };
   }
-  ligar();
 
-  const chamar = (nome, arg) => new Promise((res, rej) => {
+  const chamar = (nome, arg, vezDele) => new Promise((res, rej) => {
     const id = ++seq;
     const detalhe = nome === 'detalhe:perguntar';
-    const timer = setTimeout(() => {
-      encerrarPedido(id, 'O Mac não respondeu.');
-      if (detalhe && ws && ws.readyState === 1) chamar('detalhe:cancelar', { requestId: arg && arg.requestId }).catch(() => {});
-    }, detalhe ? 185000 : 120000);
-    pend.set(id, { res, rej, timer });
-    try {
-      const txt = JSON.stringify({ tipo: 'chamada', id, nome, arg });
-      if (ws && ws.readyState === 1) ws.send(txt); else fila.push({ id, txt });
-    } catch (e) { encerrarPedido(id, (e && e.message) || 'Não consegui enviar para o Mac.'); }
+    // prints e mudanças de uma resposta: só leitura, e grande. Caiu no meio, pede de novo inteiro
+    const soLer = nome === 'espelho:cmd' && !!arg && arg.tipo === 'pegar' && !arg.acao;
+    const p = { id, nome, res, rej, relogio: 0, fora: 0, saiu: false, instancia: null,
+      vez: REPETIVEL.test(nome) || soLer ? null : (vezDele || novaVez()), deAgora: DE_AGORA(nome, arg),
+      prazo: detalhe ? 185000 : 120000, requestId: detalhe ? arg && arg.requestId : null };
+    try { p.txt = JSON.stringify({ tipo: 'chamada', id, nome, arg, ...(p.vez ? { vez: p.vez } : {}) }); }
+    catch (e) { return rej(new Error((e && e.message) || 'Não consegui enviar para o Mac.')); }
+    // mandar arquivo ou audio grande demora: a batida atras dele espera mais
+    p.pesado = soLer || p.txt.length > 65536 || PESADO.test(nome) || (nome === 'espelho:estado' && !(arg && arg.desde));
+    pend.set(id, p);
+    if (ws && ws.readyState === 1 && !segurando) sair(p); else armarFora(p);
   });
 
+  /* ---- a batida ----
+     22/12: com a tela a vista, uma pergunta boba a cada 10 s. Sem nada de volta em 4 s, o cano
+     esta morto mesmo dizendo "aberto": derruba, liga de novo e mostra a faixa. */
+  let batida = 0;
+  function pararBatida() { clearTimeout(batida); batida = 0; }
+  function bater(espera, suave) {
+    if (!pronto || document.hidden || batida || !ws || ws.readyState !== 1) return;
+    const velho = ws;
+    try { velho.send(JSON.stringify({ tipo: 'chamada', id: 'batida', nome: 'cano:batida' })); } catch (_) { return; }
+    const grande = velho.bufferedAmount > 65536 || [...pend.values()].some(p => p.saiu && p.pesado);
+    batida = setTimeout(() => { batida = 0; if (ws === velho) derrubar(!suave); }, espera || (grande ? 30000 : 4000));
+  }
+  if (typeof setInterval === 'function') setInterval(() => bater(), 10000);
+  ligar();
+
   window.addEventListener('online', ligar);
+  window.addEventListener('offline', () => { if (ws) derrubar(true); });
   /* 16/11: o iPhone congela a pagina no fundo e, ao voltar, as vezes entrega um WebSocket que
      diz "aberto" mas morreu no caminho. Sem conferir, nada chegava e nada saia ate ele recarregar.
      Agora: voltou, pergunta algo bobo ao Mac; sem resposta em 2,5 s, derruba e liga de novo. */
-  let conferindo = false;
   function conferirCano() {
-    if (!ws || ws.readyState !== 1 || conferindo) { ligar(); return; }
-    conferindo = true;
-    const velho = ws;
-    let respondeu = false;
-    chamar('sys:home').then(() => { respondeu = true; }).catch(() => {}).finally(() => { conferindo = false; });
-    setTimeout(() => {
-      if (respondeu || ws !== velho) return;
-      try { velho.close(); } catch (_) {}
-      if (ws === velho) { ws = null; ligar(); }
-    }, 2500);
+    voltouEm = Date.now();
+    // caiu enquanto estava no fundo: a faixa recomeca a contagem, para nao piscar na volta
+    if (quedaDesde) { esconderSemMac(); mostrarSemMac(false); }
+    if (!ws || ws.readyState !== 1) { ligar(); return; }
+    pararBatida(); bater(2500, true);
   }
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) conferirCano(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) pararBatida(); else conferirCano(); });
   window.addEventListener('pageshow', () => conferirCano());
+
+  // o que a tela precisa saber do cano (balao esperando, rascunho de envio pendente)
+  window.CANO = {
+    ligado: () => pronto,
+    instancia: () => instancia,
+    novaVez,
+    // depois de recarregar: aquele numero chegou a ser feito?
+    feito: (vez) => chamar('cano:feito', { vez }),
+  };
 
   /* ---- escolher foto ou video pelo telefone ----
      O <input type="file"> e a unica janela de arquivo que o Safari abre. O que ele escolher sobe
@@ -229,12 +353,12 @@
         try { r = await mandarProMac(f); }
         catch (e) { r = { error: (e && e.message) || 'erro' }; }
         const caminho = r && r.arquivo;
-        if (!caminho) { alert('Não consegui mandar para o Mac: ' + ((r && r.error) || 'erro')); return responder([]); }
+        if (!caminho) { alert(semMac('Não consegui mandar para o Mac: ' + ((r && r.error) || 'erro'))); return responder([]); }
         if (!respondeu) return responder([caminho]);
         /* Chegou atrasado: quem ia anexar ja desistiu. Em vez de jogar o arquivo fora (foi isso
            que aconteceu no video dele), anexa direto no painel guardado la em cima. */
         try { await window.anexar(P, [caminho]); }
-        catch (_) { alert('Mandei pro Mac, mas não consegui anexar. O arquivo está em: ' + caminho); }
+        catch (_) { alert(semMac('Mandei para o Mac, mas não consegui anexar. O arquivo está em: ' + caminho)); }
       });
 
       /* Cancelar o seletor nem sempre avisa: sem estas tres redes a promessa ficaria pendurada
@@ -297,8 +421,19 @@
     try { delete g.prompts; window.localStorage.setItem(GAVETA, JSON.stringify(g)); } catch (_) {}
   }
 
+  /* Time: as abas ficam guardadas neste navegador, por pessoa (recarregar volta como estava). No celular do Mac
+     não: lá quem manda nas abas é o espelho. */
+  let chaveAbas = '';
+
   async function lerConfig() {
     const doMac = (await chamar('config:get')) || {};
+    if (doMac.equipe && doMac.equipe.login && document.documentElement?.classList?.contains('ck-equipe')) {
+      chaveAbas = 'cockpit:equipe-abas:' + doMac.equipe.login;
+      try {
+        const g = JSON.parse(localStorage.getItem(chaveAbas) || 'null');
+        if (g && Array.isArray(g.abas) && g.abas.length) { doMac.abas = g.abas; doMac.abaAberta = g.abaAberta || 0; window.ckAbasGuardadas = true; }
+      } catch { /* sem o guardado, abre como o servidor manda */ }
+    }
     /* 16/11 (espelho): se o Mac sabe espelhar, as abas e os chats daqui vem DELE, ao vivo
        (espelho.js). Sem isto o celular remontava as abas do config como chats proprios e,
        ao mandar mensagem, brigava com o Mac pela mesma conversa. Mac antigo: segue como era. */
@@ -326,6 +461,9 @@
   }
 
   function guardarConfig(cfg) {
+    if (chaveAbas && !window.ckSaindo && cfg && Array.isArray(cfg.abas)) {
+      try { localStorage.setItem(chaveAbas, JSON.stringify({ abas: cfg.abas, abaAberta: cfg.abaAberta || 0 })); } catch { /* sem espaço no navegador: só não guarda */ }
+    }
     const g = lerGaveta();   // fresca do disco: pode ter chave que OUTRA aba acabou de gravar
     for (const k of AJUSTES_DO_TELEFONE) {
       const meu = cfg ? cfg[k] : undefined;
@@ -342,8 +480,17 @@
     return Promise.resolve(true);
   }
 
+  /* Link de fora abre numa aba solta: ligada à do Cockpit, o site conseguia trocá-la por uma tela de senha falsa.
+     Só http, https e e-mail; caminho sem endereço vale como deste próprio servidor. */
+  function abrirAba(u) {
+    let p = ''; try { p = new URL(u, window.location.href).protocol; } catch (_) {}
+    if (p === 'http:' || p === 'https:' || p === 'mailto:') window.open(u, '_blank', 'noopener,noreferrer');
+    return Promise.resolve();
+  }
+
   window.api = {
     getConfig: () => lerConfig(),
+    daEquipe: (nome, arg) => chamar(`equipe:${nome}`, arg),   // só existe no servidor do time (renderer/equipe.js)
     // Guarda so aqui no celular, nas chaves de AJUSTES_DO_TELEFONE la de cima. Nada sobe pro
     // Mac: quem manda nas abas do Mac e o Mac.
     setConfig: (cfg) => guardarConfig(cfg),
@@ -351,19 +498,19 @@
     pessoal: () => chamar('sys:pessoal'),
     // no telefone estas tres nao existem: quem abre janela do sistema e o Mac. Responder na
     // hora evita o toque ficar 2 minutos esperando uma resposta que nunca vem.
-    pickFolder: () => { alert('No iPhone use o campo de caminho ou os atalhos: a janela de pastas só abre no Mac.'); return Promise.resolve(null); },
+    pickFolder: () => { alert(semMac('No iPhone use o campo de caminho ou os atalhos: a janela de pastas só abre no Mac.')); return Promise.resolve(null); },
     listDir: (d) => chamar('fs:list', d),
     readFile: (f) => chamar('fs:read', f),
     openPath: (p) => chamar('shell:open', p),
-    abrirLink: (u) => { window.open(u, '_blank'); return Promise.resolve(); },
+    abrirLink: abrirAba,
     paneStart: (o) => chamar('pane:start', o),
-    paneSend: (o) => chamar('pane:send', o),
+    paneSend: (o, vez) => chamar('pane:send', o, vez),
     paneRespond: (o) => chamar('pane:respond', o),
     panePerguntas: (o) => chamar('pane:perguntas', o),
     panePlano: (o) => chamar('pane:plano', o),
     sessionTempo: (o) => chamar('sessions:tempo', o),
     paneSettings: (o) => chamar('pane:settings', o),
-    paneSteer: (o) => chamar('pane:steer', o),
+    paneSteer: (o, vez) => chamar('pane:steer', o, vez),
     paneCompactar: (o) => chamar('pane:compactar', o),
     paneInterrupt: (o) => chamar('pane:interrupt', o),
     paneStop: (o) => chamar('pane:stop', o),
@@ -371,6 +518,10 @@
     // so leitura: o celular usa isso pra saber se perdeu evento enquanto estava dormindo (R2-012)
     paneEstado: (o) => chamar('pane:estado', o),
     codexModels: () => chamar('codex:models'),
+    // a lista de modelos do Mac (no time, a do servidor), inclusive quando ela muda com a tela aberta
+    catalogoEstado: () => chamar('catalogo:estado'),
+    onCatalogoAtualizado: (cb) => { (ouvintes['catalogo:atualizado'] = ouvintes['catalogo:atualizado'] || []).push(cb); },
+    onSessaoRenomeada: (cb) => { (ouvintes['sessao:renomeada'] = ouvintes['sessao:renomeada'] || []).push(cb); },
     codexApiStatus: () => chamar('codex:api-status'),
     codexApiKey: () => Promise.resolve({ error: 'Guarde a chave pelo Mac.' }),
     codexApiTest: () => Promise.resolve({ error: 'Teste a chave pelo Mac.' }),
@@ -425,9 +576,9 @@
     pickFiles: (tipo) => {
       // 26/09: o "Anexar arquivo" do + pede 'tudo'; no telefone isso é a galeria/arquivos dele
       if (tipo === 'image' || tipo === 'tudo') return escolherArquivo();
-      alert(tipo === 'folder'
+      alert(semMac(tipo === 'folder'
         ? 'No iPhone escreva o caminho da pasta na mensagem: a janela de pastas só abre no Mac.'
-        : 'No iPhone dá para anexar foto e vídeo (use "Enviar foto ou vídeo" ou "Fotografar"). Outro tipo de arquivo, só pelo Mac.');
+        : 'No iPhone dá para anexar foto e vídeo (use "Enviar foto ou vídeo" ou "Fotografar"). Outro tipo de arquivo, só pelo Mac.'));
       return Promise.resolve([]);
     },
     pickPhoto: () => Promise.resolve(null),
@@ -569,11 +720,11 @@
     // no telefone nao faz sentido mexer no servidor nem abrir janela do Mac
     webEstado: () => Promise.resolve({ ligado: true, endereco: location.origin, senha: '' }),
     webLigar: () => Promise.resolve({ ligado: true, endereco: location.origin, senha: '' }),
-    openUrl: (u) => { window.open(u, '_blank'); return Promise.resolve(); },
+    openUrl: abrirAba,
     onPaneEvent: (cb) => { (ouvintes['pane:event'] = ouvintes['pane:event'] || []).push(cb); },
     // espelho do Mac (espelho.js): o retrato e as mudancas dos chats da janela principal
     espelhoEstado: (o) => chamar('espelho:estado', o),
-    espelhoCmd: (o) => chamar('espelho:cmd', o),
+    espelhoCmd: (o, vez) => chamar('espelho:cmd', o, vez),
     onEspelho: (cb) => { (ouvintes['espelho'] = ouvintes['espelho'] || []).push(cb); },
     onCodexEvent: (cb) => { (ouvintes['codex:event'] = ouvintes['codex:event'] || []).push(cb); },
     onMenu: () => {},
@@ -630,6 +781,11 @@
     telegramEstado: () => Promise.resolve({}),
     planoGuardar: () => Promise.resolve({ ok: false }),
   };
+  // as respostas prontas daqui de cima também passam pela limpeza na versão da equipe
+  if (TIME) for (const k of Object.keys(window.api)) {
+    const f = window.api[k];
+    window.api[k] = (...a) => { const r = f(...a); return r && typeof r.then === 'function' ? r.then(limpar) : r; };
+  }
 
   /* ---- rede de seguranca: nunca mais travar por falta de uma funcao ----
      O app.js e o MESMO arquivo no Mac e no telefone. Toda vez que alguem cria uma funcao nova
@@ -648,7 +804,7 @@
       if (typeof nome !== 'string' || nome in alvo) return alvo[nome];
       if (FORA_DA_REDE.has(nome) || !/^[a-z][A-Za-z0-9_]*$/.test(nome)) return undefined;
       console.warn('[cockpit] o web.js nao tem "' + nome + '": respondendo que so funciona no Mac.');
-      return () => Promise.resolve({ ok: false, error: 'Isto só funciona no Mac.' });
+      return () => Promise.resolve(limpar({ ok: false, error: 'Isto só funciona no Mac.' }));
     },
   });
 })();

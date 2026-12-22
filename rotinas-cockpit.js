@@ -336,6 +336,7 @@ async function criar(pedido, deps) {
   try {
     fs.mkdirSync(pathPadrao.join(dir, 'Resultados'), { recursive: true });
     fs.writeFileSync(runner, fs.readFileSync(deps.runnerFonte));
+    try { fs.writeFileSync(pathPadrao.join(dir, 'registro.js'), fs.readFileSync(pathPadrao.join(pathPadrao.dirname(deps.runnerFonte), 'registro.js'))); } catch {}   // a máscara do saida.log
     try { fs.chmodSync(runner, 0o755); } catch {}
     fs.writeFileSync(pathPadrao.join(dir, 'rotina.json'), JSON.stringify(cfg, null, 2) + '\n');
     // pasta vigiada: o que já está lá agora não é "novo"

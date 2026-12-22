@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+require('./provedores-no-vm.cjs');
 const { loadMain } = require('./main-harness.cjs');
 
 const mainSrc = fs.readFileSync(path.join(__dirname, '../main.js'), 'utf8');

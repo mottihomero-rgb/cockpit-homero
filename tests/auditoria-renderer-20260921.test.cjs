@@ -189,7 +189,7 @@ test('visor conserva o arquivo mais recente quando a leitura anterior chega depo
   const c = context(['verArquivo', 'posicionarVisor', 'cabecaVisor']), P = pane(c), v = element(), body = element(), pre = element();
   v.nodes = Object.fromEntries(['.visor-corpo', '.visor-nome', '.visor-x', '.visor-abrir'].map(s => [s, s === '.visor-corpo' ? body : element()]));
   body.nodes = { pre }; P.el.nodes['.p-visor'] = v;
-  c.fecharVisor = () => {}; c.NA_VPS = () => false; c.tamanhoBonito = () => '1 B';
+  c.fecharVisor = () => {}; c.avisarQuemEspera = () => {}; c.NA_VPS = () => false; c.tamanhoBonito = () => '1 B';
   const a = deferred(), b = deferred(); c.lerParaVisor = p => p === '/a' ? a.promise : b.promise;
   const first = c.verArquivo(P, '/a'), second = c.verArquivo(P, '/b');
   b.resolve({ nome: 'b', tipo: 'texto', dados: 'novo' }); await second;

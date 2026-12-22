@@ -15,6 +15,12 @@ if (i < 0 || f < 0) throw new Error('trecho das IAs de chave não encontrado no 
 const caixa = {};
 vm.runInNewContext(src.slice(i, f) + '\nthis.r = { PROVEDORES_UI, PROVEDORES_IDS, EH_PROVEDOR, motorDaLista };', caixa);
 const AJUDAS = caixa.r;
+/* 21/12/2026: o app do Mac, o celular e o Cockpit da Equipe viraram um código só. Nos testes vale o lado do Mac. */
+const linha = (ini) => { const a = src.indexOf(ini); if (a < 0) throw new Error('não achei no app.js: ' + ini); return src.slice(a, src.indexOf('\n', a)); };
+const mac = {};
+vm.runInNewContext(linha('const barraNormal =') + '\n' + linha('const EXT_DE_ARQUIVO =') + '\nthis.r = { barraNormal, EXT_DE_ARQUIVO };', mac);
+Object.assign(AJUDAS, mac.r, { EQUIPE: false, NOME_RAIZ: 'Mac inteiro', abrirEntregaDaFala() {}, abrirSozinho() {}, caminhoDe: (f) => (f && f.path) || '',
+  caminhoCompleto: (P, c) => String(c || '') });
 
 const completar = (obj) => {
   if (obj && typeof obj === 'object') for (const k of Object.keys(AJUDAS)) if (!(k in obj)) obj[k] = AJUDAS[k];

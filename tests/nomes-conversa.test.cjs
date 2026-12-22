@@ -611,6 +611,8 @@ test('estabilidade: a IA pode responder MANTER, e o main devolve o nome atual', 
   assert.equal(nomes.interpretarSaida('MANTER', 'Mapa dos Robôs'), 'Mapa dos Robôs');
   assert.equal(nomes.interpretarSaida('**Manter**', 'Mapa dos Robôs'), 'Mapa dos Robôs');
   assert.equal(nomes.interpretarSaida('MANTER', ''), '', 'sem nome atual, MANTER nao e nome');
+  assert.equal(nomes.interpretarSaida('Título atual descreve o trabalho', 'Opus e Sonnet Novos'), 'Opus e Sonnet Novos', 'explicação da IA não vira nome');
+  assert.equal(nomes.interpretarSaida('O título já serve. MANTER', 'Opus e Sonnet Novos'), 'Opus e Sonnet Novos');
   const h = loadMain();
   h.put(h.HOME + '/.local/bin/claude', '#!/bin/sh');
   const pronto = h.call('sessao:nomeCurto', { mensagens: ['organiza os robôs'], atual: 'Mapa dos Robôs' });

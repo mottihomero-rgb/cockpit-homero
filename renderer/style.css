@@ -357,6 +357,21 @@ body.foco .exec,body.foco .think{display:none !important}
 .tool-st.run{color:var(--yellow)}.tool-st.ok{color:var(--green)}.tool-st.err{color:var(--red)}
 .note{padding:2px 18px 8px;font-size:11.5px;color:var(--fg-dim);user-select:text}
 .note.err{color:var(--red)}
+/* erro de conta: um cartão só, com o que resolve */
+.erro-conta{display:flex;align-items:center;gap:10px;margin:2px 0 14px;padding:12px 12px 12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--bg2);user-select:text}
+.erro-conta>.ic{flex:none;width:18px;height:18px;color:var(--red)}
+.erro-conta div{flex:1;min-width:0;overflow-wrap:anywhere}
+.erro-conta b{display:block;font:600 14px/18px var(--sans);color:var(--fg-strong)}
+.erro-conta span{font:400 13px/17px var(--sans);color:var(--fg-dim)}
+.erro-conta button{flex:none;height:30px;padding:0 12px;border:0;border-radius:8px;background:var(--accent);color:var(--sobre-accent);font:600 13px/30px var(--sans);cursor:pointer}
+.erro-conta:has(~ .msg.user) button{display:none}   /* a conversa já andou (trocou sozinho ou ele mandou de novo): sobra o registro */
+/* o Cockpit agiu sozinho */
+.linha-auto{display:flex;align-items:center;gap:10px;margin:2px 0 12px;font-size:11.5px;color:var(--fg-dim);white-space:nowrap}
+.linha-auto span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.linha-auto button{flex:none;border:0;background:none;padding:0;font:inherit;color:var(--link);cursor:pointer}
+/* de que conta é a lista de conectores, embaixo do título */
+.mo-dono{display:block;font:400 11.5px/15px var(--sans);color:var(--fg-dim)}
+.mo-dono:empty{display:none}
 
 /* o fundo era um preto cravado no codigo. No tema claro dava texto cinza-escuro sobre quase
    preto: a barra que pergunta "posso rodar tal comando?" ficava ilegivel justo na hora de
@@ -390,7 +405,7 @@ body.foco .exec,body.foco .think{display:none !important}
 .p-input{width:100%;background:none;border:none;outline:none;resize:none;color:var(--fg);
   font:13px/1.55 var(--sans);max-height:190px;padding:2px 0;user-select:text;display:block;
   overflow-wrap:anywhere}
-.p-input::placeholder{color:var(--fg-fraco)}
+.p-input::placeholder{color:var(--label-dica)}
 /* ---- ditado ao vivo: a fala aparece apagadinha por cima da caixa ----
    O texto vive numa camada por cima do textarea (que fica invisivel por baixo, ainda medindo a
    altura e guardando o valor). E o unico jeito de ter DUAS cores no mesmo campo: textarea nao
@@ -831,7 +846,7 @@ textarea.cxq-input{min-height:62px;resize:vertical}
 .side-busca{margin:0 8px 5px;padding:4px 8px;background:var(--fundo-fundo);border:1px solid var(--line2);
   border-radius:7px;color:var(--fg);font:11.5px var(--sans);outline:none}
 .side-busca:focus{border-color:var(--accent)}
-.side-busca::placeholder{color:var(--fg-fraco)}
+.side-busca::placeholder{color:var(--label-dica)}
 /* No iPhone o Safari da zoom sozinho em campo com letra menor que 16px, e a tela
    fica torta ate pincar de volta. No telefone a letra sobe pra 16 e o espaco de
    dentro encolhe, pra caixa continuar do mesmo tamanho. */
@@ -1394,6 +1409,12 @@ body.arrastando-aba,body.arrastando-aba *{cursor:grabbing !important}
 .ag-vazio{max-width:420px;margin:60px auto 0;text-align:center}
 .ag-vazio-tit{font-size:14px;font-weight:600;color:var(--fg-strong);margin-bottom:8px}
 .ag-vazio-txt{font-size:12.5px;color:var(--fg-dim);line-height:1.6}
+/* sem ajudante: janelinha, sem o nome do chat no topo (ele é o que alargava) */
+#agPainel .ag-cx.vazio{width:auto;min-width:240px;height:auto}
+#agPainel .ag-cx.vazio :is(.ag-sub,.ag-conta){display:none}
+#agPainel .ag-cx.vazio .ag-corpo{flex:none;padding:14px 20px 18px}
+#agPainel .ag-cx.vazio .ag-vazio{margin:0}
+#agPainel .ag-cx.vazio .ag-vazio-tit{margin:0}
 
 /* o botão na barra de baixo, ao lado do modelo.
    O número só existe quando há agente: com o <span> vazio ligado, o gap do flex continuava

@@ -15,11 +15,12 @@ function arquivosDoInstalador() {
     for (const n of fs.readdirSync(d, { withFileTypes: true })) {
       const f = path.join(d, n.name);
       if (n.isDirectory()) { if (n.name !== 'vendor' && n.name !== 'logos') andar(f); }
+      else if (n.name.startsWith('equipe')) continue;   // só do time: fica fora do instalador e do código público
       else if (/\.(js|cjs|html|css|json)$/.test(n.name)) lista.push(f);
     }
   };
   andar(path.join(raiz, 'renderer'));
-  for (const n of fs.readdirSync(raiz)) if (/\.js$/.test(n)) lista.push(path.join(raiz, n));
+  for (const n of fs.readdirSync(raiz)) if (/\.js$/.test(n) && !n.startsWith('equipe-')) lista.push(path.join(raiz, n));
   lista.push(path.join(raiz, 'package.json'));
   return lista;
 }
@@ -37,7 +38,11 @@ test('nenhum nome, pasta ou servidor pessoal no código que vai no instalador', 
 test('sem o pessoal.json: sem servidor, sem vault e a instrução do Codex só pede o idioma', async () => {
   const h = loadMain({ pessoal: null });
   const info = await h.call('sys:pessoal');
-  assert.deepStrictEqual(JSON.parse(JSON.stringify(info)), { servidor: false, pastasServidor: [], nome: '' });
+  // a versão do programa vai junto (linha dos Ajustes) e não é dado pessoal. O número não se
+  // confere aqui (o harness não carrega o package.json): quem confere é a prova mac-431.
+  const { versao, ...resto } = JSON.parse(JSON.stringify(info));
+  assert.strictEqual(typeof versao, 'string');
+  assert.deepStrictEqual(resto, { servidor: false, pastasServidor: [], nome: '' });
   const r = await h.call('vault:salvar', { titulo: 't', cwd: h.HOME, motor: 'Claude', texto: 'x' });
   assert.ok(r.error, 'sem vault configurado tem que recusar');
   const instr = h.evaluate('instrucoesCasa()');

@@ -69,6 +69,25 @@
     });
     return linhas.join('\n');
   }
+  // "Tela cheia" do player da peça: sem isto ela só enchia o painel. A camada do topo (popover)
+  // cobre a janela sem mudar a peça de lugar, porque mudar de lugar recarrega a página dela.
+  function ligarTelaCheia(peca, janela) {
+    let cheia = false;
+    const por = sim => {
+      if (sim === cheia) return; cheia = sim;
+      if (sim) {
+        peca.classList.add('rev-cheia'); peca.setAttribute('popover', 'manual');
+        try { peca.showPopover(); } catch { peca.removeAttribute('popover'); }
+      } else {
+        try { peca.hidePopover(); } catch {} peca.removeAttribute('popover'); peca.classList.remove('rev-cheia');
+      }
+      janela(sim);
+    };
+    peca.addEventListener('enter-html-full-screen', () => por(true));
+    peca.addEventListener('leave-html-full-screen', () => por(false));
+    return () => por(false);
+  }
+
   function abrir({ corpo, dados, chaveConversa, enviar, conferir }) {
     const chave = 'cockpit:revisao:' + JSON.stringify([chaveConversa, dados.path]);
     let salvo;
@@ -95,10 +114,10 @@
     const menos = botao('rev-zoom-bt', '−', () => mudarZoom(-.25)), mais = botao('rev-zoom-bt', '+', () => mudarZoom(.25));
     menos.setAttribute('aria-label', 'Diminuir zoom'); mais.setAttribute('aria-label', 'Ampliar zoom');
     zoomCx.append(menos, zoomTxt, mais); barra.insertBefore(zoomCx, gap);
-    const dica = el('div', 'rev-dica', 'Selecione um trecho e toque em Ajustar, ou marque uma área.'); dica.setAttribute('role', 'status');
+    const dica = el('div', 'rev-dica'); dica.setAttribute('role', 'status');
     const main = el('div', 'rev-main'), palco = el('div', 'rev-palco'), lateral = el('aside', 'rev-lateral');
     lateral.setAttribute('aria-label', 'Ajustes deste arquivo');
-    const lista = el('div', 'rev-lista'), vazio = el('p', 'rev-vazio', 'Seus pedidos de alteração ficam aqui.');
+    const lista = el('div', 'rev-lista'), vazio = el('p', 'rev-vazio', 'Nenhum ajuste');
     lateral.append(el('div', 'rev-lista-titulo', 'Ajustes'), lista, vazio);
     main.append(palco, lateral); root.append(barra, dica, main);
     const ajustar = botao('rev-ajustar', 'Ajustar', () => { if (selecao) comentar(selecao); }); ajustar.hidden = true;
@@ -163,7 +182,7 @@
       if (camadaArea) camadaArea.hidden = !ativar;
       if (webview) { try { webview.send('site:modo', ativar); } catch {} }
       ajustar.hidden = true;
-      recado(ativar ? 'Arraste sobre a parte que quer ajustar.' : (dados.tipo === 'site' ? 'Selecione um texto da página e toque em Ajustar, ou marque uma área.' : 'Selecione um trecho e toque em Ajustar, ou marque uma área.'));
+      recado(ativar ? 'Arraste sobre a parte que quer ajustar.' : '');
     }
     function comentar(s, indice = null) {
       if (enviando) return;
@@ -390,7 +409,7 @@
       await renderizar(paginas.firstElementChild); if (destruido) return;
       observer = new IntersectionObserver(entries => { for (const e of entries) if (e.isIntersecting) renderizar(e.target); }, { root: palco, rootMargin: '600px' });
       for (const folha of paginas.children) observer.observe(folha);
-      ligarSelecao(); if (!dica.classList.contains('rev-erro') && dica.textContent === 'Abrindo PDF…') recado('Selecione um trecho e toque em Ajustar, ou marque uma área.');
+      ligarSelecao(); if (!dica.classList.contains('rev-erro') && dica.textContent === 'Abrindo PDF…') recado('');
     }
     async function lerHtmlWord() {
       iframe = el('iframe', 'rev-frame'); iframe.title = 'Pré-visualização de ' + dados.nome;
@@ -428,6 +447,7 @@
       const wv = document.createElement('webview');
       wv.className = 'rev-site'; wv.setAttribute('src', dados.url);
       webview = wv; iframe = wv; conteudo = wv; palco.classList.add('rev-palco-site'); palco.appendChild(wv);
+      desligar.push(ligarTelaCheia(wv, sim => window.api.telaCheia?.(sim)));
       // barra de endereço: voltar, avançar, recarregar e o endereço (dá para digitar outro)
       const linha = el('div', 'rev-site-barra');
       const voltar = botao('rev-nav-bt', '‹', () => { try { if (wv.canGoBack()) wv.goBack(); } catch {} });
@@ -490,5 +510,5 @@
         for (const r of renders) { try { r.cancel(); } catch {} } tarefaPdf?.destroy().catch(() => {});
         corpo.classList.remove('visor-revisao'); root.remove(); }, root };
   }
-  window.RevisaoArquivo = { abrir, montarPedido };
+  window.RevisaoArquivo = { abrir, montarPedido, ligarTelaCheia };
 })();

@@ -219,6 +219,7 @@ test('fechar o visor de UM painel deixa o visor do outro painel aberto', () => {
     if (sel === '.visor-corpo') return el._corpo;
     return null;
   };
+  let conferiu = 0; ctx.avisarQuemEspera = () => conferiu++;
   vm.runInContext(pegar('fecharVisor') + '\nthis.fecharVisor = fecharVisor;', ctx);
 
   const painelA = { el: { _visor: visorA } }; visorA._corpo = corpoA;
@@ -230,6 +231,7 @@ test('fechar o visor de UM painel deixa o visor do outro painel aberto', () => {
   assert.equal(corpoA.innerHTML, '', 'o conteudo do visor de A tinha de ser limpo');
   assert.equal(visorB.classList.contains('hidden'), false, 'o visor do painel B NAO podia fechar');
   assert.equal(corpoB.innerHTML, 'conteudo de B', 'o conteudo do visor de B tinha de continuar intacto');
+  assert.equal(conferiu, 1, 'o chat que estava tapado voltou: o aviso amarelo dele tem de ser revisto');
 });
 
 /* ---------- R1-027: grupo cruza pasta de proposito, nao pode sumir com a aba ---------- */

@@ -16,6 +16,19 @@
   const TETO = 512 * 1024;                // meio mega: a gaveta do navegador é pequena
   const sessao = P => P.sessaoId || P.resumeId || '';
 
+  /* Só no Cockpit da Equipe (03/12): no telefone o Enter só pula linha; quem manda é o botão
+     de enviar. Escuta na captura, antes do keydown do campo (app.js), e só segura a tecla:
+     sem preventDefault, o próprio teclado põe a linha nova. Teclado de computador segue igual. */
+  const noTelefone = () => document.documentElement.classList.contains('ck-equipe') && (matchMedia('(any-pointer: coarse)').matches || navigator.maxTouchPoints > 0 || /Android|iPhone|iPad/i.test(navigator.userAgent));
+  const campoDeTexto = t => !!(t && t.matches && t.matches('textarea') && !t.closest('.term-wrap, .xterm'));
+  window.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && noTelefone() && campoDeTexto(e.target)) e.stopImmediatePropagation();
+  }, true);
+  // a tecla do teclado mostra a seta de pular linha, e não a de enviar
+  document.addEventListener('focusin', e => {
+    if (noTelefone() && campoDeTexto(e.target)) e.target.setAttribute('enterkeyhint', 'enter');
+  });
+
   const vv = window.visualViewport;
   let remedida = 0;
 
@@ -65,6 +78,19 @@
   }
   window.addEventListener('cockpit:foco', mostrarConversa);
 
+  /* Pergunta aberta no telefone: o plano fica numa linha só (celular.css). Tocar abre e fecha só
+     aqui; o toque só segue adiante (para o plano, ou para o Mac) quando a lista não está desenhada.
+     Na janela, e não no document: tem de rodar antes do repasse do espelho.js. */
+  window.addEventListener('click', (e) => {
+    const cab = e.target.closest && e.target.closest('.pl-cab');
+    const pane = cab && cab.closest('.pane');
+    if (!pane || !pane.querySelector(':scope > .pane-perguntas')
+      || !matchMedia('(max-width: 820px), (pointer: coarse) and (max-width: 1100px)').matches) return;
+    const abrir = !pane.classList.contains('plano-aqui');
+    pane.classList.toggle('plano-aqui', abrir);
+    if (!abrir || cab.getAttribute('aria-expanded') === 'true') { e.preventDefault(); e.stopImmediatePropagation(); }
+  }, true);
+
   function guardarConversa() {
     if (!pronto || reabrindo || !focusPane) return;
     const P = focusPane;
@@ -77,9 +103,101 @@
     } catch {}
   }
 
+  /* ---- envio que ainda nao teve resposta (22/12) ----
+     Sem conexao a mensagem sai da caixa e espera. Se a pagina recarregar antes da confirmacao,
+     ela nao pode sumir: fica guardada aqui com o numero do pedido, e na abertura seguinte a gente
+     pergunta ao Mac se aquele numero ja foi feito antes de devolver para a caixa. */
+  const chavePendentes = 'cockpit:pendentes';
+  function lerPendentes() {
+    try {
+      const l = JSON.parse(localStorage.getItem(chavePendentes) || '[]');
+      return l.filter(x => x && x.vez && typeof x.texto === 'string' && Date.now() - (Number(x.em) || 0) < VALIDADE);
+    } catch { return []; }
+  }
+  function gravarPendentes(l) {
+    try {
+      if (l.length) localStorage.setItem(chavePendentes, JSON.stringify(l));
+      else localStorage.removeItem(chavePendentes);
+    } catch {}
+  }
+  const herdados = lerPendentes();   // os de antes desta abertura
+  window.Pendentes = {
+    anotar(P, texto, anexos) {
+      const vez = window.CANO.novaVez();
+      gravarPendentes([...lerPendentes(), { vez, texto: String(texto || ''), anexos: (anexos || []).map(({ mini, ...r }) => r),
+        engine: P.engine, cwd: P.cwd, sessao: sessao(P), mac: P.espelho || '', indice: [...panes.values()].indexOf(P), em: Date.now() }]);
+      return { vez, fim: () => gravarPendentes(lerPendentes().filter(x => x.vez !== vez)) };
+    },
+  };
+  // saiu daqui: anota para qual servidor foi (se ele reiniciar, nao da para saber se fez)
+  window.addEventListener('cockpit:saiu', e => {
+    const l = lerPendentes(), x = l.find(i => i.vez === e.detail.vez);
+    if (x) { x.inst = e.detail.instancia; gravarPendentes(l); }
+  });
+  // a mensagem que ainda nao saiu fica na conversa com o relogio (so aparece sem conexao)
+  const RELOGIO = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 4.8V8l2.2 1.5"/></svg>';
+  window.marcarEsperandoConexao = (bolha) => {
+    if (!bolha?.appendChild || bolha.querySelector('.ck-vai')) return;
+    const d = document.createElement('div'); d.className = 'ck-vai';
+    d.innerHTML = RELOGIO + '<span>Vai quando a conexão voltar</span>';
+    bolha.appendChild(d);
+  };
+  function painelDe(item, usados) {
+    const todos = [...panes.values()], livre = p => !usados?.has(p) && item.engine === p.engine && item.cwd === p.cwd;
+    return todos.find(p => livre(p) && item.mac && p.espelho === item.mac && (!item.sessao || !sessao(p) || sessao(p) === item.sessao))
+      || todos.find((p, indice) => livre(p) && (item.sessao ? item.sessao === sessao(p) : !sessao(p) && item.indice === indice));
+  }
+  async function reporPendentes() {
+    for (const item of herdados) {
+      let r;
+      try { r = await window.CANO.feito(item.vez); } catch { continue; }   // sem resposta: fica guardado para a proxima
+      const res = r?.resposta;
+      const falhou = r?.feito && (r.erro || res === false || !!res && (res.error || res.ok === false));
+      if (!r?.feito || falhou) {
+        let P = painelDe(item);
+        if (!P && item.sessao && !window.ESPELHO) {
+          await openSession({ id: item.sessao, engine: item.engine, cwd: item.cwd, file: '', remoto: NA_VPS(item.cwd) });
+          P = painelDe(item);
+        }
+        if (!P) { P = newPane({ engine: item.engine, cwd: item.cwd, aba: abaDoCaminho(item.cwd, true) }); if (P && item.sessao) P.resumeId = item.sessao; }
+        const campo = P?.el.querySelector('.p-input');
+        if (!campo) continue;
+        if (item.texto && !campo.value.includes(item.texto)) {
+          campo.value = [item.texto, campo.value].filter(Boolean).join('\n\n');
+          campo.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        if (item.anexos?.length) await anexar(P, item.anexos).catch(() => {});
+        // tinha saido para um servidor que ja nao e o mesmo: pode ter sido feito
+        if (!r?.feito && item.inst && item.inst !== window.CANO.instancia()) avisoTemp(P, 'Confira a conversa antes de mandar de novo.', true);
+      }
+      gravarPendentes(lerPendentes().filter(x => x.vez !== item.vez));
+    }
+    guardarRascunhos();
+  }
+
+  /* 22/12: no espelho o texto da caixa vem do Mac, mas o anexo ainda nao mandado so existe aqui:
+     ele volta para o chat espelhado da mesma conversa quando o iPhone fecha o app. */
+  let orfaos = [];
+  async function reporAnexosDoEspelho() {
+    let itens = [];
+    try { itens = JSON.parse(localStorage.getItem(chaveRascunhos) || '[]'); } catch {}
+    const usados = new Set();
+    for (const item of Array.isArray(itens) ? itens : []) {
+      if (!item?.anexos?.length || Date.now() - (Number(item.em) || 0) >= VALIDADE) continue;
+      const P = painelDe(item, usados);
+      if (!P) { orfaos.push({ ...item, texto: '' }); continue; }   // o chat nao esta aberto agora: segue guardado
+      usados.add(P);
+      await anexar(P, item.anexos).catch(() => {});
+    }
+  }
+  window.addEventListener('cockpit:espelho-pronto', async () => {
+    try { await reporAnexosDoEspelho(); } catch {} finally { reabrindo = false; }
+    reporPendentes().catch(() => {});
+  }, { once: true });
+
   function guardarRascunhos() {
     clearTimeout(relogio);
-    if (!pronto || reabrindo) return;
+    if (!pronto || reabrindo || window.ckSaindo) return;   // ckSaindo (time): entrou outra pessoa neste navegador
     guardarConversa();
     const agora = Date.now();
     const itens = [...panes.values()].map((P, indice) => ({
@@ -87,8 +205,10 @@
       texto: P.el.querySelector('.p-input')?.value || '',
       // o anexo vai SEM a miniatura: ela é a imagem inteira em base64 e sozinha entope a gaveta
       anexos: (P.anexos || []).map(({ mini, ...resto }) => resto),
+      mac: P.espelho || '',
       em: agora,
     })).filter(x => x.texto || x.anexos.length);
+    itens.push(...orfaos.filter(o => agora - (Number(o.em) || 0) < VALIDADE));
     // se mesmo assim não couber, o que cai é o rascunho dos outros painéis; o do foco fica
     const noFoco = focusPane ? [...panes.values()].indexOf(focusPane) : -1;
     itens.sort((a, b) => (b.indice === noFoco) - (a.indice === noFoco));
@@ -149,10 +269,15 @@
   document.addEventListener('visibilitychange', () => { if (document.hidden) guardarRascunhos(); });
   window.addEventListener('pagehide', guardarRascunhos);
   window.addEventListener('cockpit:salvar-rascunhos', guardarRascunhos);
+  // anexar ou tirar foto nao dispara 'input': guardar tambem quando as fichinhas mudam
+  const pintarAnexosOriginal = window.pintarAnexos;
+  if (pintarAnexosOriginal) window.pintarAnexos = function (P) { pintarAnexosOriginal.apply(this, arguments); agendarRascunhos(); };
 
   async function atualizar() {
     // espelho (16/11): a conversa vem pronta do Mac; reler do disco aqui apagaria o que ele mostra
     if (window.ESPELHO) return;
+    // time: quem atualiza os chats é o equipe.js (todos, não só o da frente)
+    if (document.documentElement?.classList?.contains('ck-equipe')) return;
     if (!pronto || document.hidden || atualizando || document.body.classList.contains('sem-mac')) return;
     const P = focusPane;
     // Um painel com motor próprio recebe os eventos em tempo real. Nunca substituir
@@ -226,12 +351,14 @@
   }
   window.addEventListener('cockpit:pronto', async () => {
     pronto = true; reabrindo = true;
-    // espelho (16/11): quem diz o que fica aberto e o Mac; aqui nao reabre nada por conta propria
-    if (window.ESPELHO) { reabrindo = false; return; }
+    // espelho (16/11): quem diz o que fica aberto e o Mac; aqui nao reabre nada por conta propria.
+    // 22/12: 'reabrindo' so solta no cockpit:espelho-pronto, para nao apagar o anexo guardado antes de repor.
+    if (window.ESPELHO) return;
     try {
       try {
         const ultima = JSON.parse(localStorage.getItem(chaveConversa) || 'null');
-        if (ultima?.id && ultima.cwd && Date.now() - (Number(ultima.em) || 0) < VALIDADE
+        // time com as abas guardadas: elas já voltaram, e a última conversa está entre elas
+        if (!window.ckAbasGuardadas && ultima?.id && ultima.cwd && Date.now() - (Number(ultima.em) || 0) < VALIDADE
           && ['claude', 'codex', 'acp', 'gemini', 'grok', 'deepseek', 'mimo', 'muse', 'jusia'].includes(ultima.engine)) await openSession(ultima);
       } catch { /* rascunhos ainda voltam se só a última conversa ficou indisponível */ }
       const focoAnterior = focusPane;
@@ -239,6 +366,7 @@
       if (focoAnterior && panes.get(focoAnterior.id) === focoAnterior) setFocus(focoAnterior);
     } catch { /* o histórico completo continua disponível na gaveta */ }
     finally { reabrindo = false; }
+    reporPendentes().catch(() => {});
     mostrarConversa(); voltou();
   });
   window.addEventListener('cockpit:conectado', voltou);
@@ -255,7 +383,8 @@
   const instalar = document.getElementById('btnInstalar');
   const dialogo = document.getElementById('instalarApp');
   const standalone = matchMedia('(display-mode: standalone)');
-  function modoApp() { instalar.hidden = standalone.matches || navigator.standalone === true; }
+  // instalado, a linha inteira dos Ajustes some (no time o botão é um ícone solto na barra)
+  function modoApp() { (instalar.closest('.aj') || instalar).hidden = standalone.matches || navigator.standalone === true; }
   modoApp(); standalone.addEventListener('change', modoApp);
   instalar.addEventListener('click', () => dialogo.showModal());
   document.getElementById('fecharInstalar').addEventListener('click', () => dialogo.close());

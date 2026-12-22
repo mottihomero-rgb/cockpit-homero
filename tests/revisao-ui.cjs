@@ -52,7 +52,7 @@ for(const mode of (process.env.COCKPIT_QA_MODE?[process.env.COCKPIT_QA_MODE]:['c
   if(mode==='celular'){
    const cdp=await context.newCDPSession(page);await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y,id:1}]});await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:x+80,y:y+50,id:1}]});await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await cdp.detach();
   }else{await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x+80,y+50,{steps:5});await page.mouse.up();}
-  console.log('Gestos',await page.evaluate(()=>window.__gestos));await page.locator('.rev-ajustar').waitFor({state:'visible',timeout:8000});await page.locator('.rev-ajustar').click();await comentar(page,'Dar mais destaque para esta área.');
+  console.log('Gestos',await page.evaluate(()=>window.__gestos));await page.locator('.rev-pedido').waitFor({state:'visible',timeout:8000});assert.equal(await page.locator('.rev-ajustar').isVisible(),false);await comentar(page,'Dar mais destaque para esta área.');
   assert.equal(await page.locator('.rev-item').count(),2);
   assert.equal(await page.locator('.rev-pino').count(),2);assert.equal(await page.locator('.rev-balao').isVisible(),false);
   await page.locator('.rev-pino').nth(1).click();assert.equal(await page.locator('.rev-balao-texto').textContent(),'Dar mais destaque para esta área.');assert.equal(await page.locator('.rev-pino').nth(1).getAttribute('aria-expanded'),'true');

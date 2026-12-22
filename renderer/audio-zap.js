@@ -236,6 +236,7 @@
   const original = window.alternarDitado;
   window.alternarDitado = function (P) {
     if (!P) return original && original.apply(this, arguments);
+    if (P.vozEm) { if (Z.rec) descartar(); return original && original.apply(this, arguments); }   // na janelinha de ajuste a fala vira texto ali mesmo
     if (Z.rec && Z.P === P) { terminar(); return; }        // tocar no microfone de novo = enviar
     if (Z.rec) descartar();                                 // estava gravando em outro chat
     if (Z.barra && Z.P !== P) { tirarBarra(); }

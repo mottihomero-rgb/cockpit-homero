@@ -2679,9 +2679,12 @@ function userMsg(P, text, anexos, ts) {
     for (const a of anexos) cx.appendChild(fichaAnexo(a, false, null, P));
   }
   const corpo = $('.msg-body', d);
+  // ajustes marcados numa página ou arquivo: na conversa, só o cartão (a IA recebe o texto inteiro)
+  const ajustes = window.RevisaoArquivo?.lerPedido?.(text);
   // mensagem presa a um trecho da resposta: o trecho aparece como citação e a fala dele embaixo
   const cit = separarCitacao(text);
-  if (cit) {
+  if (ajustes) { corpo.classList.add('com-ajustes'); corpo.replaceChildren(window.RevisaoArquivo.cartaoDoPedido(ajustes)); }
+  else if (cit) {
     const q = document.createElement('div'); q.className = 'msg-citacao'; q.textContent = cit.trecho;
     corpo.before(q);
     corpo.textContent = cit.fala;
@@ -2809,6 +2812,7 @@ function botoesDaMinhaMensagem(P, d, texto) {
     return { paneId: Q ? Q.id : '' };
   };
   barra.appendChild(bCopia); barra.appendChild(bEdit); barra.appendChild(bVolta);
+  if (window.RevisaoArquivo?.lerPedido?.(texto)) bEdit.remove();   // o texto dos ajustes é para a IA, não para ele corrigir na mão
   if (P.estudo) { bEdit.remove(); bVolta.remove(); }   // g2-estudar: no estudo a fala só tem o copiar
 }
 
@@ -3384,19 +3388,33 @@ async function salvarConversaNoVault(P) {
    sozinho. O de baixo (whisper, grava tudo e transcreve no fim) fica de reserva para quando o
    ao vivo nao existir — Mac antigo, Windows, ou o programinha faltando. */
 const VIVO = { P: null, base: '', firme: '', parcial: '' };
+/* Onde a fala cai: a caixa do chat ou, com um arquivo ou página aberto por cima dele, a janelinha de
+   ajuste (P.vozEm, montado em revisar-arquivo.js). Quem dita é sempre o chat dono. */
+function vozLugar(P) { return P.vozEm || { inp: $('.p-input', P.el), mic: $('.p-mic', P.el), topo: $('.cmp-top', P.el) }; }
+function vozAvisar(P, txt, dica) { return P.vozEm ? P.vozEm.avisar(txt) : avisoEnvio(P, txt, dica); }
+function vozAvisarTemp(P, txt, erro) { return P.vozEm ? P.vozEm.avisar(txt) : avisoTemp(P, txt, erro); }
+function vozDoAjuste(P) {
+  return {
+    alternar(lugar) { if (P.vozEm !== lugar) { vozSoltar(P); P.vozEm = lugar; } alternarDitado(P); },
+    soltar(lugar) { if (P.vozEm !== lugar) return; vozSoltar(P, { guardarTexto: true }); P.vozEm = null; lugar.vez = (lugar.vez || 0) + 1; },
+    // gravação que só vira texto no fim: para de gravar e diz que ainda falta
+    falta(lugar) { if (P.vozEm !== lugar || !(DITADO.P === P || lugar.transcrevendo)) return false; pararDitado(); return true; },
+  };
+}
 
 function vozFantasma(P) {
-  let f = $('.p-fantasma', P.el);
+  const topo = vozLugar(P).topo;
+  let f = $('.p-fantasma', topo);
   if (f) return f;
   f = document.createElement('div');
   f.className = 'p-fantasma hidden';
   f.innerHTML = '<span class="pf-firme"></span><span class="pf-parcial"></span>';
-  $('.cmp-top', P.el).appendChild(f);
+  topo.appendChild(f);
   return f;
 }
 function vozPintar(P) {
   const f = vozFantasma(P);
-  const inp = $('.p-input', P.el);
+  const inp = vozLugar(P).inp;
   /* Digitou no campo no meio do ditado? O campo deixou de ser o que escrevemos por ultimo.
      Sem isto a legenda seguinte reescrevia tudo por cima e comia o que ele acabou de teclar.
      O que estiver escrito agora vira a nova base, e a fala continua a partir dali. */
@@ -3418,11 +3436,10 @@ function vozPintar(P) {
   f.scrollTop = f.scrollHeight;
 }
 function vozEncerrarTela(P, textoFinal) {
-  const f = $('.p-fantasma', P.el);
+  const { inp, mic: bt, topo } = vozLugar(P);
+  const f = $('.p-fantasma', topo);
   if (f) f.classList.add('hidden');
-  const inp = $('.p-input', P.el);
   inp.classList.remove('mudo');
-  const bt = $('.p-mic', P.el);
   if (bt) bt.classList.remove('gravando', 'pensando');
   if (textoFinal != null) {
     inp.value = textoFinal;
@@ -3461,8 +3478,8 @@ function vozEvento(P, ev) {
     vozTirarNivel(P);
     if (/macOS 26|idioma nao instalado|sem formato|conversor/.test(msg)) { ditadoWhisper(P); return; }
     // recado que ele consegue agir: onde fica a chave, e não o texto cru do programinha
-    if (/permiss/i.test(msg)) { avisoEnvio(P, EQUIPE ? 'O navegador não deixou usar o microfone. Libere nas permissões do site.' : 'O Mac não deixou usar o microfone. Libere em Ajustes do Sistema › Privacidade e Segurança › Microfone.'); return; }
-    avisoEnvio(P, 'Não consegui ouvir: ' + msg);
+    if (/permiss/i.test(msg)) { vozAvisar(P, EQUIPE ? 'O navegador não deixou usar o microfone. Libere nas permissões do site.' : 'O Mac não deixou usar o microfone. Libere em Ajustes do Sistema › Privacidade e Segurança › Microfone.'); return; }
+    vozAvisar(P, 'Não consegui ouvir: ' + msg);
     return;
   }
   if (ev.type !== 'status') return;
@@ -3472,19 +3489,19 @@ function vozEvento(P, ev) {
     VIVO.outros = Array.isArray(ev.outros) ? ev.outros : [];
     if (VIVO.outros.length) {
       const varios = VIVO.outros.length > 1;
-      avisoTemp(P, (varios ? 'Outros apps estão usando o microfone: ' : 'Outro app está usando o microfone: ')
+      vozAvisarTemp(P, (varios ? 'Outros apps estão usando o microfone: ' : 'Outro app está usando o microfone: ')
         + VIVO.outros.join(', ') + (VIVO.dispositivo ? ' (' + VIVO.dispositivo + ')' : '')
         + '. Se o ditado falhar, feche ou silencie ' + (varios ? 'eles' : 'esse app') + '.', true);
     }
     return;
   }
-  if (ev.msg === 'ouvindo') { const bt = $('.p-mic', P.el); if (bt) bt.classList.add('gravando'); return; }
+  if (ev.msg === 'ouvindo') { const bt = vozLugar(P).mic; if (bt) bt.classList.add('gravando'); return; }
   if (ev.msg === 'silencio' || ev.msg === 'teto de tempo') {
-    const bt = $('.p-mic', P.el); if (bt) { bt.classList.remove('gravando'); bt.classList.add('pensando'); }
+    const bt = vozLugar(P).mic; if (bt) { bt.classList.remove('gravando'); bt.classList.add('pensando'); }
     return;
   }
   if (ev.msg === 'nao ouvi nada') VIVO.jaAvisou = true;   // já falamos com ele: o 'fim' não repete
-  if (ev.msg === 'nao ouvi nada') { avisoTemp(P, 'Não ouvi nada. Clique no microfone e fale.'); return; }
+  if (ev.msg === 'nao ouvi nada') { vozAvisarTemp(P, 'Não ouvi nada. Clique no microfone e fale.'); return; }
   if (ev.msg === 'fim') {
     const texto = ((VIVO.base ? VIVO.base.replace(/\s*$/, ' ') : '') + VIVO.firme + (VIVO.parcial ? ' ' + VIVO.parcial : '')).trim();
     // nada saiu: dizer POR QUE (mudo, baixo demais, ou não entendi) em vez de deixar no vácuo.
@@ -3494,7 +3511,7 @@ function vozEvento(P, ev) {
     VIVO.P = null; VIVO.base = ''; VIVO.firme = ''; VIVO.parcial = '';
     VIVO.ultimo = ''; VIVO.nivel = 0; VIVO.picoGeral = 0; VIVO.jaAvisou = false;
     vozTirarNivel(P);
-    if (porque) avisoTemp(P, porque);
+    if (porque) vozAvisarTemp(P, porque);
   }
 }
 async function alternarDitado(P) {
@@ -3508,7 +3525,7 @@ async function alternarDitado(P) {
   if (DITADO.rec && DITADO.P === P) { pararDitado(); return; }
   if (DITADO.rec) pararDitado();
   if (window.api.vozVivo) {
-    VIVO.P = P; VIVO.base = $('.p-input', P.el).value || ''; VIVO.firme = ''; VIVO.parcial = '';
+    VIVO.P = P; VIVO.base = vozLugar(P).inp.value || ''; VIVO.firme = ''; VIVO.parcial = '';
     // ditado novo comeca sem lembranca do que foi escrito no anterior, senao a guarda de
     // "digitou por fora" dispara logo na primeira legenda e come o primeiro pedaco da fala
     VIVO.ultimoEscrito = null;
@@ -3517,7 +3534,7 @@ async function alternarDitado(P) {
     VIVO.ultimo = ''; VIVO.nivel = 0; VIVO.picoGeral = 0; VIVO.jaAvisou = false;
     vozTirarNivel(P);
     const r = await window.api.vozVivo({ paneId: P.id, silencio: 1.8, teto: 180 });
-    if (r && r.ok) { avisoTemp(P, 'Pode falar. Ele escreve enquanto você fala e para sozinho quando você parar.'); return; }
+    if (r && r.ok) { if (!P.vozEm) avisoTemp(P, 'Pode falar. Ele escreve enquanto você fala e para sozinho quando você parar.'); return; }
     VIVO.P = null;   // sem o programinha (Windows, Mac antigo): segue no modo antigo
   }
   ditadoWhisper(P);
@@ -3536,16 +3553,17 @@ async function ditadoWhisper(P) {
        com cadeado (https). Aberto por http, navigator.mediaDevices nem existe. */
     if (window.SEM_ELECTRON) {
       if (!window.isSecureContext) {
-        avisoEnvio(P, 'No celular o áudio só funciona pelo link com cadeado' + (window.LINK_CELULAR ? ': ' + window.LINK_CELULAR : ' (https) do Tailscale.'));
+        vozAvisar(P, 'No celular o áudio só funciona pelo link com cadeado' + (window.LINK_CELULAR ? ': ' + window.LINK_CELULAR : ' (https) do Tailscale.'));
       } else {
-        avisoEnvio(P, 'O celular não deixou usar o microfone. Libere em Ajustes › Safari › Microfone.');
+        vozAvisar(P, 'O celular não deixou usar o microfone. Libere em Ajustes › Safari › Microfone.');
       }
       return;
     }
-    avisoEnvio(P, 'Não consegui usar o microfone. Libere em Ajustes do Sistema › Privacidade › Microfone.');
+    vozAvisar(P, 'Não consegui usar o microfone. Libere em Ajustes do Sistema › Privacidade › Microfone.');
     return;
   }
   DITADO.pedacos = []; DITADO.P = P;
+  const lugar = vozLugar(P), bt = lugar.mic, vez = lugar.vez;
   /* Daqui pra frente o microfone JA ESTA ABERTO. Se o gravador nao nascer, a trilha tem de
      fechar aqui: senao a captura fica ligada sem botao aceso e sem jeito de desligar a nao
      ser fechando o app — e a luzinha do microfone fica acesa no Mac. */
@@ -3553,17 +3571,18 @@ async function ditadoWhisper(P) {
   catch (e) {
     try { fluxo.getTracks().forEach(t => t.stop()); } catch {}
     DITADO.rec = null; DITADO.pedacos = []; DITADO.P = null;
-    avisoEnvio(P, 'Não consegui gravar o áudio: ' + ((e && e.message) || 'erro'));
+    vozAvisar(P, 'Não consegui gravar o áudio: ' + ((e && e.message) || 'erro'));
     return;
   }
   DITADO.rec.ondataavailable = (e) => { if (e.data && e.data.size) DITADO.pedacos.push(e.data); };
   DITADO.rec.onstop = async () => {
     fluxo.getTracks().forEach(t => t.stop());
-    const bt = $('.p-mic', P.el);
     if (bt) { bt.classList.remove('gravando'); bt.classList.add('pensando'); }
+    lugar.transcrevendo = true;
+    const acabou = () => { lugar.transcrevendo = false; if (bt) bt.classList.remove('pensando'); lugar.avisar?.(''); };
     const blob = new Blob(DITADO.pedacos, { type: 'audio/webm' });
     DITADO.rec = null; DITADO.pedacos = []; DITADO.P = null;
-    if (blob.size < 2000) { if (bt) bt.classList.remove('pensando'); return; }
+    if (blob.size < 2000) { acabou(); lugar.fim?.(); return; }
     const b64 = await new Promise(ok => {
       const fr = new FileReader();
       fr.onload = () => ok(String(fr.result).split(',')[1] || '');
@@ -3574,23 +3593,24 @@ async function ditadoWhisper(P) {
     let r = null;
     try { r = await window.api.ditar({ audio: b64 }); }
     catch (e) { r = { error: String((e && e.message) || e) }; }
-    if (bt) bt.classList.remove('pensando');
-    if (!r || r.error) { avisoEnvio(P, 'Não entendi o áudio: ' + ((r && r.error) || 'erro')); return; }
-    const inp = $('.p-input', P.el);
+    if (lugar.vez !== vez) { lugar.transcrevendo = false; return; }   // a janelinha de ajuste fechou antes de o texto chegar
+    acabou();
+    if (!r || r.error) { vozAvisar(P, 'Não entendi o áudio: ' + ((r && r.error) || 'erro')); return; }
+    const inp = lugar.inp;
     inp.value = (inp.value ? inp.value.replace(/\s*$/, ' ') : '') + (r.texto || '').trim();
     inp.dispatchEvent(new Event('input'));
     inp.focus();
+    lugar.fim?.();
   };
   try { DITADO.rec.start(); }
   catch (e) {
     try { fluxo.getTracks().forEach(t => t.stop()); } catch {}
     DITADO.rec = null; DITADO.pedacos = []; DITADO.P = null;
-    avisoEnvio(P, 'Não consegui começar a gravar: ' + ((e && e.message) || 'erro'));
+    vozAvisar(P, 'Não consegui começar a gravar: ' + ((e && e.message) || 'erro'));
     return;
   }
-  const bt = $('.p-mic', P.el);
   if (bt) bt.classList.add('gravando');
-  avisoEnvio(P, 'Gravando', 'Clique no microfone de novo (ou ⌘⇧D) quando terminar de falar.');
+  vozAvisar(P, 'Gravando', 'Clique no microfone de novo (ou ⌘⇧D) quando terminar de falar.');
 }
 function pararDitado() {
   if (DITADO.rec && DITADO.rec.state !== 'inactive') DITADO.rec.stop();
@@ -3616,7 +3636,7 @@ function vozNivel(P, ev) {
   VIVO.nivel = rms;
   // o pico da sessão inteira é quem sabe dizer, no fim, POR QUE não saiu texto
   VIVO.picoGeral = Math.max(VIVO.picoGeral || 0, rms, Number(ev.pico) || 0);
-  const bt = $('.p-mic', P.el);
+  const bt = vozLugar(P).mic;
   if (!bt) return;
   vozBarra(bt);
   // `com-nivel` só no caminho AO VIVO: no ditado de reserva (whisper) não chega nível nenhum,
@@ -3625,7 +3645,7 @@ function vozNivel(P, ev) {
   bt.style.setProperty('--nivel', Math.min(1, rms / (VOZ_LIMIAR * 2.5)).toFixed(2));
 }
 function vozTirarNivel(P) {
-  const bt = P && P.el && $('.p-mic', P.el);
+  const bt = P && P.el && vozLugar(P).mic;
   if (!bt) return;
   bt.classList.remove('com-nivel');
   bt.style.removeProperty('--nivel');
@@ -3690,6 +3710,7 @@ function vozComando(P, texto) {
 
   if (/^(manda|mandar|envia|enviar)( isso| agora| ai)?$/.test(t)) {
     vozSoltar(P, { texto: vozTextoFirme() });
+    if (P.vozEm) { P.vozEm.mandar(); return true; }
     const inp = $('.p-input', P.el);
     if (!inp || !(inp.value.trim() || (P.anexos || []).length || P.quadroColado)) return true;
     // um respiro: o campo acabou de receber o texto firmado e o 'fim' do processo ainda vem
@@ -3711,7 +3732,7 @@ function vozComando(P, texto) {
     vozPintar(P);
     return true;
   }
-  if (/^proximo painel$/.test(t)) {
+  if (!P.vozEm && /^proximo painel$/.test(t)) {
     vozSoltar(P, { texto: vozTextoFirme() });
     // não existe `irParaPainel` aqui: quem manda no foco é a aba (abaDe) mais o setFocus
     const A = abaDe(P);
@@ -4695,7 +4716,7 @@ function avisoDoAgente(P, texto, voltou) {
 function nomeDaConversa(P, text, anexos) {
   const curto = (s) => (s || '').replace(/\s+/g, ' ').trim().slice(0, 70);
   const q = P.quadroColado;
-  const dele = curto(text);
+  const dele = curto(window.RevisaoArquivo?.lerPedido?.(text)?.pedidos[0] || text);
   if (dele) return dele;
   if (q && q.resumo) return curto(q.resumo);
   /* Print colado sem uma palavra: o nome sai do proprio arquivo, senao a aba nasce sem nome
@@ -4937,7 +4958,7 @@ async function send(P, textoProgramatico, opcoes = {}) {
     if (!programatico) { P.anexos = []; pintarAnexos(P); }
     if (!programatico) P.quadroColado = null;
     inp.value = ''; inp.style.height = 'auto';
-    guardarPrompt(text);            // pra trazer de volta com a seta pra cima
+    if (!opcoes.ajustes) guardarPrompt(text);   // pra trazer de volta com a seta pra cima
     P.navHist = undefined;
     const bolha = userMsg(P, text, anx);
     const pacote = { ...envioComAnexos(P, text, anx), bolha };
@@ -4978,7 +4999,7 @@ async function send(P, textoProgramatico, opcoes = {}) {
   const anexos = anexosDoEnvio.slice();
   if (!programatico) { P.anexos = []; pintarAnexos(P); }
   inp.value = ''; inp.style.height = 'auto';
-  guardarPrompt(text);              // pra trazer de volta com a seta pra cima
+  if (!opcoes.ajustes) guardarPrompt(text);   // pra trazer de volta com a seta pra cima
   P.navHist = undefined;
   const bolha = userMsg(P, text, anexos);
   if (!P.titulo) { P.titulo = nomeDaConversa(P, text, anexos); pintarNome(P); nomearCurto(P, 'comeco'); }
@@ -5259,6 +5280,8 @@ function anotarErroDaTela(e) {
 window.addEventListener('error', (e) => {
   // o navegador avisa por aqui quando uma medida de tamanho fica para o quadro seguinte (abrir a lateral com dois chats): não é erro
   if (/^ResizeObserver loop/.test((e && e.message) || '')) return;
+  // toda página fechada no visor dispara isto dentro do próprio Electron; ela já fechou, então não é erro
+  if (/Invalid guestInstanceId/.test((e && e.message) || '')) { e.preventDefault(); return; }
   console.error('erro na tela:', e && (e.error || e.message));
   anotarErroDaTela(e && (e.error || e.message));
   // no maximo um aviso a cada 15s, senao um erro em laco enche o chat de tarja
@@ -11835,7 +11858,7 @@ async function verArquivo(P, caminho) {
       if (!a || a.erro) { recadoVisor(corpo, ['Não consegui abrir.', a && a.erro || '']); return; }
       cabecaVisor(v, a.nome, caminho, 'file');
       const dono = { engine: P.engine, revisao: P.revisaoConversa || 0 };
-      P.revisorArquivo = window.RevisaoArquivo.abrir({ corpo, dados: a,
+      P.revisorArquivo = window.RevisaoArquivo.abrir({ corpo, dados: a, voz: vozDoAjuste(P),
         chaveConversa: [P.engine, P.cwd, P.sessaoId || P.resumeId || P.id].join('|'),
         conferir: async o => window.api.revisaoConferir ? window.api.revisaoConferir(o) : { ok: (await window.api.verArquivo(o.caminho))?.hash === o.hash },
         enviar: async texto => {
@@ -11915,7 +11938,7 @@ async function verSite(P, url) {
   corpo.innerHTML = '<div class="visor-vazio">abrindo…</div>';
   try {
     const dono = { engine: P.engine, revisao: P.revisaoConversa || 0 };
-    P.revisorArquivo = window.RevisaoArquivo.abrir({ corpo,
+    P.revisorArquivo = window.RevisaoArquivo.abrir({ corpo, voz: vozDoAjuste(P),
       dados: { tipo: 'site', url, nome: host, path: 'site:' + origem, hash: 'site' },
       chaveConversa: [P.engine, P.cwd, P.sessaoId || P.resumeId || P.id].join('|'),
       conferir: async () => ({ ok: true }),
@@ -14885,7 +14908,7 @@ function acaoDeMenu(a) {
   if (a === 'buscarNaConversa') return abrirBuscaConversa(focusPane);
   if (a === 'buscarConversa') return abrirBuscaDeConversa();
   if (a === 'perguntarAosDois') return focusPane && !focusPane.estudo && perguntarAosOutros(focusPane);   // g2-estudar: ⌘D não vale no estudo
-  if (a === 'ditar') return focusPane && alternarDitado(focusPane);
+  if (a === 'ditar') return focusPane && !focusPane.revisorArquivo?.ditar() && alternarDitado(focusPane);
   if (a === 'quadro' || a.startsWith('quadro:')) {   // "quadro:p3": o chat que desenhou
     // R2-025: avisa o main.js se abriu de verdade — sem painel em foco, focusPane e null e nada abre
     // R3-007: Quadro.abrir e assincrona (Promise sempre truthy); so avisa quando ela

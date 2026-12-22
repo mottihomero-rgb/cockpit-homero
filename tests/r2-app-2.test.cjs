@@ -53,7 +53,7 @@ function $sel(sel, el) {
 /* ================= R2-027 — "manda" não pode sobrescrever texto digitado à mão ================= */
 test('R2-027: comando falado "manda" usa o texto que ele acabou de corrigir à mão, não o VIVO.base velho', async () => {
   const names = ['vozEvento', 'vozPintar', 'vozFantasma', 'vozComando', 'vozSoltar', 'vozEncerrarTela',
-    'vozZerar', 'vozTirarNivel', 'normalizarFala'];
+    'vozZerar', 'vozTirarNivel', 'normalizarFala', 'vozLugar'];
   const c = {
     console, Map, Set, RegExp, String, Math, Event,
     $: $sel,

@@ -2,7 +2,8 @@
 /* A tela do celular ficava cinza e vazia por quase um segundo toda vez que o app abria: o
    Safari so desenhava a pagina depois de baixar os ~900 KB de .js e .css. Agora o
    index-web.html tem uma capa (so a marca do app e um risco que anda) que aparece de cara e
-   sai sozinha quando o app avisa que terminou de montar (evento cockpit:pronto).
+   sai sozinha quando o app avisa que terminou de montar (evento cockpit:pronto). No celular,
+   que espelha o Mac, ela fica ate os chats chegarem (22/12: antes aparecia a "Nova aba" vazia).
 
    O pedaco de JS que tira a capa mora dentro do proprio HTML, e o Content-Security-Policy
    da pagina so deixa rodar JS que bata com o selo sha256 anotado nele. Quem mexer no script
@@ -22,7 +23,8 @@ test('a capa de abertura aparece antes de tudo e some no fim do boot', () => {
   assert.ok(capa > 0, 'falta a capa de abertura');
   assert.ok(capa < html.indexOf('<div id="titlebar">'),
     'a capa tem de ser a primeira coisa do <body>, senao ela nao aparece primeiro');
-  assert.match(html, /cockpit:pronto['"], tirarCapa/, 'a capa sai no aviso de que o app montou');
+  assert.match(html, /cockpit:pronto['"], .*!window\.ESPELHO.*tirarCapa\(\)/, 'sem espelho, a capa sai quando o app terminou de montar');
+  assert.match(html, /cockpit:tirar-capa['"], tirarCapa/, 'no espelho, a capa sai quando os chats do Mac chegaram');
   assert.match(html, /setTimeout\(tirarCapa, \d+\)/, 'falta o prazo de seguranca se o boot travar');
 });
 

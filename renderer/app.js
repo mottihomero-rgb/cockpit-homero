@@ -14774,16 +14774,20 @@ document.addEventListener('keydown', (e) => {
   // R3-041: no iPhone estas 3 chamadas passam pelo WebSocket e podem demorar/rejeitar; sem
   // isto o boot inteiro travava mudo (a capa some sozinha em 12s e a tela fica vazia atrás).
   // Sem "return" no catch: HOME/cfg já nascem com padrão no topo do arquivo e o boot segue.
+  // Nenhuma leitura da abertura depende da outra: saem juntas. No celular cada uma era uma ida e volta até o Mac.
+  const costura = lerLigacoes();
   try {
-    HOME = await window.api.home();
+    const [casa, pessoal, config] = await Promise.all([window.api.home(),
+      window.api.pessoal ? window.api.pessoal().catch(() => null) : null, window.api.getConfig()]);
+    HOME = casa;
     // servidor, atalhos e nome saem do ~/.cockpit/pessoal.json de quem instalou; sem ele, "No servidor" some
-    const pe = (window.api.pessoal ? await window.api.pessoal().catch(() => null) : null) || {};
+    const pe = pessoal || {};
     PASTAS_VPS = Array.isArray(pe.pastasServidor) ? pe.pastasServidor : [];
     PESSOAL_NOME = pe.nome || '';
     window.LINK_CELULAR = pe.linkCelular || '';
     if (pe.versao) $('#verLine').textContent = pe.versao;   // a linha dos Ajustes já se chama "Versão"
     $$('.na-onde[data-onde="vps"]').forEach(b => b.classList.toggle('hidden', !pe.servidor));
-    cfg = await window.api.getConfig(); cfgLido = true;
+    cfg = config; cfgLido = true;
     // janela extra: as abas dela vêm do main (nada do config.json), vazias ou com o chat/aba que foi arrastado
     if (JANELA_N && window.api.janelaInicial) {
       const ini = await window.api.janelaInicial().catch(() => null);
@@ -14886,7 +14890,7 @@ document.addEventListener('keydown', (e) => {
   sincronizarIconesLaterais();
   /* 25/09: a costura das conversas (troca de IA no meio) antes das abas voltarem: e ela que
      diz quais partes cada chat traz de volta. Falhou? As abas voltam do jeito de antes. */
-  try { await lerLigacoes(); } catch {}
+  try { await costura; } catch {}
   // volta com as abas e os chats de antes; so se nao houver nada e que pergunta o que abrir
   let voltou = false;
   try { voltou = await restaurarAbas(); }
@@ -14896,7 +14900,7 @@ document.addEventListener('keydown', (e) => {
     console.error('nao consegui restaurar as abas:', e);
     setTimeout(() => alert('Não consegui trazer suas abas de antes.\n\nMotivo: ' + ((e && e.message) || e) + '\n\nO trabalho não foi apagado: ele está em ~/Library/Application Support/cockpit/config.json'), 300);
   }
-  if (!voltou) telaNovaAba(true);
+  if (!voltou && !window.ESPELHO) telaNovaAba(true);   // no espelho quem diz o que esta aberto e o Mac (espelho.js)
   /* leva 10.4: o chip do git em TODOS os chats, não só no que está em foco — cada aba pode
      estar numa pasta diferente, e a branch de cada uma importa. */
   for (const Q of panes.values()) atualizarGit(Q);

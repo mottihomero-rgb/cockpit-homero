@@ -598,7 +598,7 @@ handle('espelho:mac', (e, lote) => {
   for (const z of Array.isArray(lote.zonas) ? lote.zonas : []) {
     if (!z || typeof z.paneId !== 'string' || (z.zona !== 'chat' && z.zona !== 'pilha') || !Array.isArray(z.ordem)) continue;
     let p = espelho.panes.get(z.paneId);
-    if (!p) { p = { chat: { ordem: [], ordemV: 0, itens: new Map() }, pilha: { ordem: [], ordemV: 0, itens: new Map() } }; espelho.panes.set(z.paneId, p); }
+    if (!p) { p = { chat: { ordem: [], ordemV: v, itens: new Map() }, pilha: { ordem: [], ordemV: v, itens: new Map() } }; espelho.panes.set(z.paneId, p); }   // v: a zona que voltou vazia tambem vai na diferenca
     const zz = p[z.zona], ordem = z.ordem.map(String);
     if (ordem.join('\u0001') !== zz.ordem.join('\u0001')) { zz.ordem = ordem; zz.ordemV = v; }
     const vivos = new Set(ordem);
@@ -606,7 +606,8 @@ handle('espelho:mac', (e, lote) => {
     for (const k of [...zz.itens.keys()]) if (!vivos.has(k)) zz.itens.delete(k);
   }
   if (lote.tudo && espelho.meta) espelho.esperandoTudo.splice(0).forEach(f => f());
-  if (ouvintesWeb.size) avisarWeb('espelho', { ...lote, v, antes });
+  // o retrato inteiro cada celular pede quando precisa: mandado aqui tambem, ia duas vezes na abertura
+  if (ouvintesWeb.size) avisarWeb('espelho', lote.tudo ? { v, antes: -1 } : { ...lote, v, antes });
   return true;
 });
 handle('espelho:resposta', (e, msg) => {

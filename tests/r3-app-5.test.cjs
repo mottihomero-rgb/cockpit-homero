@@ -150,7 +150,7 @@ test('R3-041: trecho do boot cobre falha do Mac com alert, sem travar (nem lanca
 
   const avisos = [];
   const elMock = { checked: false, classList: { add() {}, toggle() {} }, addEventListener() {} };
-  const c = { console, setTimeout, Promise };
+  const c = { console, setTimeout, Promise, lerLigacoes: async () => {} };
   vm.createContext(c);
   vm.runInContext(
     'async function bootTrecho(HOME, cfg, window, $, pintarCaminho, alert) {\n' + trecho + '\n  return { HOME, cfg };\n}',

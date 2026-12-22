@@ -4,7 +4,7 @@
      entre so:celular e so:time; o servidor (paginaDe, servidor-web.js) tira o do outro antes de mandar. -->
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-8KLw7v3tIclts0srRHD7ucqvglGFHnVAZLyGUz3c9O0='; style-src 'self' 'unsafe-inline' https: http:; img-src 'self' data: blob: https: http:; font-src 'self' data: blob: https:; media-src 'self' blob:; worker-src 'self' blob:; connect-src 'self' ws: wss: file:;">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-Ris1b1s3ktLw2FCUXRFdTmCVv4NR8Z8hRs4xNyifkRw='; style-src 'self' 'unsafe-inline' https: http:; img-src 'self' data: blob: https: http:; font-src 'self' data: blob: https:; media-src 'self' blob:; worker-src 'self' blob:; connect-src 'self' ws: wss: file:;">
 <!--so:celular--><title>Cockpit</title><!--/so:celular--><!--so:time--><title>@NOME@</title><!--/so:time-->
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="mobile-web-app-capable" content="yes">
@@ -108,8 +108,10 @@
     var indo = capa; capa = null;
     setTimeout(function () { indo.remove(); }, 250);
   }
-  // o app.js avisa que terminou de montar; o prazo e so a rede de seguranca
-  window.addEventListener('cockpit:pronto', tirarCapa, { once: true });
+  // o app.js avisa que terminou de montar; no espelho do Mac ela fica ate os chats chegarem (espelho.js).
+  // O prazo e so a rede de seguranca
+  window.addEventListener('cockpit:pronto', function () { if (!window.ESPELHO) tirarCapa(); }, { once: true });
+  window.addEventListener('cockpit:tirar-capa', tirarCapa, { once: true });
   setTimeout(tirarCapa, 12000);
   // a aparencia so chega depois dos Ajustes, e muda de novo quando ele troca (ou o iPhone troca)
   new MutationObserver(corDaBarra)

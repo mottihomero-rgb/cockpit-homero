@@ -214,7 +214,8 @@
     pararBatida(); bater(2500, true);
   }
   document.addEventListener('visibilitychange', () => { if (document.hidden) pararBatida(); else conferirCano(); });
-  window.addEventListener('pageshow', () => conferirCano());
+  // na primeira abertura não há o que conferir: a ligação acabou de nascer, e o prazo curto a derrubava numa rede lenta
+  window.addEventListener('pageshow', (ev) => { if (ev && ev.persisted) conferirCano(); else voltouEm = Date.now(); });
 
   // o que a tela precisa saber do cano (balao esperando, rascunho de envio pendente)
   window.CANO = {

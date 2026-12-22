@@ -65,11 +65,14 @@
         return a + '/espelho-arquivo?c=' + encodeURIComponent(cam) + '"';
       });
     }
+    /* O que esta fechado (ou nunca aparece) vai so como casca; o conteudo vai quando ele abre. Era quase tudo
+       o que o celular baixava ao abrir, e cada passo novo mandava o grupo inteiro de novo. */
+    const FECHADO = '.exec:not(.aberto) > .exec-card, .exec-it:not(.aberto) > .exec-bd, .think:not(.aberto) > .think-in, .msg.user .av';
     let inerte = null;   // copia num documento parado: nao carrega foto nem video de novo
     function serializar(el) {
       let alvo = el;
       const sel = 'input,textarea,select';
-      if (el.matches(sel) || el.querySelector(sel + ',canvas,.vb-desenho,img[data-arquivo]')) {
+      if (el.matches(sel) || el.querySelector(sel + ',canvas,.vb-desenho,img[data-arquivo],' + FECHADO)) {
         inerte = inerte || document.implementation.createHTMLDocument('');
         alvo = inerte.importNode(el, true);
         const orig = [el, ...el.querySelectorAll(sel)].filter(x => x.matches(sel));
@@ -82,6 +85,7 @@
           else d.setAttribute('value', o.value);
         });
         fotografar(el, alvo);
+        for (const x of alvo.querySelectorAll(FECHADO)) x.replaceChildren();
       }
       return reescreverSrc(alvo.outerHTML);
     }
@@ -367,11 +371,14 @@
   /* ============================= CELULAR ============================= */
   function iniciarTelefone() {
     // quem descobre se o Mac sabe espelhar e o getConfig do web.js, que roda DEPOIS deste
-    // arquivo carregar: por isso tudo comeca so quando a tela termina de abrir
-    const ir = () => { if (window.ESPELHO && api.espelhoEstado && api.espelhoCmd) telefone(); };
+    // arquivo carregar: por isso tudo comeca so quando a tela termina de abrir. O pedido dos
+    // chats ja sai agora, junto com os da abertura, e a resposta espera a tela
+    if (!api.espelhoEstado || !api.espelhoCmd) return;
+    const cedo = api.espelhoEstado({ desde: 0 }).catch(() => null);
+    const ir = () => { if (window.ESPELHO) telefone(cedo); };
     if (window.__cockpitPronto) ir(); else window.addEventListener('cockpit:pronto', ir, { once: true });
   }
-  function telefone() {
+  function telefone(cedo) {
     const mapa = new Map();          // id do chat no Mac -> painel do celular
     let versao = 0, emSinc = false, sincDeNovo = false, pronto = false;
     let escondidoDesde = 0, focoPendente = '', locaisPorTrocar = new Map();
@@ -410,14 +417,26 @@
       if (emSinc) { sincDeNovo = true; return; }
       emSinc = true;
       try {
-        const r = await api.espelhoEstado({ desde: inicio ? 0 : versao });
-        if (!r || r.error) return;
+        const r = await (cedo || api.espelhoEstado({ desde: inicio ? 0 : versao }));
+        if (cedo) { cedo = null; sincDeNovo = true; }   // o que mudou entre o pedido e agora
+        if (!r || r.error) { semNoticia(); return; }
         aplicar(r);
-      } catch (_) { /* a ponte ja mostra a conexao caida */ }
+      } catch (_) { semNoticia(); /* a ponte ja mostra a conexao caida */ }
       finally {
         emSinc = false;
         if (sincDeNovo) { sincDeNovo = false; sincronizar(); }
       }
+    }
+    /* Ate os chats chegarem fica a capa de abertura (index-web.html). A "Nova aba" so entra se o Mac nao tem
+       chat aberto ou nao respondeu; nesse caso pergunta de novo ate ele responder. */
+    let perguntando = 0;
+    // so se ainda nao estiver na tela: aberta de novo, apagava o motor e a pasta que ele ja escolheu
+    const folhaVazia = () => { if (!panes.size && qs('#novaAba')?.classList.contains('hidden')) telaNovaAba(true); };
+    function semNoticia() {
+      if (pronto) return;
+      folhaVazia();
+      window.dispatchEvent(new CustomEvent('cockpit:tirar-capa'));
+      clearTimeout(perguntando); perguntando = setTimeout(() => { if (!pronto) sincronizar(true); }, 3000);
     }
     function aplicar(r, aoVivo) {
       if (r.meta) aplicarMeta(r.meta);
@@ -504,12 +523,12 @@
       // primeira vez: abre no chat que esta na frente no Mac
       if (!pronto) {
         pronto = true;
-        const na = qs('#novaAba');
-        if (mapa.size && na) { na.dataset.travada = ''; na.classList.add('hidden'); }
+        folhaVazia();
         seguirFocoDoMac();
+        window.dispatchEvent(new CustomEvent('cockpit:tirar-capa'));
         // os chats do Mac ja estao na tela: o mobile.js repoe o anexo guardado e o envio pendente
         window.dispatchEvent(new CustomEvent('cockpit:espelho-pronto'));
-      }
+      } else if (mapa.size && qs('#novaAba[data-travada="1"]:not(.hidden)')) seguirFocoDoMac();   // nao havia chat nenhum e o Mac abriu um: ele aparece
     }
     // chat criado aqui que o Mac acabou de abrir: troca o local pelo espelhado. Roda também na resposta do Mac: o desenho pode ter vindo antes dela, e sem mudança não vem outro
     function trocarLocais() {
@@ -1060,6 +1079,7 @@
     });
     window.addEventListener('pageshow', () => sincronizar());
     window.addEventListener('cockpit:conectado', () => sincronizar());
+    perguntando = setTimeout(semNoticia, 8000);   // rede que engole o pedido: a capa nao fica para sempre
     sincronizar(true);
   }
 })();

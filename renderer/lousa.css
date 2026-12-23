@@ -12,11 +12,15 @@
   background:var(--bg-elevated);color:var(--label-1);box-shadow:var(--shadow-float);container-type:inline-size;
   transition:translate var(--dur-base) var(--ease-out),box-shadow var(--dur-base) var(--ease-out);animation:ls-entra var(--dur-slow) var(--ease-out)}
 .ls-lado > .p-lousa{left:auto;right:14px;top:14px;bottom:14px;width:calc(var(--ls-w) - 22px)}
+/* com chats vizinhos, ou expandida: por cima deles, no lugar que o lousa.js mede. O chat dono sobe junto (abaixo do Leitor, 370, e do visor, 380) */
+.p-lousa.ls-fixa{position:fixed}
+.pane:has(> .p-lousa.ls-fixa){z-index:300}
+.pane.focus:has(> .p-lousa.ls-fixa){z-index:301}
 @keyframes ls-entra{from{opacity:0;transform:translateX(36px) rotate(.6deg)}}
-@media (hover:hover){.p-lousa:hover{translate:0 -4px;box-shadow:var(--shadow-window)}}
+@media (hover:hover){.p-lousa:not(.ls-cheia):hover{translate:0 -4px;box-shadow:var(--shadow-window)}}
 .pane:has(> .p-lousa) > .pane-chat{transition:opacity var(--dur-base)}
-.pane:has(> .p-lousa):not(.ls-lado) > .pane-chat{opacity:.35}
-:root[data-theme^="light"] .pane:has(> .p-lousa){background:var(--bg-window)}
+.pane.ls-cobre > .pane-chat{opacity:.35}
+:root[data-theme^="light"] .pane:has(> .p-lousa:not(.ls-fixa)){background:var(--bg-window)}
 .ls-topo{flex:none;display:flex;align-items:center;gap:2px;height:48px;padding:0 10px 0 18px;border-bottom:1px solid var(--separator)}
 .ls-topo > .ic{flex:none;width:16px;height:16px;margin-right:8px;color:var(--label-2)}
 .ls-titulo{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:600 13px/18px var(--font-sans)}
@@ -54,6 +58,7 @@
   :root:has(> head > link[href="celular.css"]) .p-lousa{left:10px;right:10px}
   :root:has(> head > link[href="celular.css"]) .p-lousa:is(:focus-within,:has(> .ls-caixa:not([hidden]))){bottom:0 !important}   /* escrevendo nela, a caixa do chat dá lugar ao texto; com a janelinha aberta fica assim até fechar (sem isso o toque em Mudar tirava o foco, tudo descia e o botão escapava do dedo) */
   :root:has(> head > link[href="celular.css"]):has(.espaco:not(.oculta) .pane.focus > .p-lousa:not(.hidden)) .mv-pontos{display:none}
+  :root:has(> head > link[href="celular.css"]) .ls-expande{display:none}
   :root:has(> head > link[href="celular.css"]) .ls-topo{height:52px;padding-left:14px}
   :root:has(> head > link[href="celular.css"]) .ls-pedir{width:44px;height:44px}
   :root:has(> head > link[href="celular.css"]) .ls-bt{width:40px;height:40px}

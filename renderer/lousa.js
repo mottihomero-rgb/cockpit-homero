@@ -254,12 +254,13 @@ function lsTela(P) {
   const el = document.createElement('section');
   el.className = 'p-lousa'; el.setAttribute('aria-label', 'Lousa');
   const bt = (cl, ic, nome) => '<button type="button" class="ls-bt ' + cl + '" title="' + nome + '" aria-label="' + nome + '">' + ico(ic) + '</button>';
-  el.innerHTML = '<header class="ls-topo">' + ico('file-text') + '<span class="ls-titulo"></span>' + bt('ls-volta', 'rewind', 'Desfazer (⌘Z)') + bt('ls-refaz', 'redo', 'Refazer (⇧⌘Z)') + bt('ls-copia', 'copy', 'Copiar tudo') + bt('ls-fecha', 'x', 'Fechar') + '</header>'
+  el.innerHTML = '<header class="ls-topo">' + ico('file-text') + '<span class="ls-titulo"></span>' + bt('ls-volta', 'rewind', 'Desfazer (⌘Z)') + bt('ls-refaz', 'redo', 'Refazer (⇧⌘Z)') + bt('ls-copia', 'copy', 'Copiar tudo') + bt('ls-expande', 'expandir', 'Expandir') + bt('ls-fecha', 'x', 'Fechar') + '</header>'
     + '<div class="ls-rolo"><div class="ls-texto msg-body" role="textbox" aria-multiline="true" aria-label="Texto da lousa" spellcheck="true" lang="pt-BR"></div></div>';
-  const V = P.lsTela = { P, el, L: null, texto: $('.ls-texto', el), rolo: $('.ls-rolo', el), suja: false, ultimaMao: 0 };
+  const V = P.lsTela = { P, el, L: null, texto: $('.ls-texto', el), rolo: $('.ls-rolo', el), suja: false, ultimaMao: 0, cheia: false, calma: !!focusPane && focusPane !== P };
   lsCaixa(V); P.el.appendChild(el);
   $('.ls-volta', el).onclick = () => lsAndar(V, -1);
   $('.ls-refaz', el).onclick = () => lsAndar(V, 1);
+  $('.ls-expande', el).onclick = () => lsExpandir(V, !V.cheia);
   $('.ls-fecha', el).onclick = () => lousaFechar(P, true);
   $('.ls-copia', el).onclick = (e) => { lsFirmar(V); lsCopiar(V.texto.innerHTML, V.texto.innerText, e.currentTarget); };
   const T = V.texto;
@@ -293,17 +294,53 @@ function lsTela(P) {
   el.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape' || e.isComposing) return;
     e.preventDefault(); e.stopPropagation();
-    if (!V.trecho) lousaFechar(P, true); else lsCancelar(V, true);
+    if (V.trecho) lsCancelar(V, true); else if (V.cheia) lsExpandir(V, false); else lousaFechar(P, true);
   });
-  V.ro = new ResizeObserver(() => lsCaber(V)); V.ro.observe(P.el); V.ro.observe(P.chat); lsCaber(V);
+  V.rolou = () => lsCaber(V); V.ro = new ResizeObserver(V.rolou); V.ro.observe(P.el); V.ro.observe(P.chat);
+  const area = P.el.closest('#panes'); if (area) V.ro.observe(area); lsCaber(V);
   return V;
 }
+/* onde ela fica. Com chats vizinhos, solta por cima deles (o retângulo do #panes, como o Leitor), com a conversa dona à vista;
+   sozinha num chat largo, ao lado da conversa; sem lugar, por cima da própria conversa. Expandida, por cima de tudo.
+   V.calma: ele está em outro chat que ela taparia, então ela espera dentro do dela */
+const LS_FOLGA = 14, LS_MIN = 560, LS_MAX = 820;
 function lsCaber(V) {
-  const p = V.P.el, w = p.offsetWidth, lado = w >= LS_LARGO; if (!w) return;
-  p.classList.toggle('ls-lado', lado); V.lado = lado;
-  if (lado) { p.style.setProperty('--ls-w', Math.round(Math.min(w * 0.58, w - 380)) + 'px'); V.el.style.top = V.el.style.bottom = ''; }
-  else { const c = V.P.chat; V.el.style.top = c.offsetTop + 4 + 'px'; V.el.style.bottom = Math.max(0, p.clientHeight - c.offsetTop - c.offsetHeight) + 6 + 'px'; }
+  const P = V.P, p = P.el, s = V.el.style, q = p.getBoundingClientRect(); if (!q.width) return;
+  const area = p.closest('#panes') || p, a = area.getBoundingClientRect(), topo = a.top + LS_FOLGA, alto = a.height - 2 * LS_FOLGA;
+  if (V.faixa !== p.closest('.espaco')) { if (V.faixa) V.faixa.removeEventListener('scroll', V.rolou); V.faixa = p.closest('.espaco'); if (V.faixa) V.faixa.addEventListener('scroll', V.rolou, { passive: true }); }
+  const c = P.chat, base = q.top + c.offsetTop + c.offsetHeight - 6, livreD = a.right - q.right, livreE = q.left - a.left, naDireita = livreD >= livreE - 40, livre = Math.max(livreD, livreE, 0) - LS_FOLGA - 8;
+  const vizinhos = !V.calma && a.width - q.width > 200, largo = q.width >= LS_LARGO;
+  let fixa = null, lado = false, cobre = false;
+  if (V.cheia) fixa = [a.left + LS_FOLGA, topo, a.width - 2 * LS_FOLGA, alto];
+  else if (vizinhos && (livre >= LS_MIN || !largo)) {
+    const w = Math.min(LS_MAX, Math.max(Math.min(LS_MIN, a.width - 2 * LS_FOLGA), livre)), x = naDireita ? Math.min(q.right + 8, a.right - LS_FOLGA - w) : Math.max(q.left - 8 - w, a.left + LS_FOLGA);
+    const sobra = naDireita ? x - q.left : q.right - x - w, invade = sobra < q.width;
+    cobre = sobra < 220;   // sobrou pouco da conversa
+    // entrou no chat dela: para antes da caixa de escrever
+    fixa = [x, topo, w, invade && base - topo >= 320 ? base - topo : alto];
+  } else if (largo) {
+    lado = true; const w = Math.round(Math.min(q.width * 0.58, q.width - 380)); p.style.setProperty('--ls-w', w + 'px');
+    if (!V.calma && q.height < a.height * 0.75) fixa = [q.right - LS_FOLGA - (w - 22), topo, w - 22, alto];   // chats empilhados
+  } else cobre = true;
+  V.lado = lado; V.cobre = cobre;
+  p.classList.toggle('ls-lado', lado); p.classList.toggle('ls-cobre', cobre); V.el.classList.toggle('ls-fixa', !!fixa); V.el.classList.toggle('ls-cheia', !!V.cheia);
+  s.left = s.right = s.top = s.bottom = s.width = s.height = '';
+  if (fixa) { ['left', 'top', 'width', 'height'].forEach((k, i) => { s[k] = Math.round(fixa[i]) + 'px'; }); s.right = s.bottom = 'auto'; }
+  else if (cobre) { s.top = c.offsetTop + 4 + 'px'; s.bottom = Math.max(0, p.clientHeight - c.offsetTop - c.offsetHeight) + 6 + 'px'; }
   lsPosicionar(V);
+}
+function lsExpandir(V, sim) {
+  V.cheia = sim; const b = $('.ls-expande', V.el), nome = sim ? 'Voltar ao tamanho de antes' : 'Expandir';
+  b.innerHTML = ico(sim ? 'recolher' : 'expandir'); b.title = nome; b.setAttribute('aria-label', nome); lsCaber(V);
+}
+// ele foi para outro chat (o setFocus do app.js avisa): se a lousa tapa esse chat, ela volta para dentro do dela
+function lousaFoco() {
+  for (const P of panes.values()) {
+    const V = P.lsTela; if (!V) continue;
+    if (P === focusPane) V.calma = false;
+    else { const a = V.el.getBoundingClientRect(), b = focusPane.el.getBoundingClientRect(); if (a.width && Math.min(a.right, b.right) - Math.max(a.left, b.left) > 40 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 40) { V.calma = true; if (V.cheia) { lsExpandir(V, false); continue; } } }
+    lsCaber(V);
+  }
 }
 function lsPintar(V) {
   V.suja = false; V.texto.innerHTML = marked.parse(lsAtual(V.L)) || '<p><br></p>';
@@ -330,11 +367,11 @@ function lousaFechar(P, porEle) {
   lsSoltarTrecho(V); if (V.L) lsFirmar(V);
   if (V.L && V.L.relogio) lsGuardar(P, V.L, true);
   for (const ev of ['pointerup', 'pointercancel']) document.removeEventListener(ev, V.soltou, true);
-  document.removeEventListener('selectionchange', V.mudou); clearTimeout(V.olha); V.ro.disconnect();
-  V.el.remove(); P.lsTela = null; P.el.classList.remove('ls-lado'); P.el.style.removeProperty('--ls-w');
+  document.removeEventListener('selectionchange', V.mudou); clearTimeout(V.olha); V.ro.disconnect(); if (V.faixa) V.faixa.removeEventListener('scroll', V.rolou);
+  V.el.remove(); P.lsTela = null; P.el.classList.remove('ls-lado', 'ls-cobre'); P.el.style.removeProperty('--ls-w');
 }
-// chat estreito: ele mandou mensagem, a conversa volta à vista (a versão nova abre a lousa de novo)
-function lousaAoMandar(P) { if (P && P.lsTela && !P.lsTela.lado) lousaFechar(P, true); }
+// ela está por cima da própria conversa: ele mandou mensagem, a conversa volta à vista (a versão nova abre a lousa de novo)
+function lousaAoMandar(P) { if (P && P.lsTela && P.lsTela.cobre) lousaFechar(P, true); }
 function lousaConversaMudou(P) { lousaFechar(P); P.lousas = null; P.lsViva = null; P.lsVez = null; }
 
 /* ---- a mão dele ---- */

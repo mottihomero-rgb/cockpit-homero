@@ -1964,6 +1964,7 @@ function setFocus(P) {
   focusPane = P;
   avisarQuemEspera();   // o chat que ele acabou de abrir nao precisa mais de tarja
   for (const q of panes.values()) q.el.classList.toggle('focus', q === P);
+  if (typeof lousaFoco === 'function') lousaFoco();
   loadTree(P.cwd);
   atualizarGit(P);   // leva 10.4: o chip do git segue o chat que está em foco
   // no celular o topo mostra só o nome da pasta, como no Mac (pedido dele, 19/11)

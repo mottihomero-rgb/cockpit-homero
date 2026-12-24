@@ -682,7 +682,7 @@
         enviarContinue(P, 'Limite voltou');
       }, espera) };
       // mandar outra mensagem antes também cancela
-      P.g6Espera.linha = linhaAuto(P, 'Volta sozinho ' + quandoVolta(ms), () => cancelarEspera(P));
+      P.g6Espera.linha = linhaAuto(P, 'Volta sozinho ' + quandoVolta(ms), () => { P.g6SemVolta = true; cancelarEspera(P); });   // cancelou: nem a troca de conta faz seguir
     }, 25000);
   }
   function cancelarEspera(P) { if (P && P.g6Espera) { clearTimeout(P.g6Espera.timer); if (P.g6Espera.linha) P.g6Espera.linha.remove(); P.g6Espera = null; } }

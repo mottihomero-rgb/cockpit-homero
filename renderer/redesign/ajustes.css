@@ -42,6 +42,12 @@
   & .aj.aj-conta:not(.aj-conta-add){display:grid;grid-template-columns:18px minmax(0,1fr) auto;align-items:center;gap:2px 9px}
   & .aj-conta:not(.aj-conta-add) .ajc-logo{grid-column:1;grid-row:1}
   & .aj-conta .ajc-txt{display:contents}
+  /* três pontinhos: remover a conta */
+  & .aj.aj-conta:has(> .ajc-mais){grid-template-columns:18px minmax(0,1fr) auto 20px}
+  & .aj-conta .ajc-mais{grid-column:4;grid-row:1;display:grid;place-items:center;width:20px;height:24px;margin-left:-3px;padding:0;border:0;
+    border-radius:var(--r-mini);background:none;color:var(--label-2);cursor:default}
+  & .aj-conta .ajc-mais:is(:hover,:focus-visible){background:var(--fill-2);color:var(--label-1);outline:none}
+  & .aj-conta .ajc-mais svg{width:14px;height:14px}
   & .aj-conta .ajc-n{grid-column:2;grid-row:1;font:600 12px/24px var(--font-sans)}
   & .aj-conta .ajc-bt{grid-column:3;grid-row:1}
   /* estado de cada conta do Claude: em uso, suspensa (linha apagada) e entrar de novo */
@@ -50,7 +56,7 @@
   & .aj-conta .ajc-est.ruim{color:var(--status-error)}
   & .aj-conta .ajc-bt.atencao{color:var(--status-wait-text)}
   & .aj-conta.conta-suspensa :is(.ajc-logo,.ajc-n,.ajc-e){opacity:.5}
-  & .aj-conta :is(.ajc-e,.ajc-u){grid-column:2/4;font:400 11px/15px var(--font-sans);color:var(--label-2)}
+  & .aj-conta :is(.ajc-e,.ajc-u){grid-column:2/-1;font:400 11px/15px var(--font-sans);color:var(--label-2)}
   & .aj-conta .ajc-e{grid-row:2;white-space:normal;overflow-wrap:anywhere}
   & .aj-conta .ajc-u{grid-row:3;white-space:normal;font-variant-numeric:tabular-nums}
   & .aj-conta-add .ajc-add{height:22px}

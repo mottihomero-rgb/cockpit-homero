@@ -1,9 +1,10 @@
-/* audio-zap.js — o microfone no jeito do áudio do WhatsApp (celular 19/11/2026, Mac 22/12/2026).
+/* audio-zap.js — o microfone no jeito do áudio do WhatsApp (celular 19/11/2026, Mac 22/12/2026, time 23/12/2026).
    Clica no microfone, fala o quanto quiser, clica de novo (ou na seta): o Mac transcreve (whisper, ~1 s
    para 8 s de fala) e a mensagem já sai. A lixeira descarta. Na janelinha de ajuste, "sair" é entrar na lista.
-   No Mac sem o transcritor instalado, o ditado ao vivo do macOS continua valendo. O time não carrega este arquivo. */
+   No Mac sem o transcritor instalado, o ditado ao vivo do macOS continua valendo.
+   No time quem transcreve é o PC do time: no computador a barra é a do Mac, no telefone é a do celular. */
 (function () {
-  const CELULAR = !!window.SEM_ELECTRON;
+  const CELULAR = !!window.SEM_ELECTRON && (!EQUIPE || matchMedia(MQ_CELULAR).matches);   // time no computador: teclado e barra do Mac
 
   const css = `
   .pane-cmp:has(> .zap){position:relative}
@@ -120,7 +121,7 @@
 
   async function comecar(P) {
     if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      aviso(P, CELULAR ? 'No celular o áudio só funciona pelo link com cadeado' + (window.LINK_CELULAR ? ': ' + window.LINK_CELULAR : ' (https) do Tailscale.') : 'Não encontrei o microfone.'); return;
+      aviso(P, CELULAR && !EQUIPE ? 'No celular o áudio só funciona pelo link com cadeado' + (window.LINK_CELULAR ? ': ' + window.LINK_CELULAR : ' (https) do Tailscale.') : 'Não encontrei o microfone.'); return;
     }
     const G = { P, onde: P.vozEm || null, estado: 'abrindo', pedacos: [], raf: 0, relogio: 0 };
     atual = G; vivas.add(G);
@@ -132,7 +133,7 @@
     } catch (e) {
       if (G.morto) return;
       falhou(e && e.name === 'NotAllowedError'
-        ? (CELULAR ? 'O celular não deixou usar o microfone. Toque no "aA" da barra do Safari › Ajustes do site › Microfone › Permitir.'
+        ? (EQUIPE ? 'O navegador não deixou usar o microfone. Libere nas permissões do site.' : CELULAR ? 'O celular não deixou usar o microfone. Toque no "aA" da barra do Safari › Ajustes do site › Microfone › Permitir.'
           : 'O Mac não deixou usar o microfone. Libere em Ajustes do Sistema › Privacidade e Segurança › Microfone.')
         : 'Não consegui abrir o microfone: ' + ((e && e.message) || 'erro'));
       return;
@@ -207,7 +208,7 @@
     const texto = (r && r.texto || '').trim();
     if (!texto) {
       const porque = (r && r.error) || '';
-      parado(G, /texto nenhum/i.test(porque) ? 'Não ouvi nada. Tente de novo.' : 'Não transcrevi: ' + (porque || 'sem resposta do Mac'));
+      parado(G, /texto nenhum/i.test(porque) ? 'Não ouvi nada. Tente de novo.' : 'Não transcrevi: ' + (porque || (EQUIPE ? 'sem resposta' : 'sem resposta do Mac')));
       return;
     }
     // o que ele já tinha digitado vai junto, na frente do áudio; anexos pendurados também
@@ -228,7 +229,7 @@
   window.alternarDitado = async function (P) {
     if (!P) return original && original.apply(this, arguments);
     const G = daqui(P); if (G) { seta(G); return; }         // de novo = enviar
-    if (!CELULAR) {   // este Mac tem o transcritor?
+    if (!CELULAR && !EQUIPE) {   // este Mac tem o transcritor?
       let pronto = false; try { pronto = !!(await window.api.vozPronta?.()); } catch {}
       if (!pronto) return original.call(this, P);
       if (daqui(P)) return;

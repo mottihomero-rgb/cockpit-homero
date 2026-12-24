@@ -101,13 +101,16 @@ test('"Renova" diz o dia e a hora, como no Codenotch', () => {
   assert.equal(ctx.textoRenova(+amanha), 'Renova amanhã, 09:05');
 });
 
-test('o uso das IAs e do computador mora na barra de ícones, embaixo do Robôs, e não é área de arrastar', () => {
-  // 07/12 (pedido dele): o uso saiu do topo e desceu para a barra de ícones; o do computador virou grupo igual ao das IAs
-  assert.match(html, /data-view="robos"[\s\S]*?<\/button>\s*<!--[^>]*-->\s*<div class="act-sep"[^>]*><\/div>\s*<div id="usoTopo">/);
-  assert.match(html, /<div class="ul-grupo" data-grupo="pc">[\s\S]*?<div class="ul-contas" id="usoPc"><\/div><\/div>/);
-  assert.doesNotMatch(html, /<div id="abasEsq">\s*<!--[^>]*-->\s*<div id="usoTopo">/);
+test('o uso das IAs mora no topo, ao lado dos botões da janela, e o do computador na outra ponta', () => {
+  // ficou na barra de ícones de 07/12 a 23/12/2026; ele pediu de volta no topo, sem a toca e a neve de Natal
+  assert.match(html, /<div id="abasEsq">\s*<!--[^>]*-->\s*<div id="usoTopo"><\/div>/);
+  assert.match(html, /<div id="abasDir">\s*<div id="usoPc"><\/div>\s*<button[^>]*id="btnNovoChat"/);
+  const barra = html.slice(html.indexOf('<nav id="activitybar">'), html.indexOf('</nav>'));
+  assert.doesNotMatch(barra, /uso(Topo|Pc)|ul-/);
+  assert.doesNotMatch(css, /neve|Natal|\.ul-/);
   assert.doesNotMatch(html, /id="cvUso"/);
   assert.match(css, /#usoTopo\{[^}]*-webkit-app-region:no-drag/);
+  assert.match(css, /#usoPc\{[^}]*-webkit-app-region:no-drag/);
 });
 
 test('Grok com a semana aberta e nada gasto (sem creditUsagePercent) vira 0%, como no Codenotch', () => {

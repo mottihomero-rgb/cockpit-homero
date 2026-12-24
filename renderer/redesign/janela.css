@@ -308,41 +308,10 @@ body:has(> #novaAba:not(.hidden)) .aba.ativa:hover{background:var(--fill-3);colo
 .ut-ia:not(:disabled):is(:hover,:focus-visible) .ut-pct{color:var(--label-1)}
 .ut-ia:not(:disabled):is(:hover,:focus-visible)[data-nivel="alto"] .ut-pct{color:var(--status-error)}
 /* conta caída: a cor do estado fica sempre, sem precisar do mouse */
-:is(.ut-ia,.ul-chefe)[data-estado="suspensa"] .ut-trilho{stroke:var(--status-error)}
-:is(.ut-ia,.ul-chefe)[data-estado="entrar"] .ut-trilho{stroke:var(--status-wait)}
+.ut-ia[data-estado="suspensa"] .ut-trilho{stroke:var(--status-error)}
+.ut-ia[data-estado="entrar"] .ut-trilho{stroke:var(--status-wait)}
 .ut-ia[data-estado="suspensa"] .ut-pct{color:var(--status-error)}
 .ut-ia[data-estado="entrar"] .ut-pct{color:var(--status-wait-text)}
-
-/* ---------- limites das IAs na barra de ícones (07/12/2026, pedido dele) ----------
-   Embaixo do Robôs, um ícone por IA (o anel da conta em uso, sem número). Mouse em cima abre a
-   fileira de vidro ao lado com um anel por conta; mouse num anel abre o #usoCartao embaixo dele.
-   z-index no #usoTopo: a fileira passa por cima da coluna lateral e dos chats. */
-#activitybar #usoTopo{position:relative;z-index:60;flex-direction:column;gap:8px;margin:4px 0 0}
-.ul-grupo{position:relative;width:32px;height:32px;flex:none}
-.ul-chefe{width:32px;height:32px;display:grid;place-items:center;padding:0;border:0;border-radius:8px;
-  background:transparent;color:var(--label-2);cursor:default;transition:background-color var(--dur-fast) ease-out}
-.ul-grupo.aberto .ul-chefe,.ul-chefe:focus-visible{background:var(--fill-3);outline:none}
-.ul-grupo.aberto .ul-chefe .ut-anel .ut-logo{color:var(--label-1)}
-.ul-grupo.aberto .ul-chefe[data-motor="claude"] .ut-anel .ut-logo{color:var(--claude)}
-.ul-grupo.aberto .ul-chefe[data-motor="codex"] .ut-anel .ut-logo{color:var(--codex)}
-.ul-grupo.aberto .ul-chefe[data-nivel="medio"] .ut-feito{stroke:var(--status-wait)}
-.ul-grupo.aberto .ul-chefe[data-nivel="alto"] .ut-feito{stroke:var(--status-error)}
-.ul-contas{position:absolute;left:calc(100% + 8px);top:-8px;display:flex;flex-direction:column;align-items:center;gap:6px;
-  padding:8px 4px 4px;border-radius:12px;white-space:nowrap;
-  background:var(--glass-regular);-webkit-backdrop-filter:var(--blur-glass);backdrop-filter:var(--blur-glass);
-  box-shadow:var(--shadow-float),inset 0 0 0 1px var(--glass-edge);
-  opacity:0;visibility:hidden;pointer-events:none;transform:scale(.96);transform-origin:left top;
-  transition:opacity var(--dur-fast) ease-out,transform var(--dur-fast) ease-out,visibility 0s linear var(--dur-fast)}
-.ul-grupo.aberto .ul-contas{opacity:1;visibility:visible;pointer-events:auto;transform:none;
-  transition:opacity var(--dur-fast) ease-out,transform var(--dur-fast) ease-out}
-/* uso do computador: o chefe é o ícone de monitor, do tamanho dos outros ícones da barra */
-.ul-grupo[data-grupo="pc"] .ul-chefe svg{width:var(--ic-barra);height:var(--ic-barra)}
-.ul-grupo[data-grupo="pc"].aberto .ul-chefe{color:var(--label-1)}
-#activitybar #usoPc{position:absolute;flex-direction:column;gap:6px;-webkit-app-region:no-drag}
-/* ponte invisível nos 8 entre o ícone e a fileira: o mouse atravessa sem fechar */
-.ul-contas::before{content:"";position:absolute;right:100%;top:0;bottom:0;width:10px}
-.ul-contas .ut-ia{height:32px;width:32px;padding:0;justify-content:center;border-radius:8px}
-.ul-contas .ut-pct{display:none}
 
 /* o cartão que abre ao passar o mouse: vidro, raio 16, título com o logo, e por janela de uso
    a linha "Sessão · Renova …", a barra e "x% usado · y% restante" */
@@ -430,51 +399,3 @@ html[data-theme$="-hc"] #usoCartao,body.sem-vidro #usoCartao{background:var(--bg
 /* arrastando para fora do Cockpit: o fantasma vira o aviso "abrir em nova janela" */
 .aba-fantasma.fora{background:var(--accent,#3178da);color:#fff;max-width:300px}
 .aba-fantasma.fora .aba-ic{color:#fff}
-
-/* Toca de Natal nos anéis de limite das IAs (23/11/2026, só na época de Natal).
-   Para tirar: apagar este bloco. Só os anéis de IA (data-motor); CPU/RAM/disco ficam sem. */
-.ut-ia[data-motor] .ut-anel::after{content:"";position:absolute;z-index:2;pointer-events:none;
-  width:17px;height:14px;top:-9px;left:5px;transform:rotate(14deg);
-  background:no-repeat center/contain url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 20'%3E%3Cpath d='M3.5 15C5 8.5 9.5 3.5 16.5 2.2c2.2 3.6 3.6 8 4.4 12.8z' fill='%23d6312b'/%3E%3Cpath d='M9 6.5c2-2 4.4-3.3 7-3.9' stroke='%23f26b5e' stroke-width='1.2' fill='none' stroke-linecap='round'/%3E%3Crect x='1.2' y='13.6' width='21.6' height='5.2' rx='2.6' fill='%23fff' stroke='%23d4d4d4' stroke-width='.7'/%3E%3Ccircle cx='17' cy='2.9' r='2.6' fill='%23fff' stroke='%23d4d4d4' stroke-width='.7'/%3E%3C/svg%3E")}
-
-/* Neve ao passar o mouse no limite das IAs (23/11/2026, junto com a toca de Natal).
-   Cai dentro do anel em destaque e dentro do cartão "Uso do X". CPU/RAM/disco ficam sem.
-   Para tirar: apagar este bloco junto com o da toca. */
-:root{--neve:rgba(255,255,255,.95)}
-[data-theme^="light"]{--neve:rgba(140,162,192,.85)}
-.ut-ia[data-motor]{position:relative}
-.ut-ia[data-motor]::before,#usoCartao:not([data-motor=""])::before,#usoCartao:not([data-motor=""])::after{
-  content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:3}
-.ut-ia[data-motor]::before{opacity:0;transition:opacity var(--dur-fast,.15s) ease-out;
-  background-image:
-    radial-gradient(circle at 4px 3px,var(--neve) 0 1px,transparent 1.5px),
-    radial-gradient(circle at 15px 11px,var(--neve) 0 .9px,transparent 1.4px),
-    radial-gradient(circle at 27px 6px,var(--neve) 0 1.1px,transparent 1.6px),
-    radial-gradient(circle at 38px 17px,var(--neve) 0 .9px,transparent 1.4px),
-    radial-gradient(circle at 9px 20px,var(--neve) 0 .8px,transparent 1.3px),
-    radial-gradient(circle at 46px 4px,var(--neve) 0 1px,transparent 1.5px);
-  background-size:52px 26px;animation:neve-cai-26 1.8s linear infinite;animation-play-state:paused}
-.ut-ia[data-motor]:not(:disabled):is(:hover,:focus-visible)::before{opacity:1;animation-play-state:running}
-#usoCartao:not([data-motor=""])::before{
-  background-image:
-    radial-gradient(circle at 14px 12px,var(--neve) 0 1.2px,transparent 1.8px),
-    radial-gradient(circle at 61px 88px,var(--neve) 0 1px,transparent 1.6px),
-    radial-gradient(circle at 103px 31px,var(--neve) 0 1.3px,transparent 1.9px),
-    radial-gradient(circle at 150px 104px,var(--neve) 0 0.9px,transparent 1.5px),
-    radial-gradient(circle at 188px 52px,var(--neve) 0 1.1px,transparent 1.7px),
-    radial-gradient(circle at 231px 9px,var(--neve) 0 1px,transparent 1.6px),
-    radial-gradient(circle at 252px 77px,var(--neve) 0 1.2px,transparent 1.8px),
-    radial-gradient(circle at 37px 57px,var(--neve) 0 0.9px,transparent 1.5px),
-    radial-gradient(circle at 126px 70px,var(--neve) 0 1px,transparent 1.6px);
-  background-size:268px 130px;animation:neve-cai-130 7s linear infinite}
-#usoCartao:not([data-motor=""])::after{opacity:.8;
-  background-image:
-    radial-gradient(circle at 26px 40px,var(--neve) 0 1.8px,transparent 2.4px),
-    radial-gradient(circle at 92px 9px,var(--neve) 0 1.6px,transparent 2.2px),
-    radial-gradient(circle at 171px 72px,var(--neve) 0 2px,transparent 2.6px),
-    radial-gradient(circle at 240px 33px,var(--neve) 0 1.7px,transparent 2.3px);
-  background-size:268px 100px;animation:neve-cai-100 4.5s linear infinite}
-@keyframes neve-cai-26{from{background-position:0 0}to{background-position:0 26px}}
-@keyframes neve-cai-130{from{background-position:0 0}to{background-position:0 130px}}
-@keyframes neve-cai-100{from{background-position:0 0}to{background-position:0 100px}}
-@media (prefers-reduced-motion: reduce){.ut-ia[data-motor]::before,#usoCartao::before,#usoCartao::after{animation:none}}

@@ -1461,7 +1461,8 @@ const nomeDeWorktree = (n) => {
   return (/^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/.test(t) && !/\.\.|\.lock$|\.$/.test(t)) ? t : '';
 };
 
-function claudeStart(paneId, opts) {
+// herdadas: tarefas de segundo plano do processo de antes, que acabou o limite da conta (religarSeContaMudou)
+function claudeStart(paneId, opts, herdadas) {
   /* worktree invalido tem de ser recusado ANTES de matar o motor que ja estava rodando: o
      claudeStop() abaixo apaga o registro do painel, e se a validacao falhasse depois disso o
      motor antigo morria e nenhum novo subia, sem nenhum 'engine-down' pra destravar a tela
@@ -1475,7 +1476,7 @@ function claudeStart(paneId, opts) {
     emit(paneId, 'note', { text: 'O nome de worktree "' + nomeWtPedido + '" não é aceito pelo git (não pode terminar em ponto nem em ".lock", nem ter ".." no meio). Use "Sair do worktree" no menu / do chat e entre de novo com outro nome.', error: true });
     return false;
   }
-  claudeStop(paneId);
+  claudeStop(paneId, !!herdadas);
   claudeCwd.set(paneId, opts.cwd || HOME);
   const args = [
     '--print', '--input-format', 'stream-json', '--output-format', 'stream-json',
@@ -1507,6 +1508,10 @@ function claudeStart(paneId, opts) {
   // em paralelo) por conta propria. Em --print o CLI nasce com a regra contraria, entao alem
   // deste texto o renderer ainda manda a autorizacao junto da primeira mensagem.
   if (opts.effort === 'max' && !provedor) args.push('--append-system-prompt', ULTRACODE_SP);
+  if (herdadas && herdadas.length) {
+    const i = args.indexOf('--append-system-prompt'), texto = recadoDasHerdadas(herdadas);
+    if (i >= 0) args[i + 1] += '\n\n' + texto; else args.push('--append-system-prompt', texto);
+  }
   if (!provedor && typeof estudoNoArgsDoClaude === 'function') estudoNoArgsDoClaude(paneId, args);   // g2-estudar: o pane do Estudar leva a instrução de estudo no mesmo texto de sistema
   if (opts.model) args.push('--model', opts.model);
   if (opts.resumeId) args.push('--resume', opts.resumeId);
@@ -1721,7 +1726,25 @@ function pedidoClaudeAtual(a) {
   return !!(a && a.processo && claudePanes.get(a.paneId) === a.processo && !a.processo.parandoDeProposito);
 }
 
-function claudeStop(paneId) {
+/* A conta acabou o limite com tarefa em segundo plano: o chat renasce na outra conta e o comando segue vivo.
+   Cada comando de fundo tem o próprio grupo de processos e grava a saída em arquivo; quem o derruba é o Claude,
+   quando fecha com educação (SIGTERM). Morto de uma vez, o comando continua (testado no Claude real em 24/12).
+   No Windows não há como separar: o comando para junto. */
+function soltarClaude(proc) {
+  if (!EH_WIN && proc && Number.isInteger(proc.pid) && proc.pid > 1) { try { process.kill(proc.pid, 'SIGKILL'); } catch {} }
+  return matarGrupoExtra(proc);   // os conectores (MCP) ficaram no grupo dele: fecham aqui
+}
+// o Claude novo recebe do CLI que a tarefa "não terminou": sem isto ele refaz um comando que ainda está rodando
+function recadoDasHerdadas(tarefas) {
+  const ehAjudante = (t) => /agent|workflow|teammate/i.test(String(t.task_type || ''));
+  const linha = (t) => '- ' + (ehAjudante(t) ? 'ajudante' : 'comando') + ' ' + String(t.task_id || t.id || '') + ': ' + String(t.description || 'sem descrição').replace(/\s+/g, ' ').slice(0, 200);
+  return '[Cockpit] A conta do Claude desta conversa ficou sem limite e a conversa reabriu em outra conta. Na hora, isto estava em segundo plano:\n'
+    + tarefas.slice(0, 20).map(linha).join('\n') + '\n'
+    + (EH_WIN ? 'Tudo isso parou.' : 'Os comandos NÃO foram interrompidos, mesmo que apareçam como parados, e você não será avisado quando terminarem. Os ajudantes pararam.')
+    + ' Antes de refazer qualquer um, confira se ele ainda roda e leia a saída que já existe.';
+}
+
+function claudeStop(paneId, soltar) {
   somConclusao.cancelar(paneId);
   cancelarSono(paneId); adormecidos.delete(paneId);
   const st = claudePanes.get(paneId);
@@ -1731,7 +1754,7 @@ function claudeStop(paneId) {
     claudePanes.delete(paneId);
     // mata o GRUPO, nao so' o processo: filho que o Claude tenha disparado (MCP server) senao
     // fica orfao rodando escondido (precisa do spawn com detached: !EH_WIN acima)
-    matando = matarGrupoExtra(st.proc);
+    matando = soltar ? soltarClaude(st.proc) : matarGrupoExtra(st.proc);
   }
   const delta = filaDelta.get(paneId);
   if (delta) { clearTimeout(delta.timer); filaDelta.delete(paneId); }
@@ -2002,6 +2025,7 @@ function claudeMessage(paneId, m) {
     return;
   }
   if (m.type === 'system' && m.subtype === 'task_notification') {
+    if (m.reason === 'unfinished_at_resume') { const st1 = claudePanes.get(paneId); if (st1) st1.sobraAoReabrir = true; }
     emit(paneId, 'agentes', { ev: 'fim', id: m.task_id, estado: m.status || 'completed',
       resumo: String(m.summary || '').slice(0, 300), uso: m.usage || null, em: Date.now() });
     return;
@@ -2011,6 +2035,7 @@ function claudeMessage(paneId, m) {
       if (st2) {
         const abertas = (Array.isArray(m.tasks) ? m.tasks : []).filter(x => x && !/^(completed|failed|killed|stopped|cancelled)$/i.test(String(x.status || '')));
         st2.fundo = abertas.length;
+        st2.fundoLista = abertas;
         st2.ajudantes = abertas.filter(x => !x.ambient && /agent|workflow|teammate/i.test(String(x.task_type || ''))).length;   // mesma régua da bolinha da aba
         st2.bashFundo = false;   // a lista do CLI ja conta o comando em segundo plano
       } }
@@ -2018,6 +2043,13 @@ function claudeMessage(paneId, m) {
     return;
   }
   if (m.type === 'result') {
+    /* conversa reaberta com tarefa de fundo inacabada: o CLI fecha um turno vazio só para contar isso, ANTES de
+       responder. Tratado como fim, o chat dizia "terminou" com o Claude ainda começando. */
+    { const st1 = claudePanes.get(paneId);
+      if (st1 && st1.sobraAoReabrir) {
+        st1.sobraAoReabrir = false;
+        if (!m.is_error && !m.result && !m.num_turns && st1.rodando) return;
+      } }
     blocosAoVivo.delete(paneId);   // turno fechado: os numeros do ao vivo nao servem ao proximo
     const u = m.usage || {};
     /* 26/09: a bolinha do contexto vivia vermelha. O usage do 'result' SOMA todas as chamadas do
@@ -2051,23 +2083,10 @@ function claudeMessage(paneId, m) {
     emit(paneId, 'turn-end', { turnId: st && st.somTurno,
       resultado: !m.is_error && (m.is_error === false || m.subtype === 'success') ? 'sucesso' : 'erro' });
     if (st && st.trocaConta) {
-      const pendente = st.trocaConta; st.trocaConta = null;
-      pendente.then((r) => {
-        if (claudePanes.get(paneId) !== st) return;
-        const ativa = contasClaude.contaAtiva().id;
-        if (!(r || ativa !== st.conta) || contasClaude.marcaDe(ativa)) return;
-        const preso = presoNaConta(st);
-        if (preso) {
-          if (!st.avisouPreso) emit(paneId, 'note', { text: 'Este chat continua na conta de antes: ' + preso + '.', error: true });
-          st.avisouPreso = true;
-          return;
-        }
-        if (st.continuou) return;   // já mandou seguir e o processo não mudou de conta: não insiste
-        st.continuou = true;
-        emit(paneId, 'conta-continuar', {});
-      });
+      const pendente = st.trocaConta;
+      pendente.then(() => { st.trocaConta = null; seguirNaOutraConta(paneId, st); });
     } else if (st && st.conta && m.is_error === false) {
-      st.continuou = false;
+      st.continuou = false; st.contaParou = false;
       contasClaude.desmarcar(st.conta);   // respondeu: a conta está viva
     }
   }
@@ -2080,10 +2099,27 @@ function trocarSeAContaFalhou(paneId, texto) {
   if (!st || !st.conta || st.trocaConta) return;
   const erro = erroDeConta(texto);
   if (!erro) return;
+  st.contaParou = true;
   st.trocaConta = (erro.tipo === 'limite' ? contasClaude.limiteBateu(st.conta) : contasClaude.contaCaiu(st.conta, erro.tipo)).catch(() => null);
 }
-// por que o processo deste chat não pode renascer em outra conta
-const presoNaConta = (st) => st.fundo ? 'há uma tarefa em segundo plano' : st.opts && st.opts.worktree ? 'ele trabalha numa cópia à parte' : '';
+/* por que o processo deste chat não pode renascer em outra conta. Tarefa em segundo plano só segura enquanto a
+   conta de antes responde: sem limite, o chat ficava preso nela até a tarefa acabar, e nem trocar na mão resolvia. */
+const presoNaConta = (st) => st.fundo && !st.contaParou ? 'há uma tarefa em segundo plano' : st.opts && st.opts.worktree ? 'ele trabalha numa cópia à parte' : '';
+// o chat parou porque a conta dele acabou (ou caiu) e já existe outra em uso: segue o trabalho sozinho nela
+function seguirNaOutraConta(paneId, st) {
+  if (claudePanes.get(paneId) !== st || st.rodando || st.trocaConta || !st.contaParou) return;
+  const ativa = contasClaude.contaAtiva().id;
+  if (ativa === st.conta || contasClaude.marcaDe(ativa)) return;
+  const preso = presoNaConta(st);
+  if (preso) {
+    if (!st.avisouPreso) emit(paneId, 'note', { text: 'Este chat continua na conta de antes: ' + preso + '.', error: true });
+    st.avisouPreso = true;
+    return;
+  }
+  if (st.continuou) return;   // já mandou seguir e o processo não mudou de conta: não insiste
+  st.continuou = true;
+  emit(paneId, 'conta-continuar', {});
+}
 
 function claudeToolArg(name, inp) {
   if (!inp) return '';
@@ -5456,6 +5492,10 @@ handle('contasClaude:confirmar', async (_e, id) => {
 handle('contasClaude:cancelar', async (_e, id) => { if (souRemoto(_e)) return SO_NO_MAC; return contasClaude.cancelar(String(id || '')); });
 handle('contasClaude:remover', async (_e, id) => {
   if (souRemoto(_e)) return SO_NO_MAC;
+  // chat trabalhando (ou preso) nessa conta: tirar a pasta no meio cortaria a conversa dele
+  const nela = [...claudePanes].filter(([, st]) => st && st.conta === String(id || '') && !st.provedor);
+  if (nela.some(([paneId, st]) => st.sessionId && !podeAdormecer(paneId, st))) return { error: 'Tem um chat trabalhando nessa conta. Espere terminar ou feche o chat.' };
+  for (const [paneId, st] of nela) if (st.sessionId) adormecer(paneId);   // parado: dorme e acorda na conta nova
   const r = await contasClaude.remover(String(id || ''));
   esquecerUso('claude'); enviarATodas('contas-claude:mudou', {});
   return r;
@@ -5478,6 +5518,12 @@ function iniciarContasClaude() {
         }
       }
       enviarATodas('contas-claude:mudou', { de, para, motivo });
+      // os chats que já estavam parados por falta de limite seguem na conta nova, também quando ele escolheu na mão
+      for (const [paneId, st] of [...claudePanes]) {
+        if (!st || !st.conta || st.provedor) continue;
+        if (motivo === 'manual') st.continuou = false;
+        seguirNaOutraConta(paneId, st);
+      }
     },
     aoMudarEstado: () => enviarATodas('contas-claude:mudou', {}),
   });
@@ -7582,7 +7628,9 @@ function religarSeContaMudou(paneId) {
   if (ativa.id === st.conta) return false;
   const de = EH_EQUIPE ? '' : contasClaude.emailDaConta(st.conta);
   const opts = { ...st.opts, resumeId: st.sessionId || st.opts.resumeId, fork: undefined };
-  if (!claudeStart(paneId, opts)) return false;
+  const herdadas = st.fundo ? st.fundoLista : null;
+  if (!claudeStart(paneId, opts, herdadas)) return false;
+  if (herdadas) emit(paneId, 'agentes', { ev: 'lista', tarefas: [], em: Date.now() });   // o contador era do processo de antes
   emit(paneId, 'note', { text: 'Conta do Claude trocada' + (de ? ' de ' + de : '') + ' para ' + ((!EH_EQUIPE && contasClaude.emailDaConta(ativa.id)) || 'outra conta') + '. A conversa continua de onde estava.' });
   return true;
 }

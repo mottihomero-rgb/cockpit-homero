@@ -548,7 +548,7 @@ function ativarAbaProjeto(A) {
      rouba o foco no meio da troca de aba. */
   if (VIVO.P && abaDe(VIVO.P) !== A) vozSoltar(VIVO.P, { guardarTexto: true });
   if (DITADO.P && abaDe(DITADO.P) !== A) vozSoltar(DITADO.P, { guardarTexto: true });
-  if (!window.SEM_ELECTRON && abaAtiva && abaAtiva !== A) for (const pid of abaAtiva.ordem) window.AudioZap?.soltar(panes.get(pid), { guardarAudio: true });   // o áudio espera na barra
+  if ((!window.SEM_ELECTRON || EQUIPE) && abaAtiva && abaAtiva !== A) for (const pid of abaAtiva.ordem) window.AudioZap?.soltar(panes.get(pid), { guardarAudio: true });   // o áudio espera na barra
   if (typeof esconderEstudosDeOutraAba === 'function') esconderEstudosDeOutraAba(A);   // g2-estudar: o pop-up do estudo é da aba de origem
   // ultimo instante em que a aba que sai ainda tem altura: e agora ou nunca pra anotar
   // onde cada conversa dela estava sendo lida (escondida, a medida vale 0)
@@ -4404,6 +4404,7 @@ function cartaoDeConta(P, c) {
 // no Mac, a lista de contas de sempre; no time a tela não vê as contas: quem escolhe a outra é o servidor
 async function trocarDeConta(P, c) {
   if (!EQUIPE) return janelaConta(P, 'claude');
+  P.g6SemVolta = false;
   let r = null;
   try { r = await window.api.daEquipe('trocarConta', c.id); } catch (e) { r = { error: String((e && e.message) || e) }; }
   if (!r || r.error) return avisoTemp(P, (r && r.error) || 'Não consegui trocar a conta.', true);
@@ -4437,6 +4438,7 @@ function comecarTurno(P) {
   /* Relogio PROPRIO do turno. Nao dava pra reaproveitar o P.comecouEm: ele e do aviso de
      "ficou pronto" e o avisarQueTerminou o zera UMA LINHA antes do carimbo ser desenhado. */
   limparSugestoes(P);
+  P.g6SemVolta = false;   // o Cancelar do "Volta sozinho" vale só até ele mandar algo
   P.t0 = Date.now();
   P.paradoMs = 0; P.paradoDesde = 0;
   P.paradoPorMim = false;   // turno novo (até o que o motor começa sozinho): o Parar de antes não vale mais
@@ -5428,7 +5430,7 @@ function receberEventoPane(ev) {
     /* o Claude bateu o limite e o Cockpit já passou para outra conta: segue o trabalho sozinho.
        O envio abre o processo novo na conta nova, na mesma conversa (pane:send religa). */
     case 'conta-continuar':
-      setTimeout(() => { if (panes.get(P.id) === P) enviarContinue(P, 'Conta trocada'); }, 900);
+      setTimeout(() => { if (panes.get(P.id) === P && !P.g6SemVolta) enviarContinue(P, 'Conta trocada'); }, 900);
       break;
     case 'turn-end':
       marcarFimDoTurno(P);   // PRIMEIRA linha: o carimbo precisa do P.t0 antes de qualquer limpeza
@@ -5523,7 +5525,8 @@ window.api.onPaneEvent((ev) => {
 });
 /* o Cockpit trocou (ou o usuário trocou/adicionou/tirou) a conta do Claude: repinta anel, conta e Ajustes */
 if (window.api.onContasClaude) window.api.onContasClaude((p) => {
-  try { contaCache.claude = null; USO_FECHADO.claude = null; lerUso('claude', true); pintarContaLateral('claude', true); lerContasTopo(true); pintarContasAjustes(true); } catch {}
+  // o topo primeiro com o que já se sabe (a conta em uso vai para o começo na hora), depois com os números novos
+  try { contaCache.claude = null; USO_FECHADO.claude = null; lerUso('claude', true); pintarContaLateral('claude', true); lerContasTopo(false).then(() => lerContasTopo(true)); pintarContasAjustes(true); } catch {}
   try { if (p && TROCA_SOZINHA.has(p.motivo)) avisarTrocaDeConta(p); } catch {}
 });
 
@@ -5556,7 +5559,7 @@ async function avisarTrocaDeConta(p) {
     + '<span class="ac-txt"><span class="ac-tit">Conta do Claude trocada</span><span class="ac-email"></span></span>';
   $('.ac-email', el).textContent = 'para ' + (email || 'outra conta');
   // preso no canto direito do topo, em cima do uso do computador (sem ele, no canto da janela)
-  const pc = $('#abasDir'), topo = $('#abasTopo');   // 07/12: o uso do PC desceu pra lateral
+  const pc = $('#usoPc'), topo = $('#abasTopo');
   const rPc = pc && pc.offsetParent ? pc.getBoundingClientRect() : null;
   const rTopo = topo && topo.offsetParent ? topo.getBoundingClientRect() : null;
   el.style.right = (rPc && rPc.width ? Math.max(8, Math.round(window.innerWidth - rPc.right)) : 12) + 'px';
@@ -10197,12 +10200,14 @@ async function contasClaudeNaJanela(P, modal, lista, acao, mais) {
     if (!c.suspensa) b.onclick = async () => {
       if (c.precisaEntrar) { fecharModal(P); return entrarDeNovoClaude(c); }
       if (b.disabled) return;
+      const parado = !P.busy && contaNoFim(P);   // parou no limite: escolher a conta já faz este chat seguir
+      if (parado) P.g6SemVolta = false;
       b.disabled = true; $('.ct-e', b).textContent = 'Testando…';
       let r = null;
       try { r = await window.api.contasClaudeUsar(c.id); } catch (e) { r = { error: String((e && e.message) || e) }; }
       if (b.isConnected) fecharModal(P);
       if (r && r.error) return note(P, 'Não consegui trocar: ' + r.error, true);
-      avisoTemp(P, 'O Claude passa a usar ' + (c.email || 'a outra conta') + ' a partir da próxima mensagem. O que está rodando termina na conta de antes.');
+      if (!parado) avisoTemp(P, 'O Claude passa a usar ' + (c.email || 'a outra conta') + ' a partir da próxima mensagem. O que está rodando termina na conta de antes.');
     };
     lista.appendChild(b);
   }
@@ -10277,6 +10282,33 @@ function pintarAdicionarConta(cx, motores) {
   }
 }
 
+/* Remover conta (três pontinhos da linha em Ajustes, botão direito nela ou no anel do topo) */
+function menuDaConta(e, engine, c) {
+  e.preventDefault(); e.stopPropagation();
+  const r = e.type === 'click' ? e.currentTarget.getBoundingClientRect() : null;   // três pontinhos: abre embaixo deles
+  abrirMenuLayout(null, r ? { clientX: r.right - 120, clientY: r.bottom + 4 } : e, [{ nome: 'Remover conta', fn: () => removerConta(engine, c) }]);
+}
+async function removerConta(engine, c) {
+  if (engine !== 'claude') {
+    const P = [...panes.values()].find((q) => q.engine === engine) || focusPane || panes.values().next().value || novoChatNaAba(engine);
+    return contaAcao(P, 'logout', engine, { jaTem: true });
+  }
+  if (!c) return;
+  if (!confirm('Remover ' + (c.email || 'esta conta') + ' do Cockpit?' + (c.principal ? '\n\nOs robôs deste Mac também usam esta conta.' : ''))) return;
+  let r = null;
+  try { r = await window.api.contasClaudeRemover(c.id); } catch (err) { r = { error: String((err && err.message) || err) }; }
+  if (!r || r.error) mostrarAviso({ id: 'conta-claude', tipo: 'erro', texto: 'Não consegui remover: ' + ((r && r.error) || 'erro') });
+}
+function porMenuNaConta(linha, engine, c) {
+  $('.ajc-mais', linha)?.remove(); linha.oncontextmenu = null;
+  if (window.SEM_ELECTRON || EQUIPE) return;
+  const b = document.createElement('button');
+  b.type = 'button'; b.className = 'ajc-mais'; b.innerHTML = ico('ellipsis');
+  b.setAttribute('aria-label', 'Opções da conta'); b.setAttribute('aria-haspopup', 'menu');
+  b.onclick = linha.oncontextmenu = (e) => menuDaConta(e, engine, c);
+  linha.appendChild(b);
+}
+
 let estClaude = null;   // últimas contas do Claude lidas pelos Ajustes (só no Mac)
 // canto direito da linha de uma conta do Claude: Em uso, Suspensa, Entrar de novo ou Usar
 function pintarCantoClaude(linha, c) {
@@ -10301,6 +10333,7 @@ function pintarCantoClaude(linha, c) {
     };
   }
   linha.appendChild(el);
+  if (c.id) porMenuNaConta(linha, 'claude', c);
 }
 /* 22/10: o Claude pode ter VÁRIAS contas logadas (troca sozinha aos 90%). A linha do Claude mostra a
    que está em uso; aqui embaixo dela entra uma linha para cada OUTRA conta, só com o e-mail e o
@@ -10378,6 +10411,7 @@ async function pintarContasAjustes(forcar) {
         const a = estClaude && estClaude.contas.find((x) => x.ativa);
         pintarCantoClaude(linha, a || { ativa: true, principal: conta.contaPrincipal !== false, suspensa: conta.suspensa, precisaEntrar: conta.precisaEntrar });
       }
+      if (m !== 'claude' && entrou && !EH_PROVEDOR(m)) porMenuNaConta(linha, m, null);
       linha.title = entrou ? [conta.email, conta.plano].filter(Boolean).join(' · ') : '';
       linha.onclick = entrou ? () => abrirContaDaLateral(m) : null;
     };
@@ -10429,54 +10463,13 @@ async function pintarContaLateral(engine, forcar) {
    o cartão informa que o limite está indisponível. */
 const nivelDeUso = (pct) => pct >= 90 ? 'alto' : pct >= 75 ? 'medio' : '';
 function pctDeUso(j) { return Math.min(100, Math.max(0, Math.round((j && j.pct) || 0))); }
-/* 07/12: na barra de ícones cada IA vira um grupo: o ícone-chefe (anel da conta em uso, sem número)
-   e a fileira .ul-contas, que abre com o mouse e traz um anel por conta. Os anéis continuam sendo
-   os .ut-ia de antes, só que dentro da fileira do grupo. */
-function grupoDoMotor(topo, engine) {
-  let g = $('.ul-grupo[data-motor="' + engine + '"]', topo);
-  if (!g) {
-    g = document.createElement('div');
-    g.className = 'ul-grupo'; g.dataset.motor = engine;
-    g.innerHTML = '<button class="ul-chefe" type="button" data-motor="' + engine + '"></button><div class="ul-contas"></div>';
-    const depois = MOTORES_VISIVEIS.slice(MOTORES_VISIVEIS.indexOf(engine) + 1)
-      .map(m => $('.ul-grupo[data-motor="' + m + '"]', topo)).find(Boolean);
-    topo.insertBefore(g, depois || null);
-    ligarGrupo(g);
-    $('.ul-chefe', g).addEventListener('click', () => abrirContaDaLateral(engine));
-  }
-  return $('.ul-contas', g);
-}
-/* mouse no grupo abre a fileira (só uma por vez); sair fecha, menos se o mouse foi pro cartão */
-function ligarGrupo(g) {
-  if (!g || g._ligado) return;
-  g._ligado = true;
-  g.addEventListener('mouseenter', () => { clearTimeout(g._fecha); $$('#usoTopo .ul-grupo.aberto').forEach(o => o !== g && o.classList.remove('aberto')); g.classList.add('aberto'); });
-  g.addEventListener('mouseleave', () => { clearTimeout(g._fecha); g._fecha = setTimeout(() => { if (!$('#usoCartao')?.matches(':hover')) g.classList.remove('aberto'); }, 220); });
-}
-/* cartão de uso: na barra lateral abre à DIREITA do anel (a fileira é vertical); no resto, embaixo */
+/* cartão de uso: preso embaixo do anel, sem sair da janela */
 function posicionarCartaoUso(cartao, el, desvio) {
-  const r = el.getBoundingClientRect(), w = cartao.offsetWidth || 268, h = cartao.offsetHeight || 160;
-  if (el.closest('#usoTopo')) {
-    cartao.style.left = Math.round(Math.min(r.right + 10, window.innerWidth - w - 8)) + 'px';
-    cartao.style.top = Math.round(Math.max(8, Math.min(r.top - 10, window.innerHeight - h - 8))) + 'px';
-    return;
-  }
+  const r = el.getBoundingClientRect(), w = cartao.offsetWidth || 268;
   cartao.style.top = Math.round(r.bottom + 8) + 'px';
   cartao.style.left = Math.round(Math.max(8, Math.min(r.left + desvio(r, w), window.innerWidth - w - 8))) + 'px';
 }
-function pintarChefe(topo, engine) {
-  const g = $('.ul-grupo[data-motor="' + engine + '"]', topo); if (!g) return;
-  const anel = $$('.ut-ia', g), ativa = engine === 'claude' && contasTopo.length > 1 ? (contasTopo.find(x => x.ativa) || {}).id : '';
-  const el = (ativa && anel.find(a => a.dataset.conta === ativa)) || anel.find(a => !a.disabled) || anel[0];
-  const chefe = $('.ul-chefe', g);
-  chefe.dataset.nivel = el ? (el.dataset.nivel || '') : '';
-  chefe.dataset.estado = el ? (el.dataset.estado || '') : '';
-  chefe.innerHTML = el ? ($('.ut-anel', el)?.outerHTML || '') : '';
-  chefe.setAttribute('aria-label', 'Limites do ' + nomeDoMotor(engine) + (anel.length > 1 ? ' · ' + anel.length + ' contas' : ''));
-  g.dataset.varias = anel.length > 1 ? '1' : '';
-}
 function pintarAnelTopo(topo, engine, c, conta = '') {
-  if (topo.id === 'usoTopo') topo = grupoDoMotor(topo, engine);
   let el = $('.ut-ia[data-motor="' + engine + '"]' + (conta ? '[data-conta="' + conta + '"]' : ''), topo);
   if (!el) {
     el = document.createElement('button');
@@ -10490,10 +10483,14 @@ function pintarAnelTopo(topo, engine, c, conta = '') {
     el.addEventListener('mouseleave', () => fecharCartaoUso(false));
     el.addEventListener('focus', () => { if (!el.disabled) abrirCartaoUso(el, engine); });
     el.addEventListener('blur', () => fecharCartaoUso(false));
+    el.addEventListener('contextmenu', (e) => {
+      if (el.disabled || window.SEM_ELECTRON || EQUIPE || EH_PROVEDOR(engine)) return;
+      fecharCartaoUso(true);
+      menuDaConta(e, engine, engine === 'claude' ? contasTopo.find((x) => x.id === el.dataset.conta) || contasTopo[0] : null);
+    });
     // clicar abre a janela da conta (sair, trocar, contas guardadas), como o bloco antigo
     el.addEventListener('click', () => { if (el.disabled) return; fecharCartaoUso(true); if (el.dataset.entrar) return entrarDeNovoClaude(contasTopo.find((x) => x.id === el.dataset.conta) || contasTopo[0] || { principal: true }); abrirContaDaLateral(engine); });
   }
-  const raiz = el.closest('#usoTopo');
   const entrou = !!(c && c.entrou);
   el.disabled = !entrou;
   const cartaoDeste = (k) => !!k && k.dataset.motor === engine && (k.dataset.conta || '') === conta;
@@ -10518,10 +10515,9 @@ function pintarAnelTopo(topo, engine, c, conta = '') {
   // cartão aberto desta IA: repinta junto, com os números novos
   const cartao = $('#usoCartao');
   if (cartao && !cartao.classList.contains('hidden') && cartaoDeste(cartao)) abrirCartaoUso(el, engine);
-  if (raiz) pintarChefe(raiz, engine);
 }
-/* Várias contas do Claude: um anel por conta, sempre na mesma ordem (trocar a conta em uso não
-   embaralha). A em uso aproveita o número da faixa de uso, que é o mais fresco. */
+/* Várias contas do Claude: um anel por conta, com a EM USO sempre em primeiro (23/12, pedido dele):
+   trocou, sozinho ou na mão, a nova vai para o começo e as outras seguem na ordem de sempre. A em uso aproveita o número da faixa de uso, que é o mais fresco. */
 let contasTopo = [];
 function dadosDaContaTopo(c) {
   if (c.precisaEntrar || c.suspensa) return { entrou: true, email: c.email, sessao: null, semana: null, precisaEntrar: !!c.precisaEntrar, suspensa: !!c.suspensa };
@@ -10540,14 +10536,15 @@ function pintarTopoDaIA(topo, engine, c) {
   }
   if (!varias) return pintarAnelTopo(topo, engine, c);
   for (const x of contasTopo) pintarAnelTopo(topo, engine, dadosDaContaTopo(x), x.id);
-  if (topo.id === 'usoTopo') pintarChefe(topo, engine);
+  const aneis = $$('.ut-ia[data-motor="claude"]', topo), certa = contasTopo.map((x) => aneis.find((a) => a.dataset.conta === x.id));
+  if (certa.some((a, i) => a !== aneis[i])) { fecharCartaoUso(true); topo.prepend(...certa); }   // o Claude é o primeiro motor
 }
 async function lerContasTopo(atualizar) {
   if (!$('#usoTopo') || !window.api.contasClaudeEstado) return;
   let r = null;
   try { r = await window.api.contasClaudeEstado(!!atualizar); } catch { return; }   // falhou: ficam os anéis que já estavam
   if (!r || !Array.isArray(r.contas)) return;
-  contasTopo = r.mac ? r.contas : [];
+  contasTopo = r.mac ? [...r.contas.filter((c) => c.ativa), ...r.contas.filter((c) => !c.ativa)] : [];
   const topo = $('#usoTopo');
   if (topo) pintarTopoDaIA(topo, 'claude', contaCache.claude);
 }
@@ -10619,7 +10616,6 @@ function abrirCartaoPc(el, k) {
 }
 function pintarUsoPc(u) {
   const topo = $('#usoPc'); if (!topo) return;
-  ligarGrupo(topo.closest('.ul-grupo'));
   usoPcUltimo = u;
   for (const k of ['cpu', 'ram', 'disco']) {
     let el = $('.ut-ia[data-pc="' + k + '"]', topo);
@@ -10707,8 +10703,7 @@ function abrirCartaoUso(el, engine) {
 }
 function fecharCartaoUso(agora) {
   clearTimeout(cartaoUsoTimer);
-  const fim = () => { const c = $('#usoCartao'); if (c) c.classList.add('hidden');
-    $$('#usoTopo .ul-grupo.aberto').forEach(g => { if (!g.matches(':hover')) g.classList.remove('aberto'); }); };
+  const fim = () => { const c = $('#usoCartao'); if (c) c.classList.add('hidden'); };
   if (agora) fim(); else cartaoUsoTimer = setTimeout(fim, 160);
 }
 function pintarUsoLateral(forcar) {
@@ -11310,7 +11305,11 @@ async function contaAcao(P, acao, motorPedido, destino) {
       // religa na MESMA conversa: a sessao e' arquivo local, nao pertence a conta
       q.resumeId = q.sessaoId || q.resumeId; q.sessaoId = null;
     }
-    if (!r.confereDepois) { avisoTemp(P, 'Pronto. Mande uma mensagem para começar de novo.'); return; }
+    if (!r.confereDepois) {
+      avisoTemp(P, 'Pronto. Mande uma mensagem para começar de novo.');
+      contaCache[eng] = null; pintarContaLateral(eng, true); pintarContasAjustes(true);   // saiu: a linha e o anel mudam na hora
+      return;
+    }
     avisoTemp(P, 'Conferindo qual conta ficou…');
     const st = await window.api.auth({ engine: eng, acao: 'status', cwd });
     const txt = ((st && st.texto) || '').trim();

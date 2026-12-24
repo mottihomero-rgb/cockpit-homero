@@ -91,6 +91,8 @@ function criarContasClaude({ HOME, pastaDados, EH_WIN = process.platform === 'wi
       ativa: typeof c.ativa === 'string' ? c.ativa : PRINCIPAL,
       extras: Array.isArray(c.extras) ? c.extras.filter(e => e && e.id && e.dir) : [],
       marcas: c.marcas && typeof c.marcas === 'object' && !Array.isArray(c.marcas) ? c.marcas : {},
+      semPrincipal: c.semPrincipal === true,                                  // ele removeu a conta principal
+      removidas: Array.isArray(c.removidas) ? c.removidas.map(String).slice(-30) : [],
     };
   }
   let cfg = lerCfg();
@@ -104,6 +106,8 @@ function criarContasClaude({ HOME, pastaDados, EH_WIN = process.platform === 'wi
     let mudou = false;
     for (const nome of nomes) {
       if (conhecidas.has(nome) || !/^c[0-9a-f]{6,}$/.test(nome)) continue;
+      // removida de propósito: um Claude que ainda fechava pode ter recriado a pasta. Não volta para a lista
+      if (cfg.removidas.includes(nome)) { apagarDir(path.join(RAIZ, nome)); continue; }
       let dir = path.join(RAIZ, nome);
       try { dir = path.join(fs.realpathSync(RAIZ), nome); } catch {}
       const email = String(((lerJson(path.join(dir, '.claude.json'), {}).oauthAccount) || {}).emailAddress || '').trim();
@@ -155,7 +159,8 @@ function criarContasClaude({ HOME, pastaDados, EH_WIN = process.platform === 'wi
   const todas = () => {
     if (EH_WIN && !POR_ARQUIVO) return [principal()];
     if (POR_ARQUIVO) adotarTokens();
-    const vistos = new Set([emailDe(principal()).toLowerCase()].filter(Boolean));
+    const emailP = emailDe(principal()).toLowerCase();
+    const vistos = new Set([emailP].filter(Boolean));
     const lista = [principal()];
     for (const e of extrasConfirmadas()) {
       if (POR_ARQUIVO && !temToken(e)) continue;   // pasta ainda sem token não entra na roda
@@ -164,10 +169,12 @@ function criarContasClaude({ HOME, pastaDados, EH_WIN = process.platform === 'wi
       if (em) vistos.add(em);
       lista.push({ ...e, principal: false });
     }
+    // principal removida: some da lista enquanto ninguém entrar nela de novo (e enquanto houver outra conta)
+    if (cfg.semPrincipal && !emailP && lista.length > 1) lista.shift();
     return lista;
   };
   const achar = (id) => todas().find(c => c.id === id) || null;
-  function contaAtiva() { return achar(cfg.ativa) || principal(); }
+  function contaAtiva() { return achar(cfg.ativa) || todas()[0]; }
   const idAtiva = () => contaAtiva().id;
 
   /* ---------- Chaveiro ---------- */
@@ -392,7 +399,7 @@ function criarContasClaude({ HOME, pastaDados, EH_WIN = process.platform === 'wi
     if (marca) {
       // conta caída não é consultada. Login novo (digital diferente) tira a marca de "entrar de novo"
       const cred = marca === 'precisa-entrar' ? await lerCredencial(c).catch(() => null) : null;
-      if (!cred || digital(cred) === cfg.marcas[c.id].chave) return u;
+      if (!cred || !cfg.marcas[c.id] || digital(cred) === cfg.marcas[c.id].chave) return u;   // a marca pode sair durante a leitura
       desmarcar(c.id);
     }
     if (!forcar && u.dados && !u.erro && t - u.quando < LEITURA_VALE_MS) return u;
@@ -670,15 +677,38 @@ function criarContasClaude({ HOME, pastaDados, EH_WIN = process.platform === 'wi
     usos.delete(id); esgotadas.delete(id);
     return { ok: true };
   }
+  /* Remover: tira o login desta conta do Cockpit. A conta em si e as conversas continuam.
+     O mesmo e-mail guardado em outra pasta sai junto, senão a conta reaparecia pela cópia. */
   async function remover(id) {
-    const e = cfg.extras.find(x => x.id === id);
-    if (!e) return { error: 'Conta não encontrada.' };
-    const eraAtiva = cfg.ativa === id;
-    // sai do Chaveiro também: a pasta apagada deixaria o login órfão lá
-    try { await new Promise((res) => execFile('security', ['delete-generic-password', '-s', servicoDe(e), '-a', usuario], () => res())); } catch {}
-    cancelar(id);
-    if (eraAtiva) for (const f of ouvintes) { try { f({ de: id, para: PRINCIPAL, paraEmail: emailDe(principal()), motivo: 'removida' }); } catch {} }
-    return { ok: true };
+    const c = achar(id) || cfg.extras.find(x => x.id === id);
+    if (!c) return { error: 'Conta não encontrada.' };
+    if (c.principal && (POR_ARQUIVO || EH_WIN || !rodarCli)) return { error: 'Essa conta não sai por aqui.' };
+    if (trocarEmAndamento) await trocarEmAndamento.catch(() => null);
+    const email = String(emailDe(c) || c.email || '').toLowerCase();
+    const sai = (x) => x.id === id || (!!email && String(emailDe(x) || x.email || '').toLowerCase() === email);
+    const outras = todas().filter(x => !sai(x));
+    const eraAtiva = sai(contaAtiva());
+    if (c.principal) {
+      try { await rodarCli(['auth', 'logout'], { env: envDaConta(c, buildEnv ? buildEnv() : process.env), timeout: 25000 }); } catch {}
+      cacheEmail.clear();
+      if (emailDe(c)) return { error: 'O Claude não saiu dessa conta. Tente de novo.' };
+      delete cfg.marcas[PRINCIPAL]; usos.delete(PRINCIPAL); esgotadas.delete(PRINCIPAL);
+      cfg.semPrincipal = true;
+    }
+    // era a em uso: passa para a que responde e está mais vazia ANTES de a pasta sumir
+    if (eraAtiva) {
+      const nota = (x) => (marcaDe(x.id) ? 1000 : 0) + (pctDe(x.id) == null ? 50 : pctDe(x.id));
+      const nova = outras.sort((a, b) => nota(a) - nota(b))[0];
+      definirAtiva(nova ? nova.id : PRINCIPAL, 'removida', id);
+    }
+    for (const e of cfg.extras.filter(sai)) {
+      // sai do Chaveiro também: a pasta apagada deixaria o login órfão lá
+      try { await new Promise((res) => execFile('security', ['delete-generic-password', '-s', servicoDe(e), '-a', usuario], () => res())); } catch {}
+      cfg.removidas = [...cfg.removidas.filter(x => x !== e.id), e.id].slice(-30);
+      cancelar(e.id);
+    }
+    salvarCfg();
+    return { ok: true, email };
   }
 
   /* ---------- o que a tela e o motor consultam ---------- */

@@ -142,6 +142,12 @@
     d.innerHTML = RELOGIO + '<span>Vai quando a conexão voltar</span>';
     bolha.appendChild(d);
   };
+  // com conexão, mas o Mac ocupado: o mesmo relógio, com "Enviando"
+  window.marcarEnviando = (bolha) => {
+    window.marcarEsperandoConexao(bolha);
+    const d = bolha.querySelector('.ck-vai'); if (!d || d.querySelector('.ck-indo')) return;
+    const s = document.createElement('span'); s.className = 'ck-indo'; s.textContent = 'Enviando'; d.appendChild(s);
+  };
   function painelDe(item, usados) {
     const todos = [...panes.values()], livre = p => !usados?.has(p) && item.engine === p.engine && item.cwd === p.cwd;
     return todos.find(p => livre(p) && item.mac && p.espelho === item.mac && (!item.sessao || !sessao(p) || sessao(p) === item.sessao))

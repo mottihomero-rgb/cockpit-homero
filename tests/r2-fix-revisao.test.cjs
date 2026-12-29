@@ -81,11 +81,11 @@ function camadasDePainel(lista) {
   return lista.split(',').map(s => s.trim()).filter(s => /p-modal|p-visor/.test(s));
 }
 test('visor ou janelinha esquecido numa aba de fundo não apaga o anel do chat em foco', () => {
-  const m = /body:has\(([^{]+?)\) \.pane\.focus::after\{border-color:transparent\}/.exec(caixa);
-  assert.ok(m, 'regra que tira o anel');
-  const camadas = camadasDePainel(m[1]);
-  assert.equal(camadas.length, 2, 'menu/janelinha e visor');
-  for (const c of camadas) assert.match(c, /^\.espaco:not\(\.oculta\) \.pane \.p-(modal|visor):not\(\.hidden\)$/, 'só a aba da frente: ' + c);
+  // 29/12: a regra parte da própria aba (sem "body:has" com descendente, que travava o Mac com conversa gigante)
+  const regra = /([^{}]*)\.pane\.focus::after\{border-color:transparent\}/.exec(caixa.slice(caixa.indexOf('body:has(> :is(#telaAtalhos')));
+  assert.ok(regra, 'regra que tira o anel');
+  assert.match(regra[1], /,\s*\.espaco:not\(\.oculta\):has\(> \.coluna > \.pane > :is\(\.p-modal,\.p-visor\):not\(\.hidden\)\) $/, 'só a aba da frente');
+  assert.doesNotMatch(regra[1].split(',\n')[0], /\.p-(modal|visor)/, 'a parte do body não olha dentro dos chats');
 });
 
 test('e não trava o ↩ do pedido na aba da frente (mesma conta no app.js)', () => {

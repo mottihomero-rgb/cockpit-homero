@@ -29,7 +29,7 @@ html[data-theme$="-hc"] .rc-cx{box-shadow:var(--shadow-float),0 0 0 1px var(--se
 
 /* com a folha aberta o foco está nela: o anel azul da caixa do chat de trás sai (como nas outras folhas, caixa.css) */
 @media (min-width:821px) and (not ((pointer:coarse) and (max-width:1100px))){
-  body:has(#revCartoes) .pane.focus .pane-cmp{box-shadow:var(--shadow-float)}
+  body:has(> #revCartoes) .pane.focus .pane-cmp{box-shadow:var(--shadow-float)}
 }
 
 /* progresso: "3 de 12" e uma barra fina */

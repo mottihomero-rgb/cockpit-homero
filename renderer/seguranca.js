@@ -94,7 +94,7 @@
   function pintarTravas() {
     if (!temApp()) return;
     for (const P of panes.values()) {
-      const bar = P.el && P.el.querySelector('.pane-perm');
+      const bar = P.el && $('.pane-perm', P.el);
       if (!bar) continue;
       const k = P.aprovacaoAtual && P.aprovacaoAtual.key;
       bar.classList.toggle('pp-trava', !!k && travadas.has(k) && !bar.classList.contains('hidden'));

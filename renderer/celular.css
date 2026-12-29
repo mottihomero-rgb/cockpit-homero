@@ -24,7 +24,8 @@ body.sem-mac:not(:has(.pane))::after{content:"Sem conexão";position:fixed;left:
 .ck-vai{display:none;align-items:center;justify-content:flex-end;gap:5px;margin-top:6px;
   font-size:12px;font-weight:600;color:var(--status-wait-text)}
 .ck-vai svg{width:13px;height:13px;flex:none}
-body.sem-mac .ck-vai{display:flex}
+body.sem-mac .ck-vai,.ck-vai:has(> .ck-indo){display:flex}
+body:not(.sem-mac) .ck-vai > span:not(.ck-indo),body.sem-mac .ck-vai > .ck-indo{display:none}
 /* segurando o envio ate o video terminar de subir: o botao de enviar gira */
 .pane.ck-segurando .p-send .ic{visibility:hidden}
 .pane.ck-segurando .p-send{position:relative}

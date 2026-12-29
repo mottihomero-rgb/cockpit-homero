@@ -49,12 +49,26 @@ function enquadrarChatComProximo(P) {
   area.scrollTo({ left: esquerda, behavior: window.SEM_ELECTRON ? 'instant' : 'smooth' });
 }
 
+// Volta as colunas da aba à largura padrão: dividem a tela por igual, sem sobra.
+function soltarLarguras(A) {
+  for (const id of A.ordem) { const P = panes.get(id); if (P) P.larguraColuna = 0; }
+}
+
+// Aba que volta do disco com TODAS as colunas de largura presa: ninguém ocuparia a sobra.
+function tirarVazioGravado(A) {
+  if (!colunasDaAba(A).every(ps => ps.some(P => P.larguraColuna > 0))) return;
+  soltarLarguras(A); remontarEspaco(A);
+}
+
 function montarColunasDaAba(A) {
   const foco = document.activeElement;
   const selecao = foco && typeof foco.selectionStart === 'number'
     ? [foco.selectionStart, foco.selectionEnd] : null;
   semPerderRolagem(A, () => {
     const grupos = colunasDaAba(A);
+    // Saiu uma coluna (fechou, foi para outra aba, empilhou): largura ajustada na mão deixaria um vazio no lugar dela.
+    if (grupos.length < (A.totalColunas || 0)) soltarLarguras(A);
+    A.totalColunas = grupos.length;
     // Ordem de leitura, atalhos e salvamento acompanham a ordem na tela.
     A.ordem = grupos.flatMap(ps => ps.map(P => P.id));
     const fragmento = document.createDocumentFragment();

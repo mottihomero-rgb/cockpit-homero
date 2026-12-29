@@ -250,10 +250,11 @@
   .p-fim{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);width:34px;height:34px;padding:0;
     display:grid;place-items:center;border-radius:17px;border:1px solid var(--line);background:var(--bg3);
     color:var(--label-1);box-shadow:var(--shadow-float);cursor:pointer}
-  /* Uma janela aberta por cima esconde o contorno do chat. Janelas de outra aba não contam. */
-  body:has(.espaco:not(.oculta) .pane .p-modal:not(.hidden), .espaco:not(.oculta) .pane .p-visor:not(.hidden), #telaAtalhos:not(.hidden),
-    #novaAba:not(.hidden), #modalGrupo:not(.hidden), #popGrupo:not(.hidden), #qdPainel:not(.hidden),
-    #agPainel:not(.hidden)) .pane.focus::after{border-color:transparent}
+  /* Uma janela aberta por cima esconde o contorno do chat. Janelas de outra aba não contam.
+     NUNCA "body:has(.alguma .coisa)": com descendente, cada linha nova no chat faz o navegador reler a
+     tela inteira (29/12: 500 ms por linha numa conversa grande, o Mac parecia travado). Só filho direto. */
+  body:has(> :is(#telaAtalhos,#novaAba,#modalGrupo,#popGrupo,#qdPainel,#agPainel):not(.hidden)) .pane.focus::after,
+  .espaco:not(.oculta):has(> .coluna > .pane > :is(.p-modal,.p-visor):not(.hidden)) .pane.focus::after{border-color:transparent}
   .p-anexos{padding:0 4px 2px;gap:6px}
   .pane-cmp .p-sugs{padding:0 6px 2px}
 

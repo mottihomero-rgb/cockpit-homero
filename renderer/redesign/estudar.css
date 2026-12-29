@@ -73,7 +73,7 @@
 @media (prefers-reduced-motion: reduce){#estudoPilula{animation:none}}
 
 /* menu ou janelinha aberta dentro do pop-up: o anel da caixa sai (a camada da frente é o menu), como na faixa */
-body:has(#estudoPop:not(.hidden) .p-modal:not(.hidden), #estudoPop:not(.hidden) .p-visor:not(.hidden)) #estudoPop .pane.focus .pane-cmp{box-shadow:var(--shadow-float)}
+body:has(> #estudoPop:not(.hidden) > .pane > :is(.p-modal,.p-visor):not(.hidden)) #estudoPop .pane.focus .pane-cmp{box-shadow:var(--shadow-float)}
 
 /* sem foco visível por baixo do cabeçalho: o botão ganha o anel do sistema só no teclado */
 #estudoPop .ep-min:focus-visible,#estudoPop .ep-x:focus-visible,#estudoPilula:focus-visible{outline:2px solid var(--accent);outline-offset:1px}

@@ -272,11 +272,10 @@ test('moldes: "Sempre permitir" à esquerda e a tecla dentro de cada botão, no 
 
 /* ============================ 4. anel de foco ============================ */
 test('contorno do chat some com qualquer camada aberta por cima', () => {
-  const m = /body:has\(([^{]+)\) \.pane\.focus::after\{border-color:transparent\}/.exec(css);
+  const m = /body:has\(> :is\(([^)]+)\):not\(\.hidden\)\) \.pane\.focus::after,\s*\.espaco:not\(\.oculta\):has\(> \.coluna > \.pane > :is\(([^)]+)\):not\(\.hidden\)\) \.pane\.focus::after\{border-color:transparent\}/.exec(css);
   assert.ok(m, 'regra que tira o anel');
-  for (const camada of ['.pane .p-modal:not(.hidden)', '.pane .p-visor:not(.hidden)', '#telaAtalhos:not(.hidden)', '#novaAba:not(.hidden)',
-    '#modalGrupo:not(.hidden)', '#popGrupo:not(.hidden)', '#qdPainel:not(.hidden)', '#agPainel:not(.hidden)'])
-    assert.ok(m[1].includes(camada), 'falta ' + camada);
+  assert.deepEqual(m[1].split(','), ['#telaAtalhos', '#novaAba', '#modalGrupo', '#popGrupo', '#qdPainel', '#agPainel']);
+  assert.deepEqual(m[2].split(','), ['.p-modal', '.p-visor']);
   // e ela vem DEPOIS do anel (mesma media query do Mac), senão não ganha
   assert.ok(css.indexOf(m[0]) > css.indexOf('.pane.focus .pane-cmp{border-color:transparent;box-shadow:var(--shadow-float)}'));
 });

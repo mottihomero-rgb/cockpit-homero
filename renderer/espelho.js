@@ -18,7 +18,7 @@
   const NO_TELEFONE = !!window.SEM_ELECTRON;
   const api = window.api;
   if (!api) return;
-  const qs = (sel, raiz) => (raiz || document).querySelector(sel);
+  const qs = (sel, raiz) => $(sel, raiz || document);   // a busca do app.js: peça fixa do chat sem ler a conversa inteira
 
   // a pilha de baixo do chat: tudo que fica entre a conversa e a caixa de escrever
   function pilhaDe(el, soEspelho) {
@@ -122,8 +122,10 @@
           if (m.type === 'attributes' && m.attributeName === 'data-ek') continue;
           let n = m.target.nodeType === 1 ? m.target : m.target.parentElement;
           if (!n) continue;
-          if (n === P.el) { r.tudo = true; continue; }          // entrou/saiu algo da pilha
-          if (n === P.chat) { if (m.type === 'childList') r.tudo = true; continue; }
+          // entrou/saiu algo da pilha. Classe do chat (foco, trabalhando) não muda nada do que viaja
+          if (n === P.el) { if (m.type === 'childList') { r.mudouOrdem = true; for (const x of m.addedNodes) if (x.nodeType === 1) r.sujos.add(x); } continue; }
+          // linha nova na conversa: só ela viaja (com r.tudo, cada linha relia a conversa inteira e prendia a tela)
+          if (n === P.chat) { if (m.type === 'childList') { r.mudouOrdem = true; for (const x of m.addedNodes) if (x.nodeType === 1) r.sujos.add(x); } continue; }
           let topo = null;
           if (P.chat.contains(n)) { while (n && n.parentElement !== P.chat) n = n.parentElement; topo = n; }
           else { while (n && n.parentElement !== P.el) n = n.parentElement; if (n && pilhaDe(P.el).includes(n)) topo = n; }
@@ -176,7 +178,7 @@
           titulo: (qs('.pn-txt', P.el) || {}).textContent || P.titulo || '',
           sessao: P.sessaoId || P.resumeId || '', dot: P.dotEstado || 'off', busy: !!P.busy, espera,
           dotCls: pt ? pt.className : '', stop: !!(stop && !stop.classList.contains('hidden')),
-          rascunho: inp ? inp.value : '', aid: P.aid,
+          rascunho: inp ? inp.value : '', rascunhoVisto: P.rascunhoVisto || {}, aid: P.aid,
         };
       }
       return {
@@ -198,12 +200,12 @@
       for (const P of panes.values()) if (P && P.el && P.el.isConnected && !ESTA_TELA) acompanhar(P);
       for (const [id, r] of rast) {
         if (panes.get(id) !== r.P || !r.P.el.isConnected) { try { r.mo.disconnect(); } catch {} rast.delete(id); continue; }
-        if (!forcar && !r.tudo && !r.sujos.size) continue;
+        if (!forcar && !r.tudo && !r.mudouOrdem && !r.sujos.size) continue;
         for (const zona of ['chat', 'pilha']) {
           const z = coletarZona(r.P, zona, r);
           if (z) lote.zonas.push(z);
         }
-        r.sujos.clear(); r.tudo = false;
+        r.sujos.clear(); r.tudo = r.mudouOrdem = false;
       }
       const meta = metaAtual(), txt = JSON.stringify(meta);
       if (forcar || txt !== metaEnviada) { metaEnviada = txt; lote.meta = meta; }
@@ -227,7 +229,9 @@
       for (const i of caminho || []) { el = el.children[i]; if (!el) return null; }
       return el;
     }
-    async function enviarNoPainel(P, texto, anexos, depois) {
+    // o celular fica sabendo até onde o Mac já leu: o rascunho e o envio dele saem numerados
+    function jaLi(P, c) { if (c && c.n) P.rascunhoVisto = { ...P.rascunhoVisto, [c.de]: Math.max(c.n, P.rascunhoVisto?.[c.de] || 0) }; }
+    async function enviarNoPainel(P, texto, anexos, depois, c) {
       if (P.g6NoTerminal) return { error: 'a conversa está aberta no Terminal. Traga de volta para escrever aqui.' };
       const inp = qs('.p-input', P.el), antes = inp ? inp.value : '';
       // abrindo ou trocando de conta: espera, em vez de deixar a mensagem parada na caixa do Mac
@@ -241,7 +245,7 @@
       let proxima = inp && ![antes, String(texto || '')].includes(inp.value) ? inp.value : String(depois || '');
       const devolver = () => { if (proxima && !inp.value) { const t = proxima; proxima = ''; escrever(t); } };
       if (inp) escrever(String(texto || ''));
-      const foi = send(P); devolver();
+      const foi = send(P); devolver(); jaLi(P, c);
       await foi; devolver();
       return { ok: true };
     }
@@ -295,13 +299,14 @@
       switch (c.tipo) {
         case 'ligar': ligar(); return { ok: true };
         case 'desligar': desligar(); return { ok: true };
-        case 'enviar': return P ? enviarNoPainel(P, c.texto, c.anexos, c.depois) : semChat;
+        case 'enviar': return P ? enviarNoPainel(P, c.texto, c.anexos, c.depois, c) : semChat;
         // o cartão de erro de conta tocado no celular: quem tem as contas é o Mac
         case 'contas': { const e = await api.contasClaudeEstado(false); return { ok: true, contas: ((e && e.contas) || []).map(x => ({ id: x.id, email: x.email, ativa: x.ativa, estado: x.estado })) }; }
         case 'usarConta': return (await api.contasClaudeUsar(String(c.conta || ''))) || { ok: true };
         case 'rascunho': {
           if (!P) return semChat;
           const inp = qs('.p-input', P.el);
+          jaLi(P, c);
           if (inp && inp.value !== String(c.texto || '')) { inp.value = String(c.texto || ''); inp.dispatchEvent(new Event('input', { bubbles: true })); }
           return { ok: true };
         }
@@ -389,6 +394,10 @@
     let criando = false, ultimaMeta = null;
     let abrindo = 0, quieto = 0;   // chats daqui que o Mac ainda abre; até quando um chat do Mac nasce por trás
     const ultimoRascunhoMac = new Map(), digitouEm = new Map();
+    // cada rascunho daqui sai numerado: enquanto o Mac não leu o último, o texto dele é velho e não entra na caixa
+    const APARELHO = Math.random().toString(36).slice(2, 8), rascunhoSaiu = new Map(); let nRascunho = 0;
+    const numerar = (mid) => { rascunhoSaiu.set(mid, ++nRascunho); return nRascunho; };
+    const soltarSeFalhar = (mid, n, ida) => ida.then((r) => { if ((!r || r.error) && rascunhoSaiu.get(mid) === n) rascunhoSaiu.delete(mid); return r; });   // não chegou: volta a valer o do Mac
     const esperando = new Set();   // 22/12: envios sem resposta: { P, texto, anexos, bolha }
     // parar, fechar e trocar de motor nao tem quem olhe a resposta: se o cano cair, ele precisa saber
     const cmd = (o, vez) => api.espelhoCmd(o, vez).catch(e => {
@@ -579,6 +588,8 @@
       for (const it of esperando) if (it.P === P && it.texto === texto) return;
       const inp = qs('.p-input', P.el);
       if (!inp || inp.value === texto) { ultimoRascunhoMac.set(mid, texto); return; }
+      const lido = ultimaMeta?.panes?.[mid]?.rascunhoVisto;   // Mac de antes desta versão não manda
+      if (lido && (rascunhoSaiu.get(mid) || 0) > (lido[APARELHO] || 0)) return;   // o Mac avisa quando ler, e isto roda de novo
       // ele esta digitando aqui agora: o Mac so esta ecoando o que veio daqui, nao atropela.
       // Mas o que o Mac escreveu de verdade entra assim que ele parar de digitar aqui.
       const falta = 2500 - (Date.now() - (digitouEm.get(mid) || 0));
@@ -737,12 +748,13 @@
       P.chat.scrollTop = P.chat.scrollHeight;
     }
     function tirarEsperando(it) { it.bolha?.remove(); it.bolha = null; if (it.entregue) esperando.delete(it); }
+    const semEspaco = (t) => t.replace(/\s+/g, '');
     // chegou o balao de verdade, vindo do Mac: o provisorio sai na hora, sem aparecer dobrado
     function darLugar(P, el) {
       const dito = qs('.msg-body', el)?.textContent || '';
       for (const it of esperando) {
         if (it.P !== P || !it.bolha) continue;
-        if (it.texto.trim() ? !dito.includes(it.texto.trim()) : !qs('.msg-anx:not(.hidden)', el)) continue;
+        if (it.texto.trim() ? !semEspaco(dito).includes(semEspaco(it.texto)) : !qs('.msg-anx:not(.hidden)', el)) continue;
         if (P._mvFixa === it.bolha) P._mvFixa = el;
         el.jaVista = true;
         tirarEsperando(it);
@@ -769,16 +781,21 @@
       if (!programatico && inp) {
         inp.value = ''; inp.style.height = 'auto';
         P.anexos = []; try { pintarAnexos(P); } catch {}
-        if (doMac(P)) { ultimoRascunhoMac.set(P.espelho, ''); digitouEm.set(P.espelho, 0); }
+        if (doMac(P)) { clearTimeout(relogiosRascunho.get(P.espelho)); ultimoRascunhoMac.set(P.espelho, ''); digitouEm.set(P.espelho, 0); }
         window.dispatchEvent(new CustomEvent('cockpit:salvar-rascunhos'));
       }
       if (temAlgo && !programatico) {
         esperando.add(item);
-        if (!doMac(P) || semCano()) mostrarEsperando(item);   // em chat novo ela aparece na hora: o Mac pode demorar a abrir
+        // 29/12: aparece na hora, sempre. O Mac ocupado leva segundos, e ela sumia da caixa e só surgia depois, do nada
+        mostrarEsperando(item);
+        setTimeout(() => { if (item.bolha && !item.entregue) window.marcarEnviando?.(item.bolha); }, 1500);
       }
       const mandar = async () => {
         const Q = item.P, mid = Q.espelho || Q._mid;
-        if (mid) return cmd({ tipo: 'enviar', paneId: mid, texto, anexos, depois: Q.espelho ? qs('.p-input', Q.el)?.value : '' }, pendente?.vez);
+        if (mid) {
+          const n = numerar(mid);
+          return soltarSeFalhar(mid, n, cmd({ tipo: 'enviar', paneId: mid, texto, anexos, depois: Q.espelho ? qs('.p-input', Q.el)?.value : '', n, de: APARELHO }, pendente?.vez));
+        }
         const fio = Q.sessaoId || Q.resumeId;
         abrindo++;
         const r = await cmd(fio
@@ -911,8 +928,9 @@
         digitouEm.set(mid, Date.now());
         clearTimeout(relogiosRascunho.get(mid));
         relogiosRascunho.set(mid, setTimeout(() => {
+          const n = numerar(mid);
           ultimoRascunhoMac.set(mid, t.value);
-          cmd({ tipo: 'rascunho', paneId: mid, texto: t.value });
+          soltarSeFalhar(mid, n, cmd({ tipo: 'rascunho', paneId: mid, texto: t.value, n, de: APARELHO }));
         }, 150));
         return;
       }

@@ -1099,7 +1099,8 @@ html[data-theme^="light"] .ef-thumb{background:var(--puxador);border-color:var(-
    index-web.html ainda tem a barra de titulo e redefine tudo no celular.css.
    O desenho da barra, das abas e dos botoes + mora no redesign/janela.css. */
 /* 26/09: 52 → 40 (pedido dele: a barra estava "brutona, grossa"); tudo nela encolheu junto */
-:root{--topo-altura:40px;--veu-topo:40px;--recuo-semaforo:92px}
+/* 29/12: 40 → 28 e os semáforos em x=12 (ver o fim do janela.css) */
+:root{--topo-altura:28px;--veu-topo:28px;--recuo-semaforo:106px}
 
 /* o shell perde a altura do que fica em cima dele. É a conta de reserva: o janela.css põe o
    body em coluna flex (a faixa de avisos entra no fluxo) e o #shell fica com o que sobra. */

@@ -2401,7 +2401,7 @@ function elPasso(P, frase, id) {
   // comando comprido corta com reticencias na tela (como no design): o inteiro fica no title
   $('.exec-cmd', d).title = cmd.txt || '';
   if (cmd.semCifrao) d.classList.add('sem-cifrao');
-  $('.exec-t', d).addEventListener('click', () => { d.classList.toggle('aberto'); scroll(P); });
+  $('.exec-t', d).addEventListener('click', () => { if (d.classList.toggle('aberto') && d._montaDif) d._montaDif(); scroll(P); });
   return d;
 }
 
@@ -3214,6 +3214,9 @@ function buscarNaConversa(P, termo) {
   const marcas = [];
   if (t) {
     const alvo = t.toLowerCase();
+    /* A procura olha dentro dos passos fechados: monta só o cartão que ainda não foi montado E tem o termo. Com 1 ou 2
+       letras quase tudo teria, e a conversa gigante voltaria a pesar de uma vez: aí os fechados ficam de fora. */
+    if (alvo.length >= 3) for (const d of P.chat.querySelectorAll('.exec-it.tem-dif')) if (d._montaDif && d._achaNoDif(alvo)) d._montaDif();
     const andar = (no) => {
       for (const f of [...no.childNodes]) {
         if (f.nodeType === 3) {
@@ -4229,7 +4232,7 @@ function cartaoDeDiff(P, ed) {
   const cx = document.createElement('div');
   cx.className = 'dif';
   const nome = (ed.arquivo || '').split('/').pop();
-  const partes = ed.patch ? [{ patch: ed.patch }] : (ed.partes || []);
+  const partes = partesDoDif(ed);
   let mais = 0, menos = 0, comNumero = false;
   const corpos = [];
 
@@ -4279,7 +4282,7 @@ function cartaoDeDiff(P, ed) {
     + '<button class="dif-abrir" title="Abrir o arquivo">' + ico('external') + '</button>';
   // a pasta de cima + o nome ("oficina/index.html"), como no design: so o nome nao diz qual
   // dos tres index.html do projeto foi mexido. O caminho inteiro fica no title.
-  const trecho = String(ed.arquivo || '').split('/').filter(Boolean).slice(-2).join('/') || nome;
+  const trecho = trechoDoArquivo(ed.arquivo) || nome;
   $('.dif-nm', cab).textContent = (ed.novo ? 'criou ' : '') + trecho;
   $('.dif-nm', cab).title = ed.arquivo || '';
   $('.dif-cnt', cab).innerHTML = '<b class="v">+' + mais + '</b> <b class="r">−' + menos + '</b>';
@@ -4329,21 +4332,39 @@ function toolStart(P, id, name, arg, extra) {
     (P.mudancasTurno = P.mudancasTurno || []).push(ex.edicao);
   }
 }
+// os pedaços de uma edição, e o nome do arquivo como o cartão escreve (a pasta de cima + o arquivo)
+const partesDoDif = (ed) => ed.patch ? [{ patch: ed.patch }] : (ed.partes || []);
+const trechoDoArquivo = (a) => String(a || '').split('/').filter(Boolean).slice(-2).join('/');
+// o texto que o cartão vai escrever, sem montar: é nisso que a busca procura
+function textoDoDif(ed) {
+  const linhas = partesDoDif(ed).flatMap((p) => p.patch ? linhasDoPatch(p.patch).map((l) => l.txt) : [p.antes, p.depois]);
+  return [(ed.novo ? 'criou ' : '') + trechoDoArquivo(ed.arquivo), ...linhas].join('\n').toLowerCase();
+}
+// quantas linhas entraram e saíram, sem montar o cartão
+function contarDiff(ed) {
+  let mais = 0, menos = 0;
+  for (const p of partesDoDif(ed)) {
+    for (const l of (p.patch ? linhasDoPatch(p.patch) : linhasDoDiff(p.antes, p.depois))) { if (l.t === '+') mais++; else if (l.t === '-') menos++; }
+  }
+  return { mais, menos };
+}
 // o que o passo mostra no lugar do texto cru: a diferença do arquivo ou a lista de tarefas
 function vestirPasso(P, d, ex) {
   const alvo = $('.exec-out', d);
   if (ex.edicao) {
     alvo.textContent = '';
-    const cartao = cartaoDeDiff(P, ex.edicao);
-    alvo.appendChild(cartao);
+    /* O cartão só é montado quando ele abre o passo (ou procura na conversa). Montado fechado, ele era
+       METADE da tela numa conversa grande (29/12: 213 mil de 417 mil peças) e deixava tudo lento. */
+    d._montaDif = () => { d._montaDif = null; alvo.appendChild(cartaoDeDiff(P, ex.edicao)); };
+    d._achaNoDif = (termo) => textoDoDif(ex.edicao).includes(termo);
     d.classList.add('tem-dif');
-    // "+1 −1" sobe para a linha do passo, ao lado do nome do arquivo (no cartao fica so o
-    // arquivo e o "abrir"). O cartao continua com a contagem para a janela "ver mudanças".
-    const cnt = $('.dif-cnt', cartao);
-    if (cnt) $('.exec-nm', d).insertAdjacentHTML('afterend', '<span class="exec-cnt">' + cnt.innerHTML + '</span>');
+    // "+1 −1" na linha do passo, ao lado do nome do arquivo (no cartao fica so o arquivo e o "abrir")
+    const { mais, menos } = contarDiff(ex.edicao);
+    $('.exec-nm', d).insertAdjacentHTML('afterend', '<span class="exec-cnt"><b class="v">+' + mais + '</b> <b class="r">−' + menos + '</b></span>');
   }
   const tarefas = Array.isArray(ex.tarefas) ? ex.tarefas : [];
   if (tarefas.length) {
+    d._montaDif = null;
     alvo.textContent = '';
     alvo.appendChild(cartaoDeTarefas(tarefas));
     d.classList.add('tem-tar');
@@ -4367,6 +4388,7 @@ function toolEnd(P, id, output, isErr, imagens) {
   if (imagens && imagens.length) mostrarPrintsDoPasso(P, t.el, imagens);
   if (!(imagens && imagens.length) && typeof g5ImagemDoPasso === 'function') g5ImagemDoPasso(P, t, isErr);   // g5-tela — imagem salva no disco: miniatura com o Marcar
   if (t.semTexto && !isErr) return;      // o diff (ou a lista de tarefas) vale mais que o texto cru
+  t.el._montaDif = null;                 // o erro toma o lugar do cartão
   t.out.textContent = saidaDoPasso(output || t.buf);
   if (t.el.classList.contains('aberto')) scroll(P);
 }
@@ -6952,7 +6974,7 @@ async function trazerPassos(P, g) {
 function passoQueVoltou(P, x) {
   const d = elPasso(P, fraseDoPasso(x.name, x.arg), x.id);
   d.classList.add('do-disco');
-  if (!vestirPasso(P, d, x) || x.error) $('.exec-out', d).textContent = saidaDoPasso(x.output);
+  if (!vestirPasso(P, d, x) || x.error) { d._montaDif = null; $('.exec-out', d).textContent = saidaDoPasso(x.output); }
   if (x.error) passoComErro(d);
   return d;
 }

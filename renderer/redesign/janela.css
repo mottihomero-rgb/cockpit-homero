@@ -24,7 +24,6 @@
 body:has(> #shell){display:flex;flex-direction:column}
 #titlebar{order:-3;flex:none}
 #abasTopo{order:-2}
-#titlebar.hidden ~ #abasTopo{height:40px}
 #faixaAvisos{order:-1;flex:none}
 #shell{flex:1 1 auto;min-height:0;height:auto;background:var(--bg-canvas)}
 
@@ -399,3 +398,26 @@ html[data-theme$="-hc"] #usoCartao,body.sem-vidro #usoCartao{background:var(--bg
 /* arrastando para fora do Cockpit: o fantasma vira o aviso "abrir em nova janela" */
 .aba-fantasma.fora{background:var(--accent,#3178da);color:#fff;max-width:300px}
 .aba-fantasma.fora .aba-ic{color:#fff}
+
+/* ---------- as duas barras mais finas, só no Mac (29/12) ----------
+   Ele achou o topo e a barra de ícones "brutões" e pediu a grossura da faixa das guias do Chrome.
+   40 → 28 no topo (a altura da barra de título do próprio macOS) e 52 → 36 na de ícones; o que mora
+   dentro encolheu junto. #titlebar.hidden só existe no index.html: celular e time ficam como estavam.
+   Quem anda junto: --topo-altura, --veu-topo e --recuo-semaforo (style.css) e o
+   trafficLightPosition (main.js): os botões da janela ficam no meio das duas barras (x=18, y=14).
+   O recuo deixa entre eles e o primeiro anel o mesmo vão que há entre o disco e o "+ Chat" (32). */
+#titlebar.hidden ~ #abasTopo{height:28px}
+#titlebar.hidden ~ #abasTopo .aba,#titlebar.hidden ~ #abasTopo .aba-provisoria{height:20px}
+#titlebar.hidden ~ #abasTopo .aba-mais{height:20px}
+#titlebar.hidden ~ #abasTopo .aba-mais:not(.canto){width:20px}
+#titlebar.hidden ~ #abasTopo .aba-mais:not(.canto) .ic{width:12px;height:12px}
+#titlebar.hidden ~ #abasTopo .ut-ia{height:20px}
+#titlebar.hidden ~ #abasTopo .ut-anel,#titlebar.hidden ~ #abasTopo .ut-anel > svg,
+#titlebar.hidden ~ #abasTopo .ut-anel .ut-logo{width:18px;height:18px}
+#titlebar.hidden ~ #abasTopo .ut-anel .ut-logo svg{width:9px;height:9px}
+#titlebar.hidden ~ .aba-fantasma{height:24px;font-size:12px}
+#titlebar.hidden ~ #shell #activitybar{width:36px}
+#titlebar.hidden ~ #shell #activitybar .act{width:28px;height:28px;border-radius:7px}
+#titlebar.hidden ~ #shell #activitybar .act svg{width:16px;height:16px}
+#titlebar.hidden ~ #shell #activitybar .act-sep{width:16px;margin:4px 0}
+#titlebar.hidden ~ #shell #activitybar .act-selo{top:1px;right:1px}
